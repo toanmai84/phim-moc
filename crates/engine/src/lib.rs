@@ -267,6 +267,14 @@ impl Engine {
             }
         }
         let mut same = !text.is_empty() && self.shown == text;
+        if !same
+            && self.keys.iter().copied().eq(text.chars())
+            && compose::lacks_tone(&self.keys, &self.options)
+        {
+            // Quên dấu thanh nên bị trả lại nguyên phím: gõ thêm dấu thì ghép tiếp.
+            text.clone_into(&mut self.shown);
+            same = true;
+        }
         if !same && !text.is_empty() && keys.starts_with(text) {
             // Từ đã chốt nguyên phím ([`Self::restored`]) rồi bị xoá bớt.
             self.keys = text.chars().collect();
@@ -530,6 +538,23 @@ mod tests {
                 ("ngoef nhuwx ", "ngoè nhữ "),
             ],
         );
+        check(
+            InputMethod::Telex,
+            &[
+                ("data keep MEET root ", "data keep MEET root "),
+                ("does more those Away ", "does more those Away "),
+                // Đủ dấu thanh, hoặc chỉ quên dấu thanh: vẫn là tiếng Việt.
+                ("mootj datas keeps ddeets ", "một dất kếp đết "),
+                ("vieet chawc nuwowc ddoocj ", "viêt chăc nươc độc "),
+                ("lawks caan soong ", "lắk cân sông "),
+                ("moets thoes moer ", "moét thoé moẻ "),
+            ],
+        );
+        // Quên dấu thanh thì quay lại gõ thêm vẫn được.
+        let mut e = Engine::default();
+        assert!(e.resume("moot", "moot"));
+        e.push_key('j');
+        assert_eq!(e.current_word(), "một");
         check(InputMethod::Vni, &[("ye1 ", "ye1 "), ("d9ie6u2 ", "điều ")]);
         // Phím của chữ đã xoá không được hiện lại.
         let mut engine = Engine::new(opts(InputMethod::Telex));

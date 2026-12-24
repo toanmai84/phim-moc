@@ -3077,6 +3077,8 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         // Từ đã trả lại nguyên phím lúc chốt.
         ("nguoif ⌫⌫wf", "người"),
         ("yes ⌫⌫u", "yeu"),
+        ("moot ⌫j nam", "một nam"),
+        ("xin data keep ⌫⌫t", "xin data keet"),
         // Từ đứng trước không phải từ vừa gõ, hoặc chưa xoá tới nó: bắt đầu từ mới.
         ("Vieet  ⌫j", "Viêt j"),
         ("a.hoa ⌫s", "a.hoas"),

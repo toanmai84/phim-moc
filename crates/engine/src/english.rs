@@ -27,7 +27,17 @@ const STARTS: &[&str] = &[
     "warran", "worri", "worry",
 ];
 
-/// Các phím đã gõ là một trong những từ trên (không kể hoa thường).
+/// Từ rất thông dụng mà bản tiếng Việt đúng vần nhưng không có nghĩa ("moẻ", "thoé", "ây").
+const NOT_VIETNAMESE: &[&str] = &["away", "core", "does", "goes", "more", "rose", "those"];
+
+/// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
+pub(crate) fn is_common_word(keys: &[char]) -> bool {
+    NOT_VIETNAMESE.iter().any(|w| {
+        w.len() == keys.len() && w.chars().zip(keys).all(|(w, k)| k.eq_ignore_ascii_case(&w))
+    })
+}
+
+/// Các phím đã gõ là một trong những từ trên có chữ đúp (không kể hoa thường).
 pub(crate) fn has_double_letters(keys: &[char]) -> bool {
     let starts = |word: &str| {
         keys.len() >= word.len()

@@ -174,7 +174,10 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     foreach ($c in $(if (-not $script:scintilla -and -not $screenOff) { $clicks })) {
         & $exe type-window $title ("⌦" + $c[0]) 40 keep | Out-Null
         Start-Sleep -Milliseconds 300
-        $pt = Get-CharPoint $hwnd $c[1]
+        # Trình duyệt có lúc chưa kịp trả lời vị trí chữ: hỏi lại, đừng tính là gõ sai.
+        $pt = $null
+        for ($try = 0; -not $pt -and $try -lt 5; $try++) { if ($try) { Start-Sleep -Milliseconds 400 }; $pt = Get-CharPoint $hwnd $c[1] }
+        if (-not $pt) { Write-Host "  [$name click] không hỏi được vị trí chữ, chưa thử được: $($c[0])"; $script:failed++; continue }
         $got = $null
         if ($pt) {
             & $exe click-window $title $pt[0] $pt[1] | Out-Null

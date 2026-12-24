@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.6**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.7**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -28,7 +28,7 @@ Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Mu�
 - Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
 - Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
 - Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
-- Thêm tác vụ *PhimMoc* vào Task Scheduler: lúc đăng nhập, khi bạn mở khoá màn hình, nó chọn Phím Mộc rồi tự thoát sau vài giây. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách.
+- Thêm tác vụ *PhimMoc* vào Task Scheduler: lúc đăng nhập, khi bạn mở khoá màn hình, nó chọn Phím Mộc và canh trong một phút rồi tự thoát. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
 - Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
 
 Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
@@ -52,7 +52,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
-- **Từ tiếng Anh có chữ đúp** như password, office, error, message giữ đủ chữ. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
+- **Từ tiếng Anh**: password, office, error, message giữ đủ chữ; data, keep, root, more, does trở lại nguyên chữ khi gõ xong từ. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
 - **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
 - **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.
 - **Chuyển mã văn bản cũ**: chép đoạn chữ lỗi font (`ViÖt`, `Vieät`), chuột phải vào nút V/E, chọn *Chuyển mã văn bản cũ…*. Cửa sổ tự nhận ra TCVN3 (.VnTime, ABC), VNI (VNI-Times) hoặc Unicode tổ hợp, cho ra Unicode, và chuyển ngược lại được. Chỉ chuyển chữ, không giữ định dạng. TCVN3 không phân biệt chữ hoa có dấu nên từ chỉ có một chữ hoa ("Hµ") được hiểu là Hà, trừ khi cả dòng viết hoa.

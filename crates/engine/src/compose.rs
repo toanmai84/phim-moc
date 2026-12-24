@@ -136,9 +136,17 @@ fn transform_word(keys: &[char], options: &Options) -> String {
 pub(crate) fn raw_if_unfinished(keys: &[char], options: &Options) -> Option<String> {
     let (bracket, word) =
         after_bracket(keys, options).map_or((None, keys), |(b, rest)| (Some(b), rest));
-    let unfinished =
-        options.spell_check && compose(word, options).is_ok_and(|w| syllable::is_unfinished(&w));
+    let unfinished = options.spell_check
+        && compose(word, options).is_ok_and(|w| {
+            syllable::is_unfinished(&w)
+                || options.input_method != InputMethod::Vni && english::is_common_word(word)
+        });
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
+}
+
+/// Từ được trả lại nguyên phím chỉ vì thiếu dấu thanh ("moot"): gõ thêm dấu là thành "một".
+pub(crate) fn lacks_tone(keys: &[char], options: &Options) -> bool {
+    options.spell_check && compose(keys, options).is_ok_and(|w| syllable::lacks_tone(&w))
 }
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).

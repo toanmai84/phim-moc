@@ -343,6 +343,21 @@ pub(crate) fn rimes(initial: &str) -> impl Iterator<Item = (&'static str, bool)>
     })
 }
 
+/// "dât", "kêp": vần đóng bằng c, ch, p, t luôn có dấu sắc hoặc nặng, nên đây là data, keep. Vần dài
+/// hơn hay chữ có móc ("viêt", "chăc") thì phím gõ không giống tiếng Anh: gần như chắc là quên dấu
+/// thanh, để yên cho dễ sửa.
+pub(crate) fn lacks_tone(word: &Word) -> bool {
+    let (start, end) = split(&word.letters);
+    word.tone == Tone::None
+        && end - start == 1
+        && word.letters[start].mark == Mark::Hat
+        && !word.letters.iter().any(|l| l.mark == Mark::Stroke)
+        && matches!(
+            word.letters[end..].first().map(|l| l.base),
+            Some('c' | 'p' | 't')
+        )
+}
+
 /// Từ đã có dấu mà vần còn thiếu dấu phụ ("yés", "ủe", "líe"): không phải tiếng Việt, gần như
 /// chắc là tiếng Anh (yes, user, lies). Chỉ hỏi khi từ đã gõ xong, vì đang gõ dở thì dấu phụ có
 /// thể tới sau ("viẹt" rồi mới thành "việt"). Đã gõ "đ" thì không tính: chắc chắn là tiếng Việt.
@@ -354,6 +369,9 @@ pub(crate) fn is_unfinished(word: &Word) -> bool {
         return false;
     }
     let (start, end) = split(&letters);
+    if lacks_tone(word) {
+        return true;
+    }
     let initial: String = letters[..start].iter().map(|l| l.base).collect();
     !rimes(&initial).any(|(entry, _)| {
         entry

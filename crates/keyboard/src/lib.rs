@@ -5,7 +5,7 @@ mod check;
 mod signin;
 
 pub use check::{Problem, find_problems};
-pub use signin::{SIGN_IN_ARG, choose_at_sign_in};
+pub use signin::{SIGN_IN_ARG, choose_at_sign_in, last_sign_in};
 
 use std::process::Command;
 use std::time::Duration;
@@ -279,11 +279,10 @@ pub fn disable() -> Result<()> {
 /// của bộ cài.
 pub fn forget(keep: bool) -> Result<()> {
     if keep {
-        delete_value(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY).and(delete_value(
-            HKEY_CURRENT_USER,
-            SETTINGS,
-            SAVED_STARTUP,
-        ))
+        [SAVED_HOTKEY, SAVED_STARTUP, signin::LOG]
+            .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
+            .into_iter()
+            .fold(Ok(()), Result::and)
     } else {
         delete_tree(HKEY_CURRENT_USER, SETTINGS)
     }
