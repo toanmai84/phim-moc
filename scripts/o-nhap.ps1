@@ -255,6 +255,18 @@ try {
             if (-not $moved) { $script:failed++; Write-Host "  [Excel] SAI : $($c[0]) không sang ô kế (đang ở $($at.Address($false, $false)))"; Send $to '⎋' }
             $row++
         }
+        # Đang gõ dở thì click sang ô khác: chữ phải nằm lại ô cũ, từ mới bắt đầu sạch ở ô mới.
+        $from = $sheet.Range('F3'); $next = $sheet.Range('H6'); $pane = $x.ActiveWindow.ActivePane
+        $dpi = $pane.PointsToScreenPixelsX(72) - $pane.PointsToScreenPixelsX(0)
+        $cx = $pane.PointsToScreenPixelsX(0) + [int](($next.Left + $next.Width / 2) * $dpi / 72)
+        $cy = $pane.PointsToScreenPixelsY(0) + [int](($next.Top + $next.Height / 2) * $dpi / 72)
+        $from.Select() | Out-Null
+        Send $to 'Vieejt'
+        & $exe click-window $to $cx $cy | Out-Null; Start-Sleep -Milliseconds 400
+        Check 'Excel' 'click sang ô khác' $x.ActiveCell.Address($false, $false) 'H6'
+        Send $to 'Tooi⏎'
+        Check 'Excel' 'ô cũ sau khi click' $from.Text 'Việt'
+        Check 'Excel' 'ô mới sau khi click' $next.Text 'Tôi'
         $book.Close($false)
     } }
     if ($Apps -contains 'PowerPoint') { Test-Office 'PowerPoint' 'PowerPoint.Application' 'POWERPNT' {

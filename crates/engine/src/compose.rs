@@ -140,14 +140,17 @@ pub(crate) fn raw_if_unfinished(keys: &[char], options: &Options) -> Option<Stri
     let unfinished = options.spell_check
         && compose(word, options).is_ok_and(|w| {
             syllable::is_unfinished(&w)
+                || options.input_method != InputMethod::Vni && syllable::is_camel_case(&w)
                 || options.input_method != InputMethod::Vni && english::is_common_word(word)
         });
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
 }
 
-/// Từ được trả lại nguyên phím chỉ vì thiếu dấu thanh ("moot"): gõ thêm dấu là thành "một".
-pub(crate) fn lacks_tone(keys: &[char], options: &Options) -> bool {
-    options.spell_check && compose(keys, options).is_ok_and(|w| syllable::lacks_tone(&w))
+/// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
+pub(crate) fn lacks_more(keys: &[char], options: &Options) -> bool {
+    options.spell_check
+        && compose(keys, options)
+            .is_ok_and(|w| syllable::lacks_tone(&w) || syllable::lacks_final(&w))
 }
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
@@ -166,6 +169,11 @@ fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
 }
 
 fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
+    if options.spell_check {
+        if let Some(special) = special_word(keys, options) {
+            return special;
+        }
+    }
     let mut word = Word::default();
     for (i, &key) in keys.iter().enumerate() {
         let action = action_for(key, options);
@@ -182,6 +190,14 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
                 if let Some(word) = long_o(&word, key, rest, options) {
                     return Ok(word);
                 }
+                // Huỷ dấu là gõ đúp ("ass", "dataa"). Phím dấu lặp lại ở xa ("deeper", "misuse",
+                // "versus") là chữ của một từ tiếng Anh: huỷ thì mất một chữ. Cũng vậy khi còn dấu
+                // khác mà từ gõ tiếp thành chuỗi không phải tiếng Việt ("userEffect").
+                let doubled = i > 0 && keys[i - 1].eq_ignore_ascii_case(&key);
+                let leftover = !rest.is_empty() && !shown.is_ascii();
+                if options.spell_check && (!doubled || leftover) {
+                    return Err(keys.iter().collect());
+                }
                 shown.extend(rest);
                 return Err(shown);
             }
@@ -191,6 +207,8 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
                 next.letters.push(Letter::from_key(key));
                 if acceptable(&next, options) {
                     word = next;
+                } else if let Some(untoned) = tone_comes_later(&next, &keys[i + 1..], options) {
+                    word = untoned;
                 } else {
                     let shown = stretched(&word, &keys[i..], options);
                     return Err(shown.unwrap_or_else(|| keys.iter().collect()));
@@ -201,17 +219,150 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
     Ok(word)
 }
 
-/// Kéo dài chữ cuối của một từ đã có dấu, kiểu trò chuyện: "ddejppp" → đẹppp, "trowfiii" →
-/// trờiii. `rest` phải toàn là chữ cuối đó; còn chữ khác thì không phải tiếng Việt.
+/// Bỏ nhầm dấu rồi mới bỏ đúng ("dduoxwcj" → được): dấu nhầm không đi được với phụ âm cuối vừa gõ,
+/// nhưng phía sau còn phím thanh khác. Từ phải đã có dấu phụ, để "texts", "sorts" vẫn là tiếng Anh.
+fn tone_comes_later(word: &Word, rest: &[char], options: &Options) -> Option<Word> {
+    let marked = word.letters.iter().any(|l| l.mark != Mark::None);
+    if !marked || word.tone == Tone::None || word.letters.first().is_some_and(|l| l.from_w) {
+        return None;
+    }
+    rest.iter()
+        .any(|&k| matches!(action_for(k, options), Action::Tone(_)))
+        .then(|| Word {
+            tone: Tone::None,
+            ..word.clone()
+        })
+        .filter(|untoned| acceptable(untoned, options))
+}
+
+/// Chuỗi không phải một âm tiết mà người Việt vẫn gõ.
+fn special_word(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
+    abbreviation(keys, options)
+        .or_else(|| price(keys, options).map(Err))
+        .or_else(|| joined_word(keys, options).map(Err))
+}
+
+/// Chữ viết tắt có "đ" ở giữa hay cuối: "SDDT" → SĐT, "HDDLDD" → HĐLĐ, "QDD" → QĐ. Gõ thêm phím nữa
+/// thì huỷ: "HDDD" → HDD. Chữ mở đầu bằng "đ" thì [`syllable::is_valid`] đã nhận.
+fn abbreviation(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
+    let consonant = |k: &char| k.is_ascii_alphabetic() && !is_vowel_key(*k);
+    if !keys.first().is_some_and(consonant) {
+        return uoc_abbreviation(keys, options);
+    }
+    let is_stroke = |k: char| matches!(action_for(k, options), Action::Stroke);
+    let mut word = Word::default();
+    let mut found = false;
+    let mut i = 0;
+    while let Some(&key) = keys.get(i) {
+        if !consonant(&key) {
+            return None;
+        }
+        let mut letter = Letter::from_key(key);
+        if letter.base == 'd' && keys.get(i + 1).is_some_and(|&k| is_stroke(k)) {
+            if keys.get(i + 2).is_some_and(|&k| is_stroke(k)) {
+                let shown = keys[..=i].iter().chain(&keys[i + 2..]).collect();
+                return (i > 0 && !found).then_some(Err(shown));
+            }
+            letter.mark = Mark::Stroke;
+            found |= i > 0;
+            i += 1;
+        }
+        word.letters.push(letter);
+        i += 1;
+    }
+    found.then_some(Ok(word))
+}
+
+/// "UWCLN" → ƯCLN. Chỉ khi viết hoa cả và đủ dài: "UWP", "UWB" là chữ tiếng Anh.
+fn uoc_abbreviation(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
+    let ['U', mark, rest @ ..] = keys else {
+        return None;
+    };
+    let horn = matches!(action_for(*mark, options), Action::W | Action::Horn);
+    let capitals = rest
+        .iter()
+        .all(|&k| k.is_ascii_uppercase() && !is_vowel_key(k));
+    (horn && capitals && rest.len() >= 3).then(|| Err(['Ư'].iter().chain(rest).collect()))
+}
+
+fn is_vowel_key(key: char) -> bool {
+    syllable::is_vowel(key.to_ascii_lowercase())
+}
+
+/// Số tiền kiểu VNI: "000d9" → 000đ (chữ số ở VNI cũng thuộc từ). Gõ thêm "9" thì huỷ.
+fn price(keys: &[char], options: &Options) -> Option<String> {
+    if options.input_method != InputMethod::Vni {
+        return None;
+    }
+    let digits = keys.iter().take_while(|k| k.is_ascii_digit()).count();
+    let (number, unit) = keys.split_at(digits);
+    let unit = match unit {
+        ['d', '9'] => "đ",
+        ['D', '9'] => "Đ",
+        ['d', '9', '9'] => "d9",
+        _ => return None,
+    };
+    (digits > 0).then(|| number.iter().collect::<String>() + unit)
+}
+
+/// Từ mượn quen viết liền hai âm tiết.
+const JOINED: &[&str] = &["ôtô", "môtô", "kilôgam"];
+
+fn joined_word(keys: &[char], options: &Options) -> Option<String> {
+    if keys.len() < 5 {
+        return None;
+    }
+    JOINED.iter().find_map(|word| {
+        let wanted = spell_out(word, options.input_method, false, false);
+        let same = wanted.len() == keys.len()
+            && wanted
+                .iter()
+                .zip(keys)
+                .all(|(w, k)| k.eq_ignore_ascii_case(w));
+        let mut upper = keys.iter().map(char::is_ascii_uppercase);
+        let first = upper.next()?;
+        let all = first && keys.iter().all(|k| !k.is_ascii_lowercase());
+        same.then(|| {
+            let mut letters = word.chars();
+            let head = letters.next().into_iter();
+            if all {
+                word.to_uppercase()
+            } else if first {
+                head.flat_map(char::to_uppercase).chain(letters).collect()
+            } else {
+                (*word).to_string()
+            }
+        })
+    })
+}
+
+/// Kéo dài chữ cuối, kiểu trò chuyện: "ddejppp" → đẹppp, "trowfiii" → trờiii. `rest` phải toàn là
+/// chữ cuối đó; còn chữ khác thì không phải tiếng Việt. Dấu thanh có thể gõ sau cùng: "vaoooof" →
+/// vàoooo, khi chữ đó có ít nhất ba lần.
 fn stretched(word: &Word, rest: &[char], options: &Options) -> Option<String> {
-    let last = word.letters.last()?;
+    let last = *word.letters.last()?;
+    let (word, rest) = match rest.split_last() {
+        Some((&key, run)) if run.len() >= 2 && word.tone == Tone::None => {
+            match action_for(key, options) {
+                Action::Tone(tone) if !key.eq_ignore_ascii_case(&last.base) => {
+                    let toned = Word {
+                        tone,
+                        ..word.clone()
+                    };
+                    (Some(toned).filter(syllable::is_valid)?, run)
+                }
+                _ => (word.clone(), rest),
+            }
+        }
+        _ => (word.clone(), rest),
+    };
     let same = last.mark == Mark::None && rest.iter().all(|k| k.eq_ignore_ascii_case(&last.base));
     let marked = word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
     // "Wii": "ư" từ phím `w` đứng đầu từ thường là tiếng Anh.
     if !same || !marked || word.letters.first().is_some_and(|l| l.from_w) {
         return None;
     }
-    let mut shown = syllable::render(word, options.tone_style);
+    let mut shown = syllable::render(&word, options.tone_style);
     shown.extend(rest);
     Some(shown)
 }

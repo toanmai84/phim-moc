@@ -316,7 +316,8 @@ fn finished_syllables_stay_vietnamese() {
     // là không ai cần gõ nó.
     assert_eq!(
         changed.join(", "),
-        "does doé, door dổ, down dơn, goes goé, per pẻ, poor pổ, post pót, sees sế, soon sôn, \
-         term tẻm, town tơn, trees trế"
+        "deem dêm, does doé, doesn doén, door dổ, down dơn, goes goé, isn ín, pair pải, past pát, \
+         peer pể, per pẻ, pest pét, poor pổ, pops póp, pos pó, post pót, puts pút, seems sếm, sees sế, \
+         soon sôn, term tẻm, things thíng, town tơn, trees trế"
     );
 }

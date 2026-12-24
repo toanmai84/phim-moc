@@ -214,9 +214,9 @@ fn session() -> Session {
 
 /// Chỉ một tiến trình canh mỗi lúc: tác vụ đăng nhập còn đang chờ thì lượt mở khoá đầu tiên là của
 /// nó. Windows tự trả khoá này khi tiến trình thoát.
-fn is_first() -> bool {
+fn is_first(name: PCWSTR) -> bool {
     unsafe {
-        let Ok(made) = CreateMutexW(None, false, w!("Local\\PhimMocSignIn")) else {
+        let Ok(made) = CreateMutexW(None, false, name) else {
             return true;
         };
         let first = GetLastError() != ERROR_ALREADY_EXISTS;
@@ -489,7 +489,7 @@ pub fn keep_choice(restore: bool) {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(100));
         }
-        is_first()
+        is_first(w!("Local\\PhimMocSignIn"))
     });
     if !first || unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
         return;
@@ -719,8 +719,10 @@ mod tests {
 
     #[test]
     fn only_one_watcher_at_a_time() {
-        assert!(is_first());
-        assert!(!is_first());
+        // Khoá riêng: máy đang cài Phím Mộc thì tiến trình canh thật đã giữ khoá kia.
+        let name = w!("Local\\PhimMocSignInTest");
+        assert!(is_first(name));
+        assert!(!is_first(name));
     }
 
     #[test]

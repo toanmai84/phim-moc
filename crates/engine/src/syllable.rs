@@ -78,6 +78,48 @@ pub(crate) const INITIALS: &[&str] = &[
     "p", "ph", "qu", "r", "s", "t", "th", "tr", "v", "x",
 ];
 
+/// Âm đầu ngoài chính tả mà người Việt vẫn viết: zô, zậy, dzũng, dzô.
+const PLAYFUL_INITIALS: &[&str] = &["z", "dz"];
+
+/// Tên riêng Tây Nguyên có phụ âm mà chính tả không có: Kon Plông, Chư Prông, họ Kpă, Chư Păh,
+/// Chư Pưh, M'Đrắk, người Hrê, người Brâu. Chỉ nhận đúng các chữ này, để không vướng tiếng Anh
+/// (plow, brawn).
+const HIGHLAND: &[&str] = &[
+    "plông", "prông", "kpă", "kpăng", "păh", "pưh", "đrăk", "đrắk", "hrê", "brâu",
+];
+
+/// Từ là phần đầu của một tên trong [`HIGHLAND`]; chữ chưa có dấu được coi như sẽ thêm sau.
+fn is_highland_name(word: &Word) -> bool {
+    HIGHLAND.iter().any(|name| {
+        let mut wanted = Tone::None;
+        let mut parts = name.chars().map(take_apart).inspect(|p| {
+            if p.2 != Tone::None {
+                wanted = p.2;
+            }
+        });
+        let same = word.letters.iter().all(|l| {
+            parts.next().is_some_and(|(base, mark, _)| {
+                l.base == base && (l.mark == Mark::None || l.mark == mark)
+            })
+        });
+        same && (word.tone == Tone::None || word.tone == wanted)
+    })
+}
+
+/// Tên viết hoa xen kẽ ("MoMo", "YoYo"): chữ thường nằm giữa hai chữ hoa mà lại ghép thành dấu.
+pub(crate) fn is_camel_case(word: &Word) -> bool {
+    let upper: Vec<bool> = word.letters.iter().map(|l| l.upper).collect();
+    let marked = word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
+    let abbreviation = word.letters.iter().any(|l| l.mark == Mark::Stroke);
+    marked
+        && !abbreviation
+        && upper.first() == Some(&true)
+        && upper
+            .iter()
+            .position(|u| !u)
+            .is_some_and(|low| upper[low..].contains(&true))
+}
+
 /// Phụ âm cuối hợp lệ.
 pub(crate) const FINALS: &[&str] = &["c", "ch", "m", "n", "ng", "nh", "p", "t"];
 
@@ -266,6 +308,9 @@ pub(crate) fn is_valid(word: &Word) -> bool {
         return false;
     }
     let (start, end) = split(letters);
+    if is_highland_name(word) {
+        return true;
+    }
 
     let mut initial = String::new();
     for l in &letters[..start] {
@@ -278,17 +323,24 @@ pub(crate) fn is_valid(word: &Word) -> bool {
 
     if start == end {
         // Chưa có nguyên âm: chỉ hợp lệ khi là phần đầu của một phụ âm đầu, hoặc là chữ viết
-        // tắt bắt đầu bằng "đ" (đc, đt, ĐHQG): đã gõ "dd" thì chắc chắn muốn chữ "đ".
+        // tắt có "đ" (đc, ĐHQG, SĐT): đã gõ "dd" thì chắc chắn muốn chữ "đ".
         return start == letters.len()
             && word.tone == Tone::None
-            && (initial.starts_with('đ')
+            && (initial.contains('đ')
                 || initial == "kr"
-                || INITIALS.iter().any(|s| s.starts_with(initial.as_str())));
+                || INITIALS
+                    .iter()
+                    .chain(PLAYFUL_INITIALS)
+                    .any(|s| s.starts_with(initial.as_str())));
     }
     let nucleus = &letters[start..end];
     // Địa danh Tây Nguyên: "Krông".
     let krong = initial == "kr" && word.tone == Tone::None && nucleus[0].base == 'o';
-    if !initial.is_empty() && !krong && !INITIALS.contains(&initial.as_str()) {
+    if !initial.is_empty()
+        && !krong
+        && !INITIALS.contains(&initial.as_str())
+        && !PLAYFUL_INITIALS.contains(&initial.as_str())
+    {
         return false;
     }
 
@@ -346,16 +398,32 @@ pub(crate) fn rimes(initial: &str) -> impl Iterator<Item = (&'static str, bool)>
 /// "dât", "kêp": vần đóng bằng c, ch, p, t luôn có dấu sắc hoặc nặng, nên đây là data, keep. Vần dài
 /// hơn hay chữ có móc ("viêt", "chăc") thì phím gõ không giống tiếng Anh: gần như chắc là quên dấu
 /// thanh, để yên cho dễ sửa.
+///
+/// "ưc", "ưp" mà chữ "ư" gõ bằng một phím `w` đứng đầu cũng vậy: WC, wp.
 pub(crate) fn lacks_tone(word: &Word) -> bool {
     let (start, end) = split(&word.letters);
     word.tone == Tone::None
         && end - start == 1
-        && word.letters[start].mark == Mark::Hat
+        && (word.letters[start].mark == Mark::Hat || word.letters[0].from_w)
         && !word.letters.iter().any(|l| l.mark == Mark::Stroke)
         && matches!(
             word.letters[end..].first().map(|l| l.base),
             Some('c' | 'p' | 't')
         )
+}
+
+/// "cuâ", "tiê": các vần này luôn có phụ âm cuối, nên từ chưa xong (hay là "cuaa" kéo dài chữ a).
+pub(crate) fn lacks_final(word: &Word) -> bool {
+    let (start, end) = split(&word.letters);
+    let rime: Vec<(char, Mark)> = word.letters[start..end]
+        .iter()
+        .map(|l| (l.base, l.mark))
+        .collect();
+    end == word.letters.len()
+        && word.letters[..start].iter().all(|l| l.mark == Mark::None)
+        && ["uâ", "iê", "yê", "uô", "oă", "uyê"]
+            .iter()
+            .any(|open| open.chars().map(decompose).eq(rime.iter().copied()))
 }
 
 /// Từ đã có dấu mà vần còn thiếu dấu phụ ("yés", "ủe", "líe"): không phải tiếng Việt, gần như
@@ -369,11 +437,12 @@ pub(crate) fn is_unfinished(word: &Word) -> bool {
         return false;
     }
     let (start, end) = split(&letters);
-    if lacks_tone(word) {
+    if lacks_tone(word) || lacks_final(word) {
         return true;
     }
-    // "Ă" không bao giờ đứng cuối từ, trừ khi viết riêng chữ ấy: law, saws.
-    if start > 0 && letters.len() == start + 1 && letters[start].mark == Mark::Breve {
+    // "Ă" không bao giờ đứng cuối từ, trừ khi viết riêng chữ ấy, hay họ "Kpă": law, saws.
+    let kpa = letters.len() == 3 && letters[0].base == 'k' && letters[1].base == 'p';
+    if start > 0 && !kpa && letters.len() == start + 1 && letters[start].mark == Mark::Breve {
         return true;
     }
     let initial: String = letters[..start].iter().map(|l| l.base).collect();

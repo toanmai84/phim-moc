@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.11**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.12**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -50,7 +50,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Ô mật khẩu**: mặc định phím được gõ thẳng, không bỏ dấu. Bỏ chọn *Không gõ tiếng Việt trong ô mật khẩu* trong cửa sổ cài đặt nếu mật khẩu của bạn có dấu. Nhiều trình duyệt và ứng dụng tự khoá bộ gõ ở ô mật khẩu, chỗ đó thì tuỳ chọn này không đổi được.
 - **Giới thiệu…** (menu của nút V/E hoặc cửa sổ cài đặt): phiên bản, tác giả, bảng cách gõ, quyền riêng tư; có nút chép thông tin để báo lỗi.
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
-- Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
+- Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt có đ (`ddc` → đc, `DDHQG` → ĐHQG, `SDDT` → SĐT, `QDD` → QĐ) vẫn gõ được; cần viết HDD thì gõ `HDDD`. Cũng gõ được zô, zậy, dzô, ôtô, kilôgam và địa danh Tây Nguyên (Plông, Prông, Păh, Đrắk).
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
 - **Gõ nhanh phụ âm** (mặc định tắt): đầu từ `cc` ch, `gg` gi, `kk` kh, `nn` ng, `pp` ph, `qq` qu, `tt` th, `f` ph, `j` gi; cuối từ `g` ng, `h` nh, `k` ch. Ví dụ `ccaof` → chào, `nhah` → nhanh, `cagf` → càng. Gõ đủ như thường vẫn được. Chỉ đổi khi ra âm tiết đúng, nên cc, ok, file vẫn nguyên; nhưng tag, fan thì thành tang, phan.
 - **Từ tiếng Anh**: password, office, error, message giữ đủ chữ; data, keep, root, more, does, down, soon, taxi trở lại nguyên chữ khi gõ xong từ. Từ trùng với chữ Việt có nghĩa (now → nơ, see → sê) thì không đoán được: đổi sang E, hoặc thêm vào bảng gõ tắt như trên. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.

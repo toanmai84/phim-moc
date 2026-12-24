@@ -12,20 +12,21 @@ const WHOLE: &[&str] = &[
 
 /// Phần đầu đủ riêng để nhận ra từ, kể cả các dạng thêm đuôi (errors, officer, sessions).
 const STARTS: &[&str] = &[
-    "affair", "affect", "affili", "afford", "arrang", "array", "arrest", "arriv", "arrow",
-    "assembl", "assert", "assess", "asset", "assign", "assist", "associ", "assum", "assur",
-    "barrel", "barrier", "borrow", "bosses", "buffal", "buffer", "buffet", "carriage", "carrie",
-    "carrot", "carry", "coffee", "correct", "correl", "corresp", "corrupt", "currenc", "current",
-    "curricul", "curry", "differ", "difficul", "diffus", "discuss", "dissol", "effect", "effici",
-    "effort", "error", "essay", "essen", "guessed", "guesses", "guessing", "harry", "hurry",
-    "interrup", "irregul", "irrita", "issu", "kissed", "kisses", "kissing", "lesson", "marria",
-    "marrie", "marry", "massag", "massiv", "merry", "messag", "messeng", "messy", "mirror",
-    "missed", "misses", "missile", "missing", "mission", "missouri", "narrat", "narrow", "necess",
+    "affair", "affect", "affili", "afford", "arrang", "array", "arrear", "arrest", "arriv",
+    "arrow", "assembl", "assert", "assess", "asset", "assign", "assist", "associ", "assum",
+    "assur", "barrel", "barrier", "borrow", "bosses", "buffal", "buffer", "buffet", "carriage",
+    "carrie", "carrot", "carry", "coffee", "correct", "correl", "corresp", "corrupt", "currenc",
+    "current", "curricul", "curry", "differ", "difficul", "diffus", "discuss", "dissol", "effect",
+    "effici", "effort", "errno", "errone", "error", "essay", "essen", "guessed", "guesses",
+    "guessing", "harry", "hurry", "interrup", "irregul", "irrelev", "irrita", "issu", "kissed",
+    "kisses", "kissing", "lesson", "lossi", "lossle", "lossy", "marria", "marrie", "marry",
+    "massag", "massiv", "merry", "messag", "messed", "messeng", "messy", "mirror", "missed",
+    "misses", "missile", "missing", "mission", "missouri", "narrat", "narrow", "necess", "offend",
     "offens", "offer", "offic", "offlin", "offset", "offshor", "passag", "passed", "passeng",
-    "passes", "passing", "passion", "passiv", "passport", "password", "perrier", "possess",
-    "possib", "puffer", "session", "sorry", "suffer", "suffic", "suffix", "surrend", "surround",
-    "terrac", "terrib", "terrif", "territor", "terror", "tissue", "toffee", "tomorrow", "traffic",
-    "tossed", "warran", "worri", "worry",
+    "passes", "passing", "passth", "passion", "passiv", "passport", "password", "perrier",
+    "possess", "possib", "puffer", "session", "sorry", "suffer", "suffic", "suffix", "surrend",
+    "surrog", "surround", "terrac", "terrib", "terrif", "territor", "terror", "tissue", "toffee",
+    "tomorrow", "traffic", "tossed", "warran", "worri", "worry",
 ];
 
 /// Từ rất thông dụng mà bản tiếng Việt đúng vần nhưng không có nghĩa ("moẻ", "thoé", "ây").
@@ -33,10 +34,14 @@ const STARTS: &[&str] = &[
 /// Trước khi thêm: gõ đúng các phím đó theo cách thông thường (dấu ở cuối) không được là chữ có
 /// nghĩa. "beef" là cách gõ "bề", "seen" là "sên". Xem `the_restored_words_mean_nothing`.
 const NOT_VIETNAMESE: &[&str] = &[
-    "ajax", "asus", "away", "axis", "boxes", "busy", "cheese", "core", "does", "door", "down",
-    "geese", "goes", "more", "nerf", "nose", "pasta", "per", "piece", "poor", "post", "queue",
-    "raw", "rose", "sees", "soon", "taxi", "term", "thirst", "those", "town", "trees", "virus",
-    "war", "wax", "wow", "wrong",
+    "ajax", "asus", "away", "axis", "boxes", "busy", "cheese", "chosen", "core", "cores", "deem",
+    "defer", "defers", "dense", "deref", "derefs", "didn", "does", "doesn", "door", "down", "exe",
+    "geese", "goes", "isn", "mere", "more", "nerf", "nose", "pair", "pairs", "param", "params",
+    "past", "pasta", "peer", "peers", "per", "perf", "pest", "piece", "pieces", "poor", "pops",
+    "pos", "posix", "post", "puts", "queue", "queues", "raw", "refer", "refers", "reset", "resets",
+    "reuse", "reuses", "rose", "seems", "sees", "soon", "taxi", "term", "things", "thirst",
+    "those", "town", "trees", "virus", "war", "wax", "worst", "wow", "wrong", "zara", "zens",
+    "zero", "zeros", "zips", "zoo", "zoom", "zooms", "zoos",
 ];
 
 /// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
@@ -70,12 +75,14 @@ mod tests {
             .iter()
             .map(|word| convert(word, &Options::default()))
             .collect();
-        // "ái", "nè", "víu", "thít", "tãi" có nghĩa, nhưng không ai gõ chúng bằng axis, nerf, virus,
-        // thirst, taxi.
+        // "ái", "nè", "víu", "thít", "tãi", "rể", "dế", "ướt" có nghĩa, nhưng không ai gõ chúng bằng axis,
+        // nerf, virus, thirst, taxi, refer, defers, worst.
         assert_eq!(
             shown.join(" "),
-            "ẫ aus ây ái boé buý chée coẻ doé dổ dơn gée goé moẻ nè noé pất pẻ piêc pổ pót quêu ră \
-             roé sế sôn tãi tẻm thít thoé tơn trế víu ửa ữa ươ ưởng"
+            "ẫ asus ây ái boé buý cheese choén coẻ coé dêm dể dế dến dề dế đin doé doén dổ dơn ễ geese goé ín \
+             mể moẻ nè noé pải pái pẩm pấm pát pất pể pế pẻ pè pét piêc piếc pổ póp pó põi pót pút quêu \
+             quếu ră rể rế rết resets rếu reuses roé sếm sế sôn tãi tẻm thíng thít thoé tơn trế víu ửa \
+             ữa ướt ươ ưởng zẩ zén zẻo zéo zíp zô zôm zốm zố"
         );
     }
 }

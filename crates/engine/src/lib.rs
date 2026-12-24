@@ -276,7 +276,7 @@ impl Engine {
         let mut same = !text.is_empty() && self.shown == text;
         if !same
             && self.keys.iter().copied().eq(text.chars())
-            && compose::lacks_tone(&self.keys, &self.options)
+            && compose::lacks_more(&self.keys, &self.options)
         {
             // Quên dấu thanh nên bị trả lại nguyên phím: gõ thêm dấu thì ghép tiếp.
             text.clone_into(&mut self.shown);
@@ -387,6 +387,69 @@ mod tests {
             ("loss", "los"),
         ] {
             assert_eq!(convert(typed, &Options::default()), wanted, "{typed}");
+        }
+    }
+
+    /// Các chuỗi mà người dùng những bộ gõ khác từng báo là gõ ra sai.
+    #[test]
+    fn words_reported_against_other_input_methods() {
+        check(
+            InputMethod::Telex,
+            &[
+                // Chữ viết tắt có "đ" không ở đầu; gõ thêm "d" thì huỷ.
+                ("SDDT sddt", "SĐT sđt"),
+                ("HDDLDD QDD plhdd", "HĐLĐ QĐ plhđ"),
+                ("HddLDD HDDD", "HđLĐ HDD"),
+                ("add odd address ", "add odd address "),
+                ("UWCLN UWB WC wc ", "ƯCLN UWB WC wc "),
+                // Phím dấu lặp lại ở xa không phải gõ đúp: không được mất chữ.
+                (
+                    "deeper seemed misuse versus ",
+                    "deeper seemed misuse versus ",
+                ),
+                ("useEffect userEffect ", "useEffect userEffect "),
+                ("rests dduowjcd ", "rests dduowjcd "),
+                ("torr dataa momoo tesst ", "tor data momo test "),
+                // Bỏ nhầm dấu rồi bỏ lại.
+                ("dduoxwcj dduowxcj ", "được được "),
+                ("texts nexts sorts ", "texts nexts sorts "),
+                // Kéo dài chữ rồi mới bỏ dấu.
+                ("vaoooof tuuuus hoaiiiif", "vàoooo túuuu hoàiiii"),
+                ("heyyy hmmms okkk", "heyyy hmmms okkk"),
+                // Âm đầu z, dz; từ tiếng Anh thì để yên.
+                ("zoo zaayj dzungx dzoo ", "zoo zậy dzũng dzô "),
+                ("zero zoom Zalo ", "zero zoom Zalo "),
+                // Địa danh và họ Tây Nguyên.
+                ("Proong Ploong Pawh Kpaw ", "Prông Plông Păh Kpă "),
+                ("Ddrawks Hree Braau ", "Đrắk Hrê Brâu "),
+                ("plow prow brawn proof ", "plow prow brawn proof "),
+                ("ootoo Mootoo KILOOGAM ", "ôtô Môtô KILÔGAM "),
+                // Tên viết hoa xen kẽ.
+                ("MoMo YoYo Vieetj ", "MoMo YoYo Việt "),
+                ("cuaa cuaan chuwaa ", "cuaa cuân chưaa "),
+            ],
+        );
+        check(
+            InputMethod::Vni,
+            &[
+                ("10.000d9 5D9 10d99", "10.000đ 5Đ 10d9"),
+                ("SD9T hd9ld9", "SĐT hđlđ"),
+                ("o6to6 vaoooo2", "ôtô vàoooo"),
+            ],
+        );
+        // Từ gõ thiếu bị trả lại nguyên phím thì quay lại gõ tiếp vẫn được.
+        for (keys, next, expected) in [("tiee", "ns", "tiến"), ("wc", "s", "ức")] {
+            let mut e = Engine::default();
+            assert!(e.resume(keys, keys));
+            next.chars().for_each(|k| drop(e.push_key(k)));
+            assert_eq!(e.current_word(), expected);
+        }
+        // Xoá lùi trong chữ viết tắt.
+        let mut e = Engine::default();
+        "SDDT".chars().for_each(|k| drop(e.push_key(k)));
+        for left in ["SĐ", "S"] {
+            e.backspace();
+            assert_eq!(e.current_word(), left);
         }
     }
 
