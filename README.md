@@ -8,6 +8,19 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 > Trạng thái: **bản thử 0.2.2**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
+## In English
+
+**Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text in legacy Vietnamese encodings.
+
+- **Download:** `phimmoc-setup.exe` on the [releases page](https://github.com/toanmai84/phim-moc/releases). Uninstall from *Settings → Apps → Installed apps*.
+- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, and turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle. Uninstalling restores that hotkey.
+- **Code signing:** see the [code signing policy](#chính-sách-ký-số-code-signing-policy).
+- **License:** MIT or Apache-2.0, at your option.
+
+### Privacy
+
+This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored.
+
 ## Cài đặt
 
 Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Muốn tự build thì dùng `.\scripts\build-setup.ps1`, file nằm ở `dist\phimmoc-setup.exe`. Bộ cài là một file duy nhất, không cần thư viện nào khác. Nó làm các việc sau:
@@ -45,13 +58,13 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 
 ## Quyền riêng tư
 
-Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại.
-
-*This program will not transfer any information to other networked systems.*
+Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. ([English](#privacy))
 
 ## Chính sách ký số (Code signing policy)
 
 Dự án đang xin tham gia chương trình ký số miễn phí cho phần mềm mã nguồn mở: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Trước khi được duyệt, bộ cài chưa có chữ ký do tổ chức cấp chứng chỉ xác nhận.
+
+*We are applying to SignPath Foundation for free code signing. Until the project is approved, releases are not signed with a trusted certificate. Only files built by GitHub Actions from this repository will be signed, and every release is approved manually.*
 
 - **Committers and reviewers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
 - **Approvers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
