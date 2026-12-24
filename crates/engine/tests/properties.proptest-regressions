@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 13c4b304f0a47d60b68909868caa671e4d6c8564e1f4ccdb5b887b57060f35a2 # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: false }, keys = ['a', 'A', 'r', 'b', 'e', 'e', 'a']

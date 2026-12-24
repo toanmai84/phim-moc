@@ -2,9 +2,9 @@
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, FILETIME, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, KEY_READ, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey,
-    RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
-    RegQueryInfoKeyW, RegSetKeyValueW,
+    HKEY, KEY_READ, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ,
+    RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegEnumValueW,
+    RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetKeyValueW,
 };
 use windows::core::{HSTRING, PWSTR};
 
@@ -67,9 +67,18 @@ pub fn get_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
 
 /// Chuỗi dài bao nhiêu cũng được; không có thì `None`.
 pub fn get_string(root: HKEY, key: &str, name: &str) -> Option<String> {
+    first_string(root, key, name, RRF_RT_REG_SZ)
+}
+
+/// Mục đầu tiên của một giá trị dạng danh sách (REG_MULTI_SZ).
+pub fn get_first(root: HKEY, key: &str, name: &str) -> Option<String> {
+    first_string(root, key, name, RRF_RT_REG_MULTI_SZ)
+}
+
+fn first_string(root: HKEY, key: &str, name: &str, kind: REG_ROUTINE_FLAGS) -> Option<String> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));
     let query = |data: Option<*mut std::ffi::c_void>, size: &mut u32| unsafe {
-        RegGetValueW(root, &key, &name, RRF_RT_REG_SZ, None, data, Some(size)).is_ok()
+        RegGetValueW(root, &key, &name, kind, None, data, Some(size)).is_ok()
     };
     let mut size = 0u32;
     if !query(None, &mut size) {

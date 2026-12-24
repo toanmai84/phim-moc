@@ -4,9 +4,9 @@ Bộ gõ tiếng Việt cho Windows, viết bằng Rust, dựa trên **Text Serv
 
 Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "Mộc" là mộc mạc: gọn, nhẹ, không quảng cáo, không thu thập dữ liệu. Nó cũng gợi tới những phím gỗ làm cẩn thận, gõ êm.
 
-**Tác giả:** Mai Mỹ Toàn. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
+**Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.4**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.5**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 

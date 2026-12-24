@@ -78,6 +78,7 @@ Phím Mộc thì phần này cũng được xoá, trừ khi bạn chọn giữ l
 
 TÁC GIẢ VÀ GIẤY PHÉP
 Tác giả: Mai Mỹ Toàn.
+Phát triển cùng Claude, trợ lý AI của Anthropic: viết mã, kiểm thử và dò lỗi.
 Mã nguồn mở, viết bằng Rust, theo giấy phép MIT hoặc Apache-2.0 tuỳ bạn chọn. Có dùng thư viện \
 windows-rs của Microsoft (MIT hoặc Apache-2.0).
 Phần mềm được cung cấp nguyên trạng, không kèm bảo hành.

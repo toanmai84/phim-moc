@@ -2363,6 +2363,8 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             '⇥' => Some(tap(0x09)),
             // F12: bắt đầu ca mới trong cửa sổ của `run_host_keys`.
             '⌂' => Some(tap(0x7B)),
+            // Giữ lì phím W (chạy trong game): 20 lần bấm liền rồi mới nhả.
+            '⇓' => Some((0..=20).map(|i| (0x57, i == 20)).collect()),
             // Ctrl+Backspace: xoá cả từ.
             '⊠' => Some(vec![
                 (VK_LCONTROL.0, false),

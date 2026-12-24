@@ -7,7 +7,10 @@ use phimmoc_config::{Result, ToggleKey, toggle_key};
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
-use crate::{LANGUAGES, LAYOUT_HOTKEY, TOGGLE, VIETNAMESE_DEFAULT, add_as_default, release_hotkey};
+use crate::{
+    LANGUAGES, LAYOUT_HOTKEY, TOGGLE, VIETNAMESE_DEFAULT, add_as_default, is_vietnamese,
+    prefers_vietnamese, release_hotkey, start_with_us, startup_layout,
+};
 
 /// Phím nóng của Windows: "2" là Ctrl+Shift.
 const CTRL_SHIFT: &str = "2";
@@ -20,6 +23,8 @@ pub enum Problem {
     NotListed,
     /// Tiếng Việt đang mặc định dùng một bàn phím khác.
     NotDefault,
+    /// Đăng nhập xong Windows dùng bàn phím khác trước, một lúc sau mới tới Phím Mộc.
+    NotAtStartup,
     /// Windows cũng dùng Ctrl+Shift để đổi bàn phím.
     LayoutHotkey,
     /// Windows cũng dùng Ctrl+Shift để đổi ngôn ngữ.
@@ -36,6 +41,9 @@ impl Problem {
             Self::NotDefault => {
                 "Tiếng Việt đang dùng một bàn phím khác, nên Alt+Shift không chọn Phím Mộc."
             }
+            Self::NotAtStartup => {
+                "Khi vừa đăng nhập, Windows dùng bàn phím khác trước, một lúc sau mới tới Phím Mộc."
+            }
             Self::LayoutHotkey => {
                 "Windows cũng dùng Ctrl+Shift để đổi bàn phím, nên đổi V/E có thể tắt luôn Phím Mộc."
             }
@@ -50,13 +58,14 @@ impl Problem {
     pub fn can_fix(self) -> bool {
         matches!(
             self,
-            Self::NotListed | Self::NotDefault | Self::LayoutHotkey
+            Self::NotListed | Self::NotDefault | Self::NotAtStartup | Self::LayoutHotkey
         )
     }
 
     pub fn fix(self) -> Result<()> {
         match self {
             Self::NotListed | Self::NotDefault => add_as_default(),
+            Self::NotAtStartup => start_with_us(),
             Self::LayoutHotkey => release_hotkey(),
             Self::NotInstalled | Self::LanguageHotkey => Err(self.text().into()),
         }
@@ -71,6 +80,8 @@ struct State {
     keyboards: Vec<String>,
     /// CLSID bàn phím mặc định của Tiếng Việt.
     default: Option<String>,
+    /// Tiếng Việt đứng đầu danh sách ngôn ngữ, mà lúc đăng nhập Windows dùng bàn phím khác.
+    late_at_startup: bool,
     layout_hotkey: Option<String>,
     language_hotkey: Option<String>,
     uses_ctrl_shift: bool,
@@ -87,6 +98,8 @@ impl State {
                 .filter(|name| name.contains(':'))
                 .collect(),
             default: get_string(HKEY_CURRENT_USER, VIETNAMESE_DEFAULT, "Default"),
+            late_at_startup: prefers_vietnamese()
+                && startup_layout().is_some_and(|l| !is_vietnamese(&l)),
             layout_hotkey: toggle(LAYOUT_HOTKEY),
             // Windows cũ chỉ ghi "Hotkey".
             language_hotkey: toggle("Language Hotkey").or_else(|| toggle("Hotkey")),
@@ -118,6 +131,9 @@ impl State {
                 .is_some_and(|d| d.eq_ignore_ascii_case(&ours));
             if others && !is_default {
                 found.push(Problem::NotDefault);
+            }
+            if self.late_at_startup {
+                found.push(Problem::NotAtStartup);
             }
         }
         if self.uses_ctrl_shift {
@@ -170,6 +186,7 @@ mod tests {
             default: Some("{470C6CE7-9E50-4E89-95AB-87CB722CA34A}".into()),
             layout_hotkey: Some("3".into()),
             language_hotkey: None,
+            late_at_startup: false,
             uses_ctrl_shift: true,
         }
     }
@@ -209,6 +226,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_another_keyboard_used_at_sign_in() {
+        let state = State {
+            late_at_startup: true,
+            ..good()
+        };
+        assert_eq!(state.problems(), [Problem::NotAtStartup]);
+        assert!(is_vietnamese("0000042a") && is_vietnamese("0001042A"));
+        assert!(!is_vietnamese("00000409") && !is_vietnamese(""));
+    }
+
+    #[test]
     fn finds_hotkeys_taken_by_windows() {
         for layout_hotkey in [None, Some("2".into())] {
             let state = State {
@@ -230,5 +258,20 @@ mod tests {
             ..good()
         };
         assert_eq!(state.problems(), []);
+    }
+
+    /// Đổi thật bàn phím lúc đăng nhập của tài khoản này rồi sửa lại, nên chỉ chạy khi được gọi:
+    /// máy phải có Phím Mộc, bàn phím tiếng Anh, và Tiếng Việt đứng đầu danh sách ngôn ngữ.
+    #[test]
+    #[ignore = "ghi vào danh sách bàn phím của Windows"]
+    fn a_late_start_is_found_and_fixed() -> Result<()> {
+        let english = windows::core::w!("0409:00000409");
+        assert!(crate::InputDll::load()?.set_startup(english));
+        let late = State::read().problems().contains(&Problem::NotAtStartup);
+        Problem::NotAtStartup.fix()?;
+        assert!(late);
+        assert!(!State::read().problems().contains(&Problem::NotAtStartup));
+        assert!(startup_layout().is_some_and(|l| is_vietnamese(&l)));
+        Ok(())
     }
 }

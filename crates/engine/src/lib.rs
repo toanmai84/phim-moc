@@ -636,6 +636,23 @@ mod tests {
     }
 
     #[test]
+    fn backspace_keeps_a_doubled_letter_plain() {
+        let mut e = Engine::new(Options {
+            free_marking: false,
+            spell_check: false,
+            ..opts(InputMethod::Telex)
+        });
+        for k in "aArbeea".chars() {
+            e.push_key(k);
+        }
+        assert_eq!(e.current_word(), "ảbeea");
+        for shown in ["ảbee", "ảbe", "ảb"] {
+            e.backspace();
+            assert_eq!(e.current_word(), shown);
+        }
+    }
+
+    #[test]
     fn resume_continues_a_committed_word() {
         let mut e = Engine::default();
         for (keys, text, next, expected) in [

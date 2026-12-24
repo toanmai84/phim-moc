@@ -24,7 +24,7 @@ const GO_REMOVE_KEEP: i32 = 105;
 /// Các nút cần quyền quản trị: có hình khiên.
 const ELEVATED: [i32; 3] = [GO_INSTALL, GO_REMOVE, GO_REMOVE_KEEP];
 
-const ABOUT: &str = "Tác giả: Mai Mỹ Toàn. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.";
+const ABOUT: &str = "Tác giả: Mai Mỹ Toàn, phát triển cùng Claude (Anthropic). Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.";
 
 /// Chỗ chứa chữ của một trang. TaskDialog giữ con trỏ tới chữ nên trang sống tới khi thoát
 /// chương trình (chỉ vài trang, vài trăm byte).

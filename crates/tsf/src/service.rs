@@ -171,7 +171,11 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
             }
             return Ok(());
         };
-        let (ctrl, shift, other) = async_keys();
+        let down = |vk: u16| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
+        let (ctrl, shift) = (down(VK_CONTROL.0), down(VK_SHIFT.0));
+        // Hỏi hết bàn phím mỗi 10 ms là phí: giữ một mình Shift (viết hoa, chạy trong game) thì
+        // phím khác không đổi được kết quả (xem `ChordPoll::step`).
+        let other = (state.borrow().poll.armed || (ctrl && shift)) && other_key_down();
         let step = state.borrow_mut().poll.step(ctrl, shift, other);
         if step != PollStep::Continue {
             stop_poll(&state);
@@ -185,11 +189,9 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
     });
 }
 
-/// (Ctrl, Shift, phím/nút khác) theo bàn phím và chuột thật.
-fn async_keys() -> (bool, bool, bool) {
+/// Có phím hay nút chuột nào ngoài Ctrl, Shift đang giữ, theo bàn phím và chuột thật.
+fn other_key_down() -> bool {
     let down = |vk: u16| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
-    let ctrl = down(VK_CONTROL.0);
-    let shift = down(VK_SHIFT.0);
     let skip = [
         VK_CONTROL,
         VK_LCONTROL,
@@ -198,8 +200,7 @@ fn async_keys() -> (bool, bool, bool) {
         VK_LSHIFT,
         VK_RSHIFT,
     ];
-    let other = (1u16..=254).any(|vk| !skip.iter().any(|k| k.0 == vk) && down(vk));
-    (ctrl, shift, other)
+    (1u16..=254).any(|vk| !skip.iter().any(|k| k.0 == vk) && down(vk))
 }
 
 /// Trạng thái các phím bổ trợ khác (đọc bằng `GetKeyState`).
@@ -579,7 +580,8 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
         // Chỉ hỏi ở đầu từ: đang gõ dở thì chắc chắn không phải ô mật khẩu.
         Some(c) if state.borrow().engine.accepts_key(c) => {
             let ask = !composing && !state.borrow().vietnamese_in_password;
-            let no_text = !composing && is_imm32(ctx) && focus_takes_no_text(ctx);
+            let no_text =
+                !composing && is_imm32(ctx) && focus_takes_no_text(ctx, is_repeat(lparam));
             if no_text || (ask && is_password(state, ctx)) {
                 KeyAction::Pass
             } else {
@@ -986,7 +988,7 @@ fn commit_in_order(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) ->
 /// phát video, phần mềm có phím tắt một chữ cái… Windows giả lập ô nhập IMM32 cho mọi cửa sổ, nên
 /// nếu bộ gõ gom phím ở đó thì phím không tới nơi, còn chữ hiện trong một ô tạm ở góc trên bên trái
 /// màn hình.
-fn focus_takes_no_text(ctx: &ITfContext) -> bool {
+fn focus_takes_no_text(ctx: &ITfContext, repeat: bool) -> bool {
     let mut info = GUITHREADINFO {
         cbSize: size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
@@ -997,15 +999,16 @@ fn focus_takes_no_text(ctx: &ITfContext) -> bool {
         return false;
     }
     is_list_or_button(&focused_class())
-        || (is_emulated(ctx) && !places_composition(unsafe { GetFocus() }))
+        || (is_emulated(ctx) && !places_composition(unsafe { GetFocus() }, repeat))
 }
 
 /// Cửa sổ tự vẽ có biết hiện chữ đang ghép không. Phần mềm tự vẽ ô nhập phải cho bộ gõ biết chỗ
 /// hiện chữ, hoặc nhận việc tự hiện chữ, muộn nhất là lúc bộ gõ bắt đầu ghép; game, trình phát
 /// video… thì để mặc Windows lo.
-fn places_composition(window: HWND) -> bool {
-    /// Trong khoảng này thì dùng lại câu trả lời trước: Windows hỏi mỗi phím hai lần, và giữ lì
-    /// phím trong game thì phím lặp 30 lần mỗi giây.
+///
+/// `repeat`: phím đang giữ tự lặp (giữ W để chạy trong game), vẫn là câu trả lời của lần bấm đầu.
+fn places_composition(window: HWND, repeat: bool) -> bool {
+    /// Trong khoảng này thì dùng lại câu trả lời trước: Windows hỏi mỗi phím hai lần.
     const KEEP_MS: u64 = 300;
     thread_local! {
         static LAST: Cell<(isize, u64, bool)> = const { Cell::new((0, 0, false)) };
@@ -1015,7 +1018,7 @@ fn places_composition(window: HWND) -> bool {
     }
     let now = unsafe { GetTickCount64() };
     let (asked, at, answer) = LAST.get();
-    if asked == window.0 as isize && now.saturating_sub(at) < KEEP_MS {
+    if asked == window.0 as isize && (repeat || now.saturating_sub(at) < KEEP_MS) {
         return answer;
     }
     let draws = draws_composition(window);

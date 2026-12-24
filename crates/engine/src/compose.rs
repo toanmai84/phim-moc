@@ -171,11 +171,13 @@ pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<ch
             kept.map(|(_, &k)| k).collect()
         })
         .collect();
-    candidates.push(spell_out(target, options.input_method, false));
+    candidates.push(spell_out(target, options.input_method, false, false));
     if options.input_method == InputMethod::Telex {
         // Sau "q" chỉ phím "w" đứng riêng mới ra "ư" ("quw" thì "u" thuộc phụ âm "qu").
-        candidates.push(spell_out(target, options.input_method, true));
+        candidates.push(spell_out(target, options.input_method, true, false));
     }
+    // Hai vần liền nhau (tắt kiểm tra chính tả): thanh nằm ở vần đầu ("ảbee" là "arbee").
+    candidates.push(spell_out(target, options.input_method, false, true));
     // Chữ không dấu thì phím cũng chính là chữ. (Chữ có dấu không phải phím: engine hiện lại
     // nguyên phím lạ nên trông như khớp, nhưng gõ tiếp sẽ sai.)
     if target.is_ascii() {
@@ -202,8 +204,9 @@ pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<ch
 }
 
 /// Phím để gõ một chữ có dấu: dấu phụ ngay sau chữ cái, dấu thanh ngay sau vần.
-/// `lone_w`: viết "ư" bằng một phím `w` của Telex thay cho `uw`.
-fn spell_out(text: &str, method: InputMethod, lone_w: bool) -> Vec<char> {
+/// `lone_w`: viết "ư" bằng một phím `w` của Telex thay cho `uw`. `tone_first`: dấu thanh ngay sau
+/// chữ mang dấu, không chờ hết vần.
+fn spell_out(text: &str, method: InputMethod, lone_w: bool, tone_first: bool) -> Vec<char> {
     let vni = method == InputMethod::Vni;
     let mut keys = Vec::new();
     let mut tone = Tone::None;
@@ -226,10 +229,11 @@ fn spell_out(text: &str, method: InputMethod, lone_w: bool) -> Vec<char> {
             (Mark::Hat | Mark::Stroke, false) => keys.push(base.to_ascii_lowercase()),
             (Mark::Horn | Mark::Breve, false) => keys.push('w'),
         }
+        let settled = tone_first && tone != Tone::None;
         if t != Tone::None {
             tone = t;
         }
-        if syllable::is_vowel(base.to_ascii_lowercase()) {
+        if !settled && syllable::is_vowel(base.to_ascii_lowercase()) {
             tone_at = keys.len();
         }
     }

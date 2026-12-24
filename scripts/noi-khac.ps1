@@ -62,6 +62,7 @@ try {
         switch ($kind) {
             'game' {
                 foreach ($k in 'wasd', 'ddaa', 'ssff', 'f', 'uw') { Send $kind "⌂$k"; Check "phím $k" ((Read-Log $f) -replace '^\[ghép\] ', '') (Plain $k); Check "không hiện ô chữ ở góc màn hình" (Get-Boxes) '' }
+                Send $kind '⌂⇓'; Check 'giữ lì phím w' ((Read-Log $f) -replace '^\[ghép\] ', '') ((@("+57 'w'") * 20 + '-57') -join ' ')
             }
             'menu' {
                 foreach ($m in @('s', 2), @('d', 1), @('a', 3), @('o', 4)) { Send $kind '⌂'; Send $kind $m[0]; Check "menu, phím $($m[0])" ([regex]::Match((Read-Log $f), '#\d+').Value) "#$($m[1])"; Send $kind '⎋' }

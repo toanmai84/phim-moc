@@ -140,7 +140,9 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.
-        $flags = @("--user-data-dir=`"$tmp\$proc`"", '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--proxy-server=127.0.0.1:9', '--host-resolver-rules="MAP * ~NOTFOUND"', '--window-size=900,600')
+        # Thanh địa chỉ dùng hồ sơ riêng: chung hồ sơ thì Edge mở lại cửa sổ trang thử của ca trước.
+        $data = "$tmp\$proc$(if ($t[0] -eq 'diachi') { '-diachi' })"
+        $flags = @("--user-data-dir=`"$data`"", '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--proxy-server=127.0.0.1:9', '--host-resolver-rules="MAP * ~NOTFOUND"', '--window-size=900,600')
         $flags += if ($t[0] -eq 'diachi') { 'about:blank' } else { "--app=$url#$($t[0])" }
         Start-Process $path -ArgumentList $flags
         $mine = $null

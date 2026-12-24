@@ -24,14 +24,14 @@ use windows::Win32::UI::TextServices::{
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_SETLANGTOGGLE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, s, w};
+use windows::core::{BOOL, HSTRING, PCSTR, PCWSTR, s, w};
 
 use phimmoc_config::DEFAULT_KEY as SETTINGS;
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 
 use phimmoc_config::Result;
 use phimmoc_config::registry::{
-    delete_tree, delete_value, get_string, set_string, subkeys, value_names,
+    delete_tree, delete_value, get_first, get_string, set_string, subkeys, value_names,
 };
 
 const TOGGLE: &str = r"Keyboard Layout\Toggle";
@@ -45,6 +45,9 @@ const LAYOUT_HOTKEY: &str = "Layout Hotkey";
 const NO_HOTKEY: &str = "3";
 /// Giá trị cũ của `Layout Hotkey`, để trả lại khi gỡ ("" nghĩa là trước đó không có).
 const SAVED_HOTKEY: &str = "PreviousLayoutHotkey";
+
+/// Bàn phím Windows dùng lúc đăng nhập trước khi cài Phím Mộc, để trả lại khi gỡ.
+const SAVED_STARTUP: &str = "PreviousStartup";
 
 /// Tham số để chương trình này tự gọi lại [`make_default`] trong tiến trình mới.
 pub const MAKE_DEFAULT_ARG: &str = "--user-default";
@@ -63,11 +66,20 @@ impl InputDll {
 
     /// Thêm (`flags` = 0) hoặc bớt một bàn phím cho người dùng hiện tại.
     fn install(&self, id: PCWSTR, flags: u32) -> bool {
-        type InstallLayoutOrTip = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+        self.call(s!("InstallLayoutOrTip"), id, flags)
+    }
+
+    /// Đặt bàn phím Windows dùng ngay khi đăng nhập.
+    fn set_startup(&self, id: PCWSTR) -> bool {
+        self.call(s!("SetDefaultLayoutOrTip"), id, 0)
+    }
+
+    fn call(&self, name: PCSTR, id: PCWSTR, flags: u32) -> bool {
+        type LayoutOrTip = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
         unsafe {
-            GetProcAddress(self.0, s!("InstallLayoutOrTip")).is_some_and(|f| {
-                // SAFETY: chữ ký theo tài liệu: BOOL (LPCWSTR psz, DWORD dwFlags).
-                let f: InstallLayoutOrTip = std::mem::transmute(f);
+            GetProcAddress(self.0, name).is_some_and(|f| {
+                // SAFETY: hai hàm cùng chữ ký theo tài liệu: BOOL (LPCWSTR psz, DWORD dwFlags).
+                let f: LayoutOrTip = std::mem::transmute(f);
                 f(id, flags).as_bool()
             })
         }
@@ -95,10 +107,13 @@ fn current_layouts() -> Vec<String> {
     found
 }
 
+/// Phím Mộc theo cách ghi của Windows, dạng `042a:{…}{…}`.
+fn our_id() -> String {
+    format!("{LANGID_VIETNAMESE:04x}:{{{CLSID_PHIMMOC:?}}}{{{PROFILE_PHIMMOC:?}}}")
+}
+
 fn layout_or_tip(flags: u32) -> Result<()> {
-    let id = HSTRING::from(format!(
-        "{LANGID_VIETNAMESE:04x}:{{{CLSID_PHIMMOC:?}}}{{{PROFILE_PHIMMOC:?}}}"
-    ));
+    let id = HSTRING::from(our_id());
     let input = InputDll::load()?;
     // Hồ sơ Windows mới tinh có thể chưa ghi danh sách nạp bàn phím (`Preload`). Thêm Phím
     // Mộc lúc đó thì Windows chỉ nạp mỗi tiếng Việt, không chuyển về tiếng Anh được nữa.
@@ -177,15 +192,52 @@ fn release_hotkey() -> Result<()> {
     Ok(())
 }
 
+/// Bàn phím Windows dùng ngay khi đăng nhập, dạng `00000409`.
+fn startup_layout() -> Option<String> {
+    get_string(HKEY_CURRENT_USER, PRELOAD, "1")
+}
+
+fn is_vietnamese(layout: &str) -> bool {
+    u32::from_str_radix(layout, 16).is_ok_and(|id| id & 0xffff == u32::from(LANGID_VIETNAMESE))
+}
+
+/// Tiếng Việt đứng đầu danh sách ngôn ngữ của người dùng.
+fn prefers_vietnamese() -> bool {
+    get_first(HKEY_CURRENT_USER, LANGUAGES, "Languages")
+        .is_some_and(|tag| tag == "vi" || tag.starts_with("vi-"))
+}
+
+/// Dùng Phím Mộc ngay khi đăng nhập. Để bàn phím khác đứng đầu thì Windows vào bằng bàn phím đó,
+/// khoảng mười giây sau mới chuyển: gõ ngay lúc ấy ra chữ không dấu.
+fn start_with_us() -> Result<()> {
+    let id = HSTRING::from(our_id());
+    let input = InputDll::load()?;
+    input
+        .set_startup(PCWSTR(id.as_ptr()))
+        .then_some(())
+        .ok_or_else(|| "Windows không đặt được Phím Mộc làm bàn phím khi đăng nhập.".into())
+}
+
 /// Chương trình gọi hàm này phải nhận tham số [`MAKE_DEFAULT_ARG`] và chạy [`make_default`].
 fn add_as_default() -> Result<()> {
+    // Đặt mặc định của Tiếng Việt xong thì Windows đưa bàn phím khác lên đầu danh sách nạp khi đăng
+    // nhập, nên phải xem trước và đặt lại sau. Người đã có Phím Mộc mà chọn bắt đầu bằng bàn phím
+    // khác thì giữ ý họ.
+    let before = startup_layout();
+    let is_new = !current_layouts()
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(&our_id()));
+    let start = is_new || prefers_vietnamese() || before.as_deref().is_some_and(is_vietnamese);
+    if is_new && let Some(layout) = before.filter(|l| !is_vietnamese(l)) {
+        set_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP, &layout)?;
+    }
     layout_or_tip(0)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // Thường được ngay ở lần hai; tối đa khoảng 5 giây cho máy chậm.
     for _ in 0..25 {
         let status = Command::new(&exe).arg(MAKE_DEFAULT_ARG).status();
         if status.map_err(|e| e.to_string())?.success() {
-            return Ok(());
+            return if start { start_with_us() } else { Ok(()) };
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -206,14 +258,30 @@ pub fn disable() -> Result<()> {
         None => Ok(()),
     };
     reload_hotkeys();
-    tip.and(hotkey)
+    // Còn bàn phím Tiếng Việt khác thì nó vẫn đứng đầu: trả lại bàn phím ban đầu.
+    let startup = match get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP) {
+        Some(old) if startup_layout().as_deref().is_some_and(is_vietnamese) => {
+            let language = old.get(4..).unwrap_or_default();
+            let id = HSTRING::from(format!("{language}:{old}"));
+            InputDll::load().map(|input| {
+                // Bàn phím cũ không còn thì để Windows tự chọn.
+                input.set_startup(PCWSTR(id.as_ptr()));
+            })
+        }
+        _ => Ok(()),
+    };
+    tip.and(hotkey).and(startup)
 }
 
 /// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ
 /// của bộ cài.
 pub fn forget(keep: bool) -> Result<()> {
     if keep {
-        delete_value(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY)
+        delete_value(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY).and(delete_value(
+            HKEY_CURRENT_USER,
+            SETTINGS,
+            SAVED_STARTUP,
+        ))
     } else {
         delete_tree(HKEY_CURRENT_USER, SETTINGS)
     }
