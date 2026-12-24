@@ -27,14 +27,23 @@ fn options() -> impl Strategy<Value = Options> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
+        any::<bool>(),
     )
         .prop_map(
-            |(input_method, tone_style, free_marking, spell_check, bracket_vowels)| Options {
+            |(
                 input_method,
                 tone_style,
                 free_marking,
                 spell_check,
                 bracket_vowels,
+                quick_consonants,
+            )| Options {
+                input_method,
+                tone_style,
+                free_marking,
+                spell_check,
+                bracket_vowels,
+                quick_consonants,
             },
         )
 }
@@ -125,19 +134,26 @@ proptest! {
 
     #[test]
     fn backspace_removes_one_visible_char(o in options(), keys in prop::collection::vec(ascii_key(), 1..14)) {
+        let quick = o.quick_consonants;
         let mut engine = Engine::new(o);
         for k in keys {
             engine.push_key(k);
         }
         while !engine.current_word().is_empty() {
             let before = engine.current_word().to_owned();
+            let typed = engine.current_keys().chars().count();
             let raw = before == engine.current_keys();
             prop_assert!(engine.backspace().is_some());
             let after = engine.current_word();
             if !raw {
                 prop_assert_eq!(after.chars().count() + 1, before.chars().count(), "{} -> {}", before, after);
             }
-            prop_assert!(after.chars().count() < before.chars().count());
+            if raw && quick {
+                // "agb" → "ang": bỏ phím gõ nhầm thì về đúng chữ trước đó, có thể dài hơn phím.
+                prop_assert_eq!(engine.current_keys().chars().count() + 1, typed);
+            } else {
+                prop_assert!(after.chars().count() < before.chars().count());
+            }
         }
         prop_assert!(engine.backspace().is_none());
     }

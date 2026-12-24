@@ -246,6 +246,8 @@ struct Word {
     composition: RefCell<Option<ITfComposition>>,
     /// Ô chứa từ này.
     context: RefCell<Option<ITfContext>>,
+    /// Chữ đã ghi vào composition ở lần sửa gần nhất.
+    shown: RefCell<String>,
     /// Số lần sửa đã xin.
     asked: Cell<u32>,
     /// Đã sang từ khác: lần sửa cuối cùng phải chốt luôn, không để composition treo.
@@ -961,6 +963,7 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
             let mut s = state.borrow_mut();
             s.word.composition.replace(Some(started));
             s.word.context.replace(Some(ctx.clone()));
+            s.word.shown.replace(word.clone());
             s.composed = word;
             s.glued = false;
             s.function_place = false;
@@ -1308,6 +1311,7 @@ fn apply_settings(state: &Shared) {
         o.tone_style = settings::tone_style();
         o.spell_check = settings::spell_check();
         o.bracket_vowels = settings::bracket_vowels();
+        o.quick_consonants = settings::quick_consonants();
     });
     state.borrow_mut().vietnamese_in_password = settings::vietnamese_in_password();
     let key = settings::toggle_key();
@@ -1622,8 +1626,15 @@ impl ITfEditSession_Impl for EditSession_Impl {
                 return Ok(());
             };
             let range = unsafe { composition.GetRange()? };
-            unsafe { range.SetText(ec, 0, &wide)? };
-            move_caret_to_end(&d.context, &range, ec)?;
+            // Chốt đúng chữ đang hiện: ghi lại y như cũ chỉ bắt ứng dụng vẽ lại, chậm thêm vô ích.
+            let settled = commit
+                && *d.word.shown.borrow() == d.text
+                && caret_is_at_end(&d.context, &range, ec).unwrap_or(false);
+            if !settled {
+                unsafe { range.SetText(ec, 0, &wide)? };
+                d.word.shown.replace(d.text.clone());
+                move_caret_to_end(&d.context, &range, ec)?;
+            }
             if commit || wide.is_empty() {
                 d.word.composition.take();
                 unsafe { composition.EndComposition(ec)? };
@@ -1660,6 +1671,20 @@ fn text_before(range: &ITfRange, ec: u32) -> String {
         Ok::<_, windows::core::Error>(text.map(|c| c.unwrap_or(' ')).collect())
     };
     read().unwrap_or_default()
+}
+
+/// Con trỏ đã đứng sẵn ở cuối `range`, không có vùng bôi đen.
+fn caret_is_at_end(ctx: &ITfContext, range: &ITfRange, ec: u32) -> Result<bool> {
+    let mut selection = [TF_SELECTION::default()];
+    let mut fetched = 0u32;
+    unsafe { ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)? };
+    let [first] = selection;
+    let Some(caret) = ManuallyDrop::into_inner(first.range) else {
+        return Ok(false);
+    };
+    unsafe {
+        Ok(caret.IsEmpty(ec)?.as_bool() && caret.CompareStart(ec, range, TF_ANCHOR_END)? == 0)
+    }
 }
 
 fn move_caret_to_end(ctx: &ITfContext, range: &ITfRange, ec: u32) -> Result<()> {

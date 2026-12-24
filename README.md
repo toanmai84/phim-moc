@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.9**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.10**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -52,6 +52,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
+- **Gõ nhanh phụ âm** (mặc định tắt): đầu từ `cc` ch, `gg` gi, `kk` kh, `nn` ng, `pp` ph, `qq` qu, `tt` th, `f` ph, `j` gi; cuối từ `g` ng, `h` nh, `k` ch. Ví dụ `ccaof` → chào, `nhah` → nhanh, `cagf` → càng. Gõ đủ như thường vẫn được. Chỉ đổi khi ra âm tiết đúng, nên cc, ok, file vẫn nguyên; nhưng tag, fan thì thành tang, phan.
 - **Từ tiếng Anh**: password, office, error, message giữ đủ chữ; data, keep, root, more, does, down, soon, taxi trở lại nguyên chữ khi gõ xong từ. Từ trùng với chữ Việt có nghĩa (now → nơ, see → sê) thì không đoán được: đổi sang E, hoặc thêm vào bảng gõ tắt như trên. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
 - **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
 - **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.

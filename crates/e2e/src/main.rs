@@ -1606,6 +1606,27 @@ fn run_bracket_case(host: &mut Host, report: &mut Report) {
         );
     }
     let _ = phimmoc_config::save(phimmoc_config::bracket_setting(false));
+    let on = phimmoc_config::save(phimmoc_config::quick_setting(true));
+    host.reset();
+    if on.is_ok() && reload_settings(host, report) {
+        for (typed, wanted) in [
+            ("ccaof nhah ttafh fowr ", "chào nhanh thành phở "),
+            ("cc ok ggif, cagf. ", "cc ok gì, càng. "),
+        ] {
+            host.reset();
+            for k in keys_of(typed) {
+                host.press(k);
+            }
+            report.check("gõ nhanh phụ âm", &keys_of(typed), wanted, &host.text(0));
+        }
+        host.reset();
+        for k in keys_of("ttafh").into_iter().chain([Key::Back, Key::Back]) {
+            host.press(k);
+        }
+        let text = host.text(0);
+        report.check("gõ nhanh phụ âm, xoá lùi", &keys_of("ttafh"), "thà", &text);
+    }
+    let _ = phimmoc_config::save(phimmoc_config::quick_setting(false));
     host.reset();
     reload_settings(host, report);
     host.reset();

@@ -23,6 +23,7 @@ mod english;
 mod golden;
 mod letters;
 mod macros;
+mod quick;
 mod syllable;
 
 pub use charset::{Charset, convert_charset, detect_charset};
@@ -67,6 +68,8 @@ pub struct Options {
     pub spell_check: bool,
     /// Telex: phím `[` ra "ơ", `]` ra "ư". Gõ đúp thì ra chính dấu ngoặc.
     pub bracket_vowels: bool,
+    /// Gõ nhanh phụ âm: "cca" → cha, "fa" → pha, "nhah" → nhanh, "cag" → cang.
+    pub quick_consonants: bool,
 }
 
 impl Default for Options {
@@ -77,6 +80,7 @@ impl Default for Options {
             free_marking: true,
             spell_check: true,
             bracket_vowels: false,
+            quick_consonants: false,
         }
     }
 }

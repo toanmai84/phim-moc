@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace PM -Name W -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetWindowDC(IntPtr h);
+[DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+[DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, uint r);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
 [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string l);
@@ -16,7 +19,6 @@ Add-Type -Namespace PM -Name W -MemberDefinition @'
 [DllImport("user32.dll", EntryPoint = "PostMessageW")] public static extern bool Post(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
@@ -59,7 +61,9 @@ function Save-Shot([string]$path) {
     Start-Sleep -Milliseconds 500 # nút đổi trạng thái có hiệu ứng mờ dần
     $r = New-Object PM.W+RECT; [void][PM.W]::GetWindowRect($script:h, [ref]$r)
     $bmp = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-    [void][PM.W]::PrintWindow($script:h, $dc, 2); $g.ReleaseHdc($dc); $bmp.Save($path)
+    # Đọc thẳng bề mặt cửa sổ: PrintWindow ép vẽ lại nên có lúc chụp trúng khi tiêu đề khung chưa vẽ xong.
+    $src = [PM.W]::GetWindowDC($script:h); [void][PM.W]::BitBlt($dc, 0, 0, $bmp.Width, $bmp.Height, $src, 0, 0, 0xCC0020); [void][PM.W]::ReleaseDC($script:h, $src)
+    $g.ReleaseHdc($dc); $bmp.Save($path)
 }
 if ([PM.W]::FindWindowW('PhimMocSettings', [NullString]::Value) -ne $z -or [PM.W]::FindWindowW('PhimMocConvert', [NullString]::Value) -ne $z) { Write-Host 'Cửa sổ cài đặt đang mở: đóng nó trước đã.'; exit 2 }
 $p = $null
@@ -84,6 +88,9 @@ try {
     Click 100; Click 114; Check 'phím ngoặc ra ơ, ư' (Value 'Config' 'BracketVowels') 1
     Click 114; Check 'phím ngoặc lại là ngoặc' (Value 'Config' 'BracketVowels') 0
     Click 102; Check 'VNI thì không chọn được phím ngoặc' ([PM.W]::IsWindowEnabled((Item 114))) 'False'
+    Check 'gõ nhanh phụ âm mặc định tắt' ([PM.W]::Send((Item 115), 0xF0, $z, $z)) 0
+    Click 115; Check 'bật gõ nhanh phụ âm' (Value 'Config' 'QuickConsonants') 1
+    Click 115; Check 'tắt gõ nhanh phụ âm' (Value 'Config' 'QuickConsonants') 0
     Check 'ô mật khẩu gõ thẳng theo mặc định' ([PM.W]::Send((Item 113), 0xF0, $z, $z)) 1
     Click 113; Check 'cho gõ tiếng Việt ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 1
     Click 113; Check 'gõ thẳng ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 0

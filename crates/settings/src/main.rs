@@ -75,6 +75,7 @@ const ID_CHECK: i32 = 140;
 const ID_ABOUT: i32 = 141;
 const ID_PASSWORD: i32 = 113;
 const ID_BRACKET: i32 = 114;
+const ID_QUICK: i32 = 115;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -148,6 +149,7 @@ fn load_options(window: HWND) {
     set_check(window, ID_SPELL, config::spell_check());
     set_check(window, ID_BRACKET, config::bracket_vowels());
     allow_bracket(window);
+    set_check(window, ID_QUICK, config::quick_consonants());
     set_check(window, ID_PASSWORD, !config::vietnamese_in_password());
     let (_, row) = config::toggle_setting(config::toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
@@ -450,6 +452,10 @@ fn command(window: HWND, id: i32, code: u32) {
             let setting = config::bracket_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
+        ID_QUICK => {
+            let setting = config::quick_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
         ID_PASSWORD => {
             let setting = config::password_setting(!is_checked(window, id));
             saved(window, config::save(setting));
@@ -663,8 +669,8 @@ fn build(b: &Builder) -> Result<()> {
             text,
             style,
             ID_METHOD + i,
-            // Chừa chỗ bên phải hàng Telex cho tuỳ chọn dấu ngoặc.
-            (30, 32 + 23 * i, if i == 0 { 120 } else { 420 }, 21),
+            // Chừa chỗ bên phải hàng Telex và VNI cho hai tuỳ chọn.
+            (30, 32 + 23 * i, if i == 1 { 420 } else { 120 }, 21),
         )?;
     }
     let check = BS_AUTOCHECKBOX as u32 | tab | group;
@@ -674,6 +680,13 @@ fn build(b: &Builder) -> Result<()> {
         check,
         ID_BRACKET,
         (250, 32, 206, 21),
+    )?;
+    b.add(
+        button,
+        "Gõ nhanh phụ &âm (cc → ch)",
+        check,
+        ID_QUICK,
+        (250, 78, 206, 21),
     )?;
     b.add(
         button,

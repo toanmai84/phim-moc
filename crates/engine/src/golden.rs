@@ -274,3 +274,49 @@ fn marks_and_tones_may_come_at_any_later_point() {
     assert!(checked > 100_000, "chỉ thử {checked} ca");
     assert!(failures.is_empty(), "{count} lỗi:\n{}", failures.join("\n"));
 }
+
+/// Gõ xong từ rồi bấm dấu cách thì chữ phải ở nguyên: thêm một từ tiếng Anh vào `english.rs` từng làm
+/// mất chữ "bề" (gõ `beef`). Bật gõ nhanh phụ âm cũng không được đổi từ gõ đủ chính tả.
+#[test]
+fn finished_syllables_stay_vietnamese() {
+    let mut changed = std::collections::BTreeSet::new();
+    let mut quick_changed = Vec::new();
+    for method in [InputMethod::Telex, InputMethod::Vni] {
+        let options = Options {
+            input_method: method,
+            ..Options::default()
+        };
+        let quick = Options {
+            quick_consonants: true,
+            ..options.clone()
+        };
+        for (word, nucleus_end) in &all_syllables() {
+            // Thiếu thanh ("bât") hay đứng cuối bằng "ă": cố ý trả lại phím.
+            if syllable::is_unfinished(word) {
+                continue;
+            }
+            for tone_after_nucleus in [false, true] {
+                let keys = keys_for(word, *nucleus_end, method, tone_after_nucleus) + " ";
+                let got = convert(&keys, &options);
+                if got.trim_end() != syllable::render(word, options.tone_style) {
+                    changed.insert(format!(
+                        "{keys}{}",
+                        syllable::render(word, options.tone_style)
+                    ));
+                }
+                if convert(&keys, &quick) != got {
+                    quick_changed.push(keys);
+                }
+            }
+        }
+    }
+    assert!(quick_changed.is_empty(), "{quick_changed:?}");
+    let changed: Vec<String> = changed.into_iter().collect();
+    // Âm tiết đúng vần mà vô nghĩa, nhường cho từ tiếng Anh. Có thêm chữ nào ở đây thì phải chắc chắn
+    // là không ai cần gõ nó.
+    assert_eq!(
+        changed.join(", "),
+        "does doé, door dổ, down dơn, goes goé, per pẻ, poor pổ, post pót, sees sế, soon sôn, \
+         term tẻm, town tơn, trees trế"
+    );
+}

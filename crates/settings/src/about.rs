@@ -114,11 +114,12 @@ fn report() -> String {
     let [signed_in, unlocked] = phimmoc_keyboard::last_sign_in();
     let on = |on: bool| if on { "bật" } else { "tắt" };
     format!(
-        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\n\
+        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\n\
          Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
         windows_version(),
         on(config::spell_check()),
         on(config::bracket_vowels()),
+        on(config::quick_consonants()),
         config::toggle_key().name().unwrap_or("không dùng"),
         on(!config::vietnamese_in_password()),
         config::macros().iter().count(),

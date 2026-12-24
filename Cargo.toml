@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/engine", "crates/config", "crates/keyboard", "crates/resource", "crates/settings", "crates/tsf", "crates/e2e", "crates/setup"]
 
 [workspace.package]
-version = "0.2.9"
+version = "0.2.10"
 authors = ["Mai Mỹ Toàn"]
 edition = "2024"
 rust-version = "1.85"
@@ -17,6 +17,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Bài thử của engine gõ hàng trăm nghìn âm tiết: không tối ưu thì mất nửa phút.
+[profile.dev.package.phimmoc-engine]
+opt-level = 2
 
 [profile.release]
 opt-level = 3

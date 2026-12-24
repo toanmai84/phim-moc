@@ -230,7 +230,7 @@ fn add_as_default() -> Result<()> {
         .iter()
         .any(|k| k.eq_ignore_ascii_case(&our_id()));
     let start = is_new || prefers_vietnamese() || before.as_deref().is_some_and(is_vietnamese);
-    if is_new && let Some(layout) = before.filter(|l| !is_vietnamese(l)) {
+    if let Some(layout) = before.filter(|l| is_new && !is_vietnamese(l)) {
         set_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP, &layout)?;
     }
     layout_or_tip(0)?;

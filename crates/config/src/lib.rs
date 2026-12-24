@@ -8,6 +8,7 @@
 //! - `Config\InputMethod`: kiểu gõ; `OldToneStyle`: đặt dấu kiểu cũ (òa, úy); `SpellCheck`: kiểm
 //!   tra chính tả; `ToggleKey`: phím tắt đổi V/E; `VietnameseInPassword`: bỏ dấu cả ở ô mật khẩu;
 //!   `BracketVowels`: Telex, phím `[` `]` ra ơ, ư.
+//!   `QuickConsonants`: gõ nhanh phụ âm (cc ra ch, g cuối từ ra ng).
 //!   Dùng chung mọi nơi.
 //! - `Macros\<chữ tắt>`: nội dung gõ tắt (chữ tắt viết thường).
 //! - `Modes\<tên exe>`: chế độ của từng ứng dụng, 1 = tiếng Anh, 0 = tiếng Việt. Chỉ có
@@ -38,6 +39,7 @@ pub const INPUT_METHOD: &str = "InputMethod";
 pub const OLD_TONE_STYLE: &str = "OldToneStyle";
 pub const SPELL_CHECK: &str = "SpellCheck";
 pub const BRACKET_VOWELS: &str = "BracketVowels";
+pub const QUICK_CONSONANTS: &str = "QuickConsonants";
 pub const TOGGLE_KEY: &str = "ToggleKey";
 pub const VIETNAMESE_IN_PASSWORD: &str = "VietnameseInPassword";
 
@@ -101,6 +103,10 @@ pub fn bracket_setting(on: bool) -> Setting {
     (BRACKET_VOWELS, u32::from(on))
 }
 
+pub fn quick_setting(on: bool) -> Setting {
+    (QUICK_CONSONANTS, u32::from(on))
+}
+
 pub fn password_setting(vietnamese: bool) -> Setting {
     (VIETNAMESE_IN_PASSWORD, u32::from(vietnamese))
 }
@@ -123,6 +129,7 @@ pub fn parse_setting(text: &str) -> Option<Setting> {
         (OLD_TONE_STYLE, 1),
         (SPELL_CHECK, 1),
         (BRACKET_VOWELS, 1),
+        (QUICK_CONSONANTS, 1),
         (TOGGLE_KEY, 2),
         (VIETNAMESE_IN_PASSWORD, 1),
     ]
@@ -169,6 +176,11 @@ pub fn spell_check() -> bool {
 /// Telex: phím `[` `]` ra ơ, ư; chưa lưu thì không, vì `[ ]` cần khi viết mã.
 pub fn bracket_vowels() -> bool {
     read(BRACKET_VOWELS) == Some(1)
+}
+
+/// Gõ nhanh phụ âm; chưa lưu thì không, vì "tag", "fan" cũng thành chữ Việt.
+pub fn quick_consonants() -> bool {
+    read(QUICK_CONSONANTS) == Some(1)
 }
 
 /// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).

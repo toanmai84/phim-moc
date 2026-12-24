@@ -9,6 +9,7 @@
 //!   các phím đã gõ, ví dụ `text`, `windows`.
 
 use crate::english;
+use crate::quick;
 use crate::syllable::{self, Letter, Mark, Tone, Word};
 use crate::{InputMethod, Options};
 
@@ -151,6 +152,20 @@ pub(crate) fn lacks_tone(keys: &[char], options: &Options) -> bool {
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
 fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
+    let typed = compose_keys(keys, options);
+    if !options.quick_consonants || typed.as_ref().is_ok_and(syllable::is_valid) {
+        return typed;
+    }
+    // Gõ đúng chính tả luôn được ưu tiên; chỉ khi không ra âm tiết nào mới hiểu là gõ nhanh.
+    quick::expand(keys, options.input_method)
+        .and_then(|full| {
+            let word = compose_keys(&full.keys, options).ok()?;
+            quick::is_real(&word, full.tail).then_some(word)
+        })
+        .map_or(typed, Ok)
+}
+
+fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
     let mut word = Word::default();
     for (i, &key) in keys.iter().enumerate() {
         let action = action_for(key, options);
