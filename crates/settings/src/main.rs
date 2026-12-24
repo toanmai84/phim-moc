@@ -931,8 +931,8 @@ fn main() -> ExitCode {
     if args == [phimmoc_keyboard::MAKE_DEFAULT_ARG] {
         return ExitCode::from(u8::from(phimmoc_keyboard::make_default().is_err()));
     }
-    if args == [phimmoc_keyboard::SIGN_IN_ARG] {
-        phimmoc_keyboard::choose_at_sign_in();
+    if args == [phimmoc_keyboard::SIGN_IN_ARG] || args == [phimmoc_keyboard::KEEP_ARG] {
+        phimmoc_keyboard::keep_choice(args == [phimmoc_keyboard::SIGN_IN_ARG]);
         return ExitCode::SUCCESS;
     }
     let done = match args.as_slice() {

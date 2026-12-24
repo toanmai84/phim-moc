@@ -109,19 +109,44 @@ fn install(silent: bool, parent: HWND) -> Result<()> {
     if !supported_machine() {
         return Err(NOT_X64.into());
     }
-    machine_step(false, silent, parent)?;
-    user::enable()
+    let was_keeping = user::stop_keeping();
+    if let Err(e) = machine_step(false, silent, parent) {
+        // Không cấp quyền quản trị thì bản cũ còn nguyên: chạy lại chương trình vừa tắt.
+        if was_keeping {
+            keep_choice(silent);
+        }
+        return Err(e);
+    }
+    let enabled = user::enable();
+    keep_choice(silent);
+    enabled
+}
+
+/// Chạy chương trình nhớ bàn phím ngay, không đợi tới lần đăng nhập sau. Bộ cài đang có quyền quản trị
+/// thì thôi: không để nó chạy suốt phiên với quyền đó. Cài im lặng cũng thôi: chương trình gọi bộ cài
+/// có thể chờ mọi tiến trình con thoát. Lần mở khoá tới tác vụ của Windows sẽ chạy nó.
+fn keep_choice(silent: bool) {
+    if silent || unsafe { IsUserAnAdmin() }.as_bool() {
+        return;
+    }
+    if let Ok(exe) = machine::settings_path() {
+        let _ = std::process::Command::new(exe).arg(user::KEEP_ARG).spawn();
+    }
 }
 
 /// `keep`: để lại bảng gõ tắt và cài đặt của người dùng.
 fn uninstall(silent: bool, keep: bool, parent: HWND) -> Result<()> {
     // Bỏ khỏi danh sách bàn phím trước, lúc DLL còn đăng ký. Lỗi ở đây không chặn việc gỡ.
+    let was_keeping = user::stop_keeping();
     let user = user::disable();
     if let Err(e) = machine_step(true, silent, parent) {
         // Không cấp quyền quản trị thì bộ gõ còn nguyên: đưa bàn phím trở lại, không để người
         // dùng mất bộ gõ (và mất bảng gõ tắt) trong khi bộ cài báo là chưa thay đổi gì.
         if !user::find_problems().contains(&user::Problem::NotInstalled) {
             let _ = user::enable();
+            if was_keeping {
+                keep_choice(silent);
+            }
         }
         return Err(e);
     }

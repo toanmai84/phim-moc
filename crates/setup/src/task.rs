@@ -30,7 +30,7 @@ fn definition(exe: &Path) -> String {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Author>Mai Mỹ Toàn</Author>
-    <Description>Chọn bộ gõ Phím Mộc khi đăng nhập và khi mở khoá màn hình, rồi tự thoát.</Description>
+    <Description>Nhớ bàn phím đang chọn (Phím Mộc hay tiếng Anh) và chọn lại sau khi đăng nhập, mở khoá màn hình.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger><Enabled>true</Enabled></LogonTrigger>

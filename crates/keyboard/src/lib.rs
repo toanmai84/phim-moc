@@ -5,7 +5,7 @@ mod check;
 mod signin;
 
 pub use check::{Problem, find_problems};
-pub use signin::{SIGN_IN_ARG, choose_at_sign_in, last_sign_in};
+pub use signin::{KEEP_ARG, SIGN_IN_ARG, keep_choice, last_sign_in, stop_keeping};
 
 use std::process::Command;
 use std::time::Duration;
@@ -209,7 +209,7 @@ fn prefers_vietnamese() -> bool {
         .is_some_and(|tag| tag == "vi" || tag.starts_with("vi-"))
 }
 
-/// Đưa Phím Mộc lên đầu danh sách nạp khi đăng nhập. Vẫn cần [`choose_at_sign_in`]: mở khoá màn hình
+/// Đưa Phím Mộc lên đầu danh sách nạp khi đăng nhập. Vẫn cần [`keep_choice`]: mở khoá màn hình
 /// xong Windows đổi sang bàn phím khác, bất kể cái nào đứng đầu.
 fn start_with_us() -> Result<()> {
     let id = HSTRING::from(our_id());
@@ -279,10 +279,16 @@ pub fn disable() -> Result<()> {
 /// của bộ cài.
 pub fn forget(keep: bool) -> Result<()> {
     if keep {
-        [SAVED_HOTKEY, SAVED_STARTUP, signin::LOG, signin::UNLOCK_LOG]
-            .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
-            .into_iter()
-            .fold(Ok(()), Result::and)
+        [
+            SAVED_HOTKEY,
+            SAVED_STARTUP,
+            signin::LOG,
+            signin::UNLOCK_LOG,
+            signin::CHOICE,
+        ]
+        .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
+        .into_iter()
+        .fold(Ok(()), Result::and)
     } else {
         delete_tree(HKEY_CURRENT_USER, SETTINGS)
     }

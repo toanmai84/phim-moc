@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.10**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.11**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -28,7 +28,7 @@ Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Mu�
 - Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
 - Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
 - Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
-- Thêm tác vụ *PhimMoc* vào Task Scheduler: khi bạn đăng nhập hoặc mở khoá màn hình (kể cả sau Win+L), nó chọn Phím Mộc, canh trong giây lát (một phút lúc đăng nhập, 10 giây khi mở khoá) rồi tự thoát. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
+- Thêm tác vụ *PhimMoc* vào Task Scheduler, chạy một chương trình nhỏ (khoảng 3 MB bộ nhớ) khi bạn đăng nhập. Nó **nhớ bàn phím bạn đang chọn**, Phím Mộc hay tiếng Anh, và chọn lại đúng cái đó sau khi khoá màn hình (Win+L) hay khởi động lại, vì Windows hay tự đổi sang bàn phím khác đúng lúc mở khoá. Nó chỉ hỏi Windows đang dùng bàn phím nào, không đọc chữ bạn gõ. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
 - Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
 
 Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
@@ -101,6 +101,7 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe stress  # tải nặng: độ trễ mỗi phím, rò bộ nhớ và handle (khoảng 1 phút, sau khi chạy e2e.ps1)
 .\scripts\real-apps.ps1      # gõ phím thật vào Notepad, Edge, Chrome, Word, Windows Terminal (tự mở, tự đóng); -Apps Word để thử riêng, -Only để lọc ca
 .\scripts\settings-ui.ps1    # thử cửa sổ cài đặt trên khoá registry riêng (vài giây)
+.\scripts\nho-ban-phim.ps1    # thử nhớ VIE/ENG qua khoá màn hình, bằng Win+Space thật (45 giây)
 .\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Settings, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
 .\scripts\noi-khac.ps1       # gõ phím thật vào nơi không phải ô nhập: cửa sổ kiểu game, menu, ô tự vẽ, cửa sổ lệnh cổ điển
 .\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại

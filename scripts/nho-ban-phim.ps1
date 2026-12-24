@@ -1,0 +1,95 @@
+﻿# Thử việc nhớ bàn phím (Phím Mộc hay tiếng Anh) qua khoá màn hình, bằng Win+Space thật. Không khoá máy
+# được từ script, nên giả lập: đổi bàn phím lúc chương trình chưa chạy, rồi gọi nó như lúc mở khoá.
+# Máy phải có Phím Mộc và một bàn phím tiếng Anh; đừng đụng bàn phím trong lúc chạy (khoảng 45 giây).
+# Xong thì trả lại bàn phím, lựa chọn và nhật ký cũ. Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1).
+# Cách chạy: .\scripts\nho-ban-phim.ps1 [-Exe đường-dẫn]
+param([string]$Exe = 'dist\phimmoc-settings.exe')
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$path = (Resolve-Path $Exe).Path
+$key = 'HKCU:\Software\PhimMoc'
+Add-Type -TypeDefinition @'
+using System; using System.Threading; using System.Runtime.InteropServices;
+public class Kb {
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint t);
+  [DllImport("user32.dll")] static extern bool IsGUIThread(bool b);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // Bàn phím của cả phiên (luồng mới nhận gì) và của cửa sổ đang ở trước.
+  public static string Now() {
+    string r = ""; var t = new Thread(() => { IsGUIThread(true); r = GetKeyboardLayout(0).ToString("x8"); }); t.Start(); t.Join();
+    return r + "/" + GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero)).ToString("x8");
+  }
+  public static void Switch() {
+    keybd_event(0x5B, 0, 1, IntPtr.Zero); keybd_event(0x20, 0, 0, IntPtr.Zero); keybd_event(0x20, 0, 2, IntPtr.Zero);
+    Thread.Sleep(60); keybd_event(0x5B, 0, 3, IntPtr.Zero); Thread.Sleep(400);
+  }
+}
+'@
+$z = [IntPtr]::Zero
+$script:failed = 0
+function Check([string]$name, $ok, $got) {
+    if ($ok) { Write-Host "  đúng: $name" } else { Write-Host "  SAI : $name -> '$got'"; $script:failed++ }
+}
+function Saved { (Get-Item $key).GetValue('LastKeyboard') }
+function Is-Eng { [Kb]::Now() -match '0409/.*0409$' }
+function Is-Vie { [Kb]::Now() -match '042a/.*042a$' }
+function Set-Eng([bool]$eng) { if ((Is-Eng) -ne $eng) { [Kb]::Switch() } }
+function Tell([uint32]$msg) { [void][Kb]::PostMessageW([Kb]::FindWindowW('PhimMocKeeper', $z), $msg, $z, $z) }
+function Stop-Keeper { Tell 0x10; $script:p.WaitForExit(3000) }
+function Start-Keeper([string]$how) { $script:p = Start-Process $path $how -PassThru }
+if ([Kb]::FindWindowW('PhimMocKeeper', $z) -ne $z) { Write-Host 'Bản nhớ bàn phím đã cài đang chạy: thoát nó trước đã.'; exit 2 }
+$p = $null; $was = Is-Eng; $old = @{}
+foreach ($n in 'LastKeyboard', 'LastUnlock') { $old[$n] = (Get-Item $key).GetValue($n) }
+try {
+    Set-Eng $false; Remove-ItemProperty $key LastKeyboard -ErrorAction SilentlyContinue
+    Start-Keeper '--keep-choice'; Start-Sleep 2
+    Check 'lần đầu: ghi bàn phím đang dùng' ((Saved) -like '*042a') (Saved)
+    [Kb]::Switch(); Start-Sleep 2
+    Check 'đổi sang ENG thì nhớ' ((Saved) -like '*0409') (Saved)
+    Check 'không giành lại' (Is-Eng) ([Kb]::Now())
+    Check 'bản thứ hai tự thoát' ((Start-Process $path '--sign-in' -PassThru).WaitForExit(3000)) ''
+    $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $p.Refresh()
+    $ms = $p.TotalProcessorTime.TotalMilliseconds - $c
+    Check "nhẹ: $ms ms CPU trong 10 giây, $([int]($p.PrivateMemorySize64 / 1KB)) KB" ($ms -lt 100) $ms
+    # Đang tắt máy (WM_QUERYENDSESSION) thì bàn phím đổi không phải do người dùng; có ứng dụng xin dừng
+    # việc tắt máy (WM_ENDSESSION, 0) thì lại nhớ như thường.
+    Tell 0x11; Start-Sleep -Milliseconds 300; [Kb]::Switch(); Start-Sleep 2
+    Check 'đang tắt máy: không ghi nhầm' ((Saved) -like '*0409') (Saved)
+    Tell 0x16; Start-Sleep 2
+    Check 'huỷ tắt máy: nhớ tiếp' ((Saved) -like '*042a') (Saved)
+    [Kb]::Switch(); Start-Sleep 2
+    Check 'lại nhớ ENG' ((Saved) -like '*0409') (Saved)
+    Check 'bảo thoát thì thoát' (Stop-Keeper) ''
+
+    Set-Eng $false
+    Check 'giả lập Windows đổi sang VIE' (Is-Vie) ([Kb]::Now())
+    Start-Keeper '--sign-in'; Start-Sleep -Milliseconds 1500
+    Check 'mở khoá: trả lại ENG' (Is-Eng) ([Kb]::Now())
+    # Bản 0.2.10 đổi ngược lại người dùng sau hơn một giây.
+    Start-Sleep -Milliseconds 3500; [Kb]::Switch(); Start-Sleep -Milliseconds 3500
+    Check 'đổi sang VIE ngay sau mở khoá: không bị giành lại' (Is-Vie) ([Kb]::Now())
+    Check 'và được nhớ' ((Saved) -like '*042a') (Saved)
+    [void](Stop-Keeper)
+
+    Set-Eng $true
+    Start-Keeper '--sign-in'; Start-Sleep -Milliseconds 1500
+    Check 'mở khoá: trả lại VIE' (Is-Vie) ([Kb]::Now())
+    Start-Sleep -Milliseconds 2500; [Kb]::Switch(); Start-Sleep -Milliseconds 3500
+    Check 'đổi sang ENG ngay sau mở khoá: không bị giành lại' (Is-Eng) ([Kb]::Now())
+    [void](Stop-Keeper)
+} catch {
+    Write-Host "LỖI: $_"; $script:failed++
+} finally {
+    if ($p -and -not $p.HasExited) { $p.Kill() }
+    Set-Eng $was
+    foreach ($n in $old.Keys) {
+        if ($null -ne $old[$n]) { Set-ItemProperty $key $n $old[$n] } else { Remove-ItemProperty $key $n -ErrorAction SilentlyContinue }
+    }
+}
+if ($script:failed) { Write-Host "$($script:failed) ca SAI"; exit 1 }
+Write-Host 'NHỚ BÀN PHÍM ĐỀU ĐÚNG ✔'
