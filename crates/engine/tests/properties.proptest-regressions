@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 13c4b304f0a47d60b68909868caa671e4d6c8564e1f4ccdb5b887b57060f35a2 # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: false }, keys = ['a', 'A', 'r', 'b', 'e', 'e', 'a']
+cc 1923bde4eeb0d736236e47565f2fa49d098c735a190c8f498f189693c8a236be # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: false, bracket_vowels: false }, keys = ['o', 'O', 'o', 'c', 'f', 'a']

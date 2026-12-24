@@ -40,6 +40,11 @@ pub const LANGID_VIETNAMESE: u16 = 0x042A;
 /// Tên hiện trong danh sách bộ gõ của Windows.
 pub const DISPLAY_NAME: &str = "Phím Mộc";
 
+/// Ghi một dòng vào tệp chẩn đoán nếu nó đang bật (xem `trace.rs`), cho các chương trình đi kèm.
+pub fn diagnose(args: std::fmt::Arguments<'_>) {
+    trace::trace!("{args}");
+}
+
 static DLL_MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 /// Chạy `f`, biến panic thành lỗi COM để không làm chết ứng dụng đang nạp DLL.

@@ -8,6 +8,7 @@
 //! - Khi từ không còn là âm tiết tiếng Việt (bật kiểm tra chính tả), trả lại nguyên
 //!   các phím đã gõ, ví dụ `text`, `windows`.
 
+use crate::english;
 use crate::syllable::{self, Letter, Mark, Tone, Word};
 use crate::{InputMethod, Options};
 
@@ -22,13 +23,18 @@ enum Action {
     Horn,
     /// Phím `w` của Telex: móc cho o/u, trăng cho a, hoặc tự thành "ư".
     W,
+    /// Phím `[` `]` của Telex (tuỳ chọn): thành thẳng "ơ", "ư".
+    Bracket(char),
     Stroke,
     Plain,
 }
 
-fn action_for(key: char, method: InputMethod) -> Action {
+fn action_for(key: char, options: &Options) -> Action {
+    if let Some(base) = bracket(key, options) {
+        return Action::Bracket(base);
+    }
     let k = key.to_ascii_lowercase();
-    match method {
+    match options.input_method {
         InputMethod::Telex | InputMethod::SimpleTelex => match k {
             's' => Action::Tone(Tone::Acute),
             'f' => Action::Tone(Tone::Grave),
@@ -57,6 +63,42 @@ fn action_for(key: char, method: InputMethod) -> Action {
     }
 }
 
+/// Chữ gốc của phím ngoặc khi bật [`Options::bracket_vowels`]: `[` `{` là "ơ", `]` `}` là "ư".
+fn bracket(key: char, options: &Options) -> Option<char> {
+    if !options.bracket_vowels || options.input_method == InputMethod::Vni {
+        return None;
+    }
+    match key {
+        '[' | '{' => Some('o'),
+        ']' | '}' => Some('u'),
+        _ => None,
+    }
+}
+
+/// Từ mở đầu bằng hai dấu ngoặc giống nhau ("[[vieejt"): dấu thứ hai huỷ chữ "ơ", nên từ thật bắt
+/// đầu sau đó và vẫn được bỏ dấu ("[việt").
+fn after_bracket<'a>(keys: &'a [char], options: &Options) -> Option<(char, &'a [char])> {
+    match keys {
+        [a, b, rest @ ..] if a == b && bracket(*a, options).is_some() => Some((*a, rest)),
+        _ => None,
+    }
+}
+
+/// Gõ thêm phím `key` thì từ vẫn là một từ, không phải đã hết. Dấu ngoặc chỉ thuộc từ khi nó ra được
+/// "ơ", "ư" (hay huỷ chữ đó): "[việt]" thì dấu cuối vẫn là dấu câu.
+pub(crate) fn continues_word(keys: &[char], key: char, options: &Options) -> bool {
+    if bracket(key, options).is_none() {
+        return is_word_key(key, options.input_method);
+    }
+    let word = after_bracket(keys, options).map_or(keys, |(_, rest)| rest);
+    compose(word, options).is_ok_and(|word| {
+        !matches!(
+            apply(&word, action_for(key, options), key, options),
+            Outcome::NotApplicable
+        )
+    })
+}
+
 /// Phím có phải là một phần của từ theo kiểu gõ này không.
 /// Phím khác (dấu cách, dấu câu…) kết thúc từ.
 pub(crate) fn is_word_key(key: char, method: InputMethod) -> bool {
@@ -76,25 +118,43 @@ enum Outcome {
 }
 
 pub(crate) fn transform(keys: &[char], options: &Options) -> String {
+    if let Some((bracket, rest)) = after_bracket(keys, options) {
+        return format!("{bracket}{}", transform_word(rest, options));
+    }
+    transform_word(keys, options)
+}
+
+fn transform_word(keys: &[char], options: &Options) -> String {
     match compose(keys, options) {
         Ok(word) => syllable::render(&word, options.tone_style),
         Err(shown) => shown,
     }
 }
 
-/// Từ vừa gõ xong có phải trả lại nguyên phím không (xem [`syllable::is_unfinished`]).
-pub(crate) fn is_unfinished(keys: &[char], options: &Options) -> bool {
-    options.spell_check && compose(keys, options).is_ok_and(|w| syllable::is_unfinished(&w))
+/// Từ vừa gõ xong mà phải trả lại nguyên phím thì trả về các phím đó (xem
+/// [`syllable::is_unfinished`]).
+pub(crate) fn raw_if_unfinished(keys: &[char], options: &Options) -> Option<String> {
+    let (bracket, word) =
+        after_bracket(keys, options).map_or((None, keys), |(b, rest)| (Some(b), rest));
+    let unfinished =
+        options.spell_check && compose(word, options).is_ok_and(|w| syllable::is_unfinished(&w));
+    unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
 }
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
 fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
     let mut word = Word::default();
     for (i, &key) in keys.iter().enumerate() {
-        let action = action_for(key, options.input_method);
+        let action = action_for(key, options);
         match apply(&word, action, key, options) {
             Outcome::Applied(next) if acceptable(&next, options) => word = next,
             Outcome::Undo(mut shown) => {
+                if options.spell_check
+                    && options.input_method != InputMethod::Vni
+                    && english::has_double_letters(keys)
+                {
+                    return Err(keys.iter().collect());
+                }
                 let rest = &keys[i + 1..];
                 if let Some(word) = long_o(&word, key, rest, options) {
                     return Ok(word);
@@ -149,7 +209,7 @@ fn long_o(word: &Word, key: char, rest: &[char], options: &Options) -> Option<Wo
     next.letters.push(Letter::from_key(key));
     let mut fin = String::new();
     for &k in rest {
-        match action_for(k, options.input_method) {
+        match action_for(k, options) {
             Action::Tone(tone) if next.tone == Tone::None => next.tone = tone,
             _ => {
                 next.letters.push(Letter::from_key(k));
@@ -164,6 +224,13 @@ fn long_o(word: &Word, key: char, rest: &[char], options: &Options) -> Option<Wo
 /// Chuỗi phím cho ra `target`, là từ của `keys` đã bỏ chữ cuối. Ưu tiên giữ các phím đã gõ
 /// (bỏ một phím), không được thì viết lại từ đầu. Dấu thanh có thể đổi chỗ khi vần ngắn đi.
 pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<char> {
+    if let (Some((bracket, rest)), Some(target)) = (
+        after_bracket(keys, options),
+        target.strip_prefix(['[', ']', '{', '}']),
+    ) {
+        let word = keys_for(rest, target, options);
+        return [bracket, bracket].into_iter().chain(word).collect();
+    }
     let mut candidates: Vec<Vec<char>> = (0..keys.len())
         .rev()
         .map(|skip| {
@@ -322,8 +389,34 @@ fn apply(word: &Word, action: Action, key: char, options: &Options) -> Outcome {
                 mark: Mark::Horn,
                 from_w: true,
                 paired: false,
+                from_bracket: false,
             });
             Outcome::Applied(next)
+        }
+        Action::Bracket(base) => {
+            let upper = matches!(key, '{' | '}');
+            let mut next = word.clone();
+            // "[[" → "[". Đã bỏ dấu thanh ("[s[") thì không còn là gõ đúp.
+            let same = |l: &Letter| l.from_bracket && l.base == base && l.upper == upper;
+            if word.tone == Tone::None && letters.last().is_some_and(same) {
+                next.letters.pop();
+                return undo(&next, key, options);
+            }
+            next.letters.push(Letter {
+                mark: Mark::Horn,
+                from_bracket: true,
+                ..Letter::from_key(if upper {
+                    base.to_ascii_uppercase()
+                } else {
+                    base
+                })
+            });
+            // Kể cả khi tắt kiểm tra chính tả: không thì "a[0]" ra "aơ0".
+            if syllable::is_valid(&next) {
+                Outcome::Applied(next)
+            } else {
+                Outcome::NotApplicable
+            }
         }
         Action::Stroke => match letters.first() {
             Some(l) if l.base == 'd' => toggle(word, &[(0, Mark::Stroke)], key, options),

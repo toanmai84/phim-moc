@@ -14,6 +14,7 @@
 
 mod machine;
 mod shortcut;
+mod task;
 mod ui;
 
 use std::os::windows::ffi::OsStrExt;

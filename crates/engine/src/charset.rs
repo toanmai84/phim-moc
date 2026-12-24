@@ -113,6 +113,7 @@ fn is_syllable(text: &str) -> bool {
             mark,
             from_w: false,
             paired: false,
+            from_bracket: false,
         });
     }
     syllable::is_valid(&word)

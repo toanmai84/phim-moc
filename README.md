@@ -6,14 +6,14 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.5**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.6**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
 **Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text in legacy Vietnamese encodings.
 
 - **Download:** `phimmoc-setup.exe` on the [releases page](https://github.com/toanmai84/phim-moc/releases). Uninstall from *Settings → Apps → Installed apps*.
-- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, and turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle. Uninstalling restores that hotkey.
+- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a sign-in task that selects the input method and then exits. Uninstalling restores that hotkey and removes the task.
 - **Code signing:** see the [code signing policy](#chính-sách-ký-số-code-signing-policy).
 - **License:** MIT or Apache-2.0, at your option.
 
@@ -28,6 +28,7 @@ Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Mu�
 - Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
 - Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
 - Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
+- Thêm tác vụ *PhimMoc* vào Task Scheduler: lúc đăng nhập, khi bạn mở khoá màn hình, nó chọn Phím Mộc rồi tự thoát sau vài giây. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách.
 - Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
 
 Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
@@ -50,6 +51,8 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Giới thiệu…** (menu của nút V/E hoặc cửa sổ cài đặt): phiên bản, tác giả, bảng cách gõ, quyền riêng tư; có nút chép thông tin để báo lỗi.
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
+- **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
+- **Từ tiếng Anh có chữ đúp** như password, office, error, message giữ đủ chữ. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
 - **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
 - **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.
 - **Chuyển mã văn bản cũ**: chép đoạn chữ lỗi font (`ViÖt`, `Vieät`), chuột phải vào nút V/E, chọn *Chuyển mã văn bản cũ…*. Cửa sổ tự nhận ra TCVN3 (.VnTime, ABC), VNI (VNI-Times) hoặc Unicode tổ hợp, cho ra Unicode, và chuyển ngược lại được. Chỉ chuyển chữ, không giữ định dạng. TCVN3 không phân biệt chữ hoa có dấu nên từ chỉ có một chữ hoa ("Hµ") được hiểu là Hà, trừ khi cả dòng viết hoa.
@@ -97,7 +100,7 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe stress  # tải nặng: độ trễ mỗi phím, rò bộ nhớ và handle (khoảng 1 phút, sau khi chạy e2e.ps1)
 .\scripts\real-apps.ps1      # gõ phím thật vào Notepad, Edge, Chrome, Word, Windows Terminal (tự mở, tự đóng); -Apps Word để thử riêng, -Only để lọc ca
 .\scripts\settings-ui.ps1    # thử cửa sổ cài đặt trên khoá registry riêng (vài giây)
-.\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
+.\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Settings, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
 .\scripts\noi-khac.ps1       # gõ phím thật vào nơi không phải ô nhập: cửa sổ kiểu game, menu, ô tự vẽ, cửa sổ lệnh cổ điển
 .\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại
 .\scripts\quick-ui.ps1       # thử ô gõ nhanh

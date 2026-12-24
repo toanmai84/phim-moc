@@ -18,6 +18,7 @@
 
 mod charset;
 mod compose;
+mod english;
 #[cfg(test)]
 mod golden;
 mod macros;
@@ -61,6 +62,8 @@ pub struct Options {
     pub free_marking: bool,
     /// Âm tiết không hợp lệ thì trả lại nguyên chữ đã gõ.
     pub spell_check: bool,
+    /// Telex: phím `[` ra "ơ", `]` ra "ư". Gõ đúp thì ra chính dấu ngoặc.
+    pub bracket_vowels: bool,
 }
 
 impl Default for Options {
@@ -70,6 +73,7 @@ impl Default for Options {
             tone_style: ToneStyle::default(),
             free_marking: true,
             spell_check: true,
+            bracket_vowels: false,
         }
     }
 }
@@ -108,6 +112,9 @@ pub struct Engine {
     shown: String,
     /// Từ hiện tại đã quá [`MAX_WORD_KEYS`]: cho phím đi thẳng đến hết từ.
     overflow: bool,
+    /// Sau khi xoá lùi, không chuỗi phím nào ra được chữ còn lại ("oocf"): `keys` là chính chữ đó,
+    /// hiện nguyên và gõ thêm gì thì nối vào.
+    literal: bool,
 }
 
 impl Engine {
@@ -140,7 +147,9 @@ impl Engine {
     /// Phím này có thuộc từ đang gõ không (theo kiểu gõ hiện tại).
     /// Phím không thuộc từ thì nền tảng nên kết thúc từ và cho phím đi tiếp.
     pub fn accepts_key(&self, key: char) -> bool {
-        compose::is_word_key(key, self.options.input_method)
+        // Từ quá dài thì `keys` trống: dấu ngoặc không được mở một từ mới ở giữa.
+        compose::continues_word(&self.keys, key, &self.options)
+            && !(self.overflow && !key.is_ascii_alphanumeric())
     }
 
     /// Kết thúc từ hiện tại (Space, Enter, click chuột, đổi cửa sổ…).
@@ -148,6 +157,7 @@ impl Engine {
         self.keys.clear();
         self.shown.clear();
         self.overflow = false;
+        self.literal = false;
     }
 
     /// Từ hiện tại đã quá dài, phím đi thẳng đến hết từ.
@@ -171,7 +181,7 @@ impl Engine {
             delete: 0,
             insert: key.to_string(),
         };
-        if !compose::is_word_key(key, self.options.input_method) {
+        if !self.accepts_key(key) {
             let edit = match self.restored() {
                 Some(mut keys) => {
                     keys.push(key);
@@ -212,14 +222,26 @@ impl Engine {
             self.keys.pop();
         } else {
             self.keys = compose::keys_for(&self.keys, &target, &self.options);
+            let shown = compose::transform(&self.keys, &self.options);
+            if shown != target && syllable::fold_tone(&shown) != syllable::fold_tone(&target) {
+                self.keys = target.chars().collect();
+                self.literal = true;
+            }
         }
-        Some(self.recompute())
+        let edit = self.recompute();
+        if self.keys.is_empty() {
+            self.literal = false;
+        }
+        Some(edit)
     }
 
     /// Từ vừa gõ xong có dấu nhưng không phải tiếng Việt ("yés", "ủe"): các phím đã gõ, để chốt
     /// thay cho chữ đang hiện. Từ bình thường thì `None`.
     pub fn restored(&self) -> Option<String> {
-        compose::is_unfinished(&self.keys, &self.options).then(|| self.current_keys())
+        if self.literal {
+            return None;
+        }
+        compose::raw_if_unfinished(&self.keys, &self.options)
     }
 
     /// Gõ tiếp một từ đã chốt: `keys` là phím gốc lúc chốt, `text` là chữ còn lại trong văn
@@ -230,7 +252,11 @@ impl Engine {
         let upper = text.chars().next().is_some_and(char::is_uppercase);
         self.keys = keys.chars().take(MAX_WORD_KEYS).collect();
         if let (true, Some(first)) = (upper, self.keys.first_mut()) {
-            first.make_ascii_uppercase();
+            *first = match *first {
+                '[' if self.options.bracket_vowels => '{',
+                ']' if self.options.bracket_vowels => '}',
+                key => key.to_ascii_uppercase(),
+            };
         }
         self.recompute();
         let len = text.chars().count();
@@ -254,7 +280,11 @@ impl Engine {
     }
 
     fn recompute(&mut self) -> Edit {
-        let next = compose::transform(&self.keys, &self.options);
+        let next = if self.literal {
+            self.keys.iter().collect()
+        } else {
+            compose::transform(&self.keys, &self.options)
+        };
         let edit = diff(&self.shown, &next);
         self.shown = next;
         edit
@@ -300,6 +330,114 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(convert(input, &o), *expected, "{method:?}: {input}");
         }
+    }
+
+    #[test]
+    fn common_english_double_letters_survive() {
+        for word in [
+            "password",
+            "PASSWORD",
+            "Office",
+            "officer",
+            "sessions",
+            "error",
+            "errors",
+            "message",
+            "different",
+            "miss",
+            "missing",
+            "possible",
+            "sorry",
+            "coffee",
+            "current",
+            "issue",
+            "arrays",
+            "tomorrow",
+            "traffic",
+            "mirror",
+            "pass",
+        ] {
+            let typed = format!("{word} ");
+            assert_eq!(convert(&typed, &Options::default()), typed);
+        }
+        // Gõ đúp để huỷ dấu vẫn như cũ.
+        for (typed, wanted) in [
+            ("carr", "car"),
+            ("off", "of"),
+            ("tesst", "test"),
+            ("ass", "as"),
+            ("passte", "paste"),
+            ("buss", "bus"),
+            ("yess", "yes"),
+            ("loss", "los"),
+        ] {
+            assert_eq!(convert(typed, &Options::default()), wanted, "{typed}");
+        }
+    }
+
+    #[test]
+    fn backspace_keeps_text_no_keys_can_type() {
+        for spell_check in [true, false] {
+            let mut e = Engine::new(Options {
+                spell_check,
+                ..Options::default()
+            });
+            for k in "ooocfa".chars() {
+                e.push_key(k);
+            }
+            assert_eq!(e.current_word(), "oocfa");
+            for left in ["oocf", "ooc", "oo", "o", ""] {
+                assert!(e.backspace().is_some());
+                assert_eq!(e.current_word(), left);
+            }
+            assert_eq!(e.push_key('w').insert, "ư");
+        }
+    }
+
+    #[test]
+    fn brackets_type_horned_vowels_when_asked() {
+        let o = Options {
+            bracket_vowels: true,
+            ..Options::default()
+        };
+        for (input, expected) in [
+            ("n][cs", "nước"),
+            ("dd][ngf", "đường"),
+            ("t[", "tơ"),
+            ("[i", "ơi"),
+            ("m]a", "mưa"),
+            ("ng]]a", "ng]a"),
+            ("}ng", "Ưng"),
+            ("TH{F", "THỜ"),
+            // Gõ đúp ra dấu ngoặc, chữ sau đó vẫn bỏ dấu được.
+            ("[[", "["),
+            ("[[vieejt]", "[việt]"),
+            ("[[a]", "[a]"),
+            // Không ghép được thì là dấu ngoặc thường, từ trước đó giữ nguyên.
+            ("vieejt[", "việt["),
+            ("arr[i]", "ar[i]"),
+            // Đứng riêng thì luôn là chữ, nên tuỳ chọn này mặc định tắt.
+            ("[1]", "ơ1ư"),
+        ] {
+            assert_eq!(convert(input, &o), expected, "{input}");
+        }
+        // Mặc định, và VNI: ngoặc luôn là ngoặc.
+        assert_eq!(convert("n][c", &Options::default()), "n][c");
+        let vni = Options {
+            input_method: InputMethod::Vni,
+            ..o.clone()
+        };
+        assert_eq!(convert("[]", &vni), "[]");
+        // Xoá lùi và sửa từ đã chốt.
+        let mut e = Engine::new(o);
+        for k in "[[vieejt".chars() {
+            e.push_key(k);
+        }
+        e.backspace();
+        assert_eq!(e.current_word(), "[việ");
+        assert!(e.resume("[i", "Ơi"));
+        e.push_key('s');
+        assert_eq!(e.current_word(), "Ới");
     }
 
     #[test]

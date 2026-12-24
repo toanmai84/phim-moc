@@ -1297,6 +1297,7 @@ fn apply_settings(state: &Shared) {
         o.input_method = settings::input_method();
         o.tone_style = settings::tone_style();
         o.spell_check = settings::spell_check();
+        o.bracket_vowels = settings::bracket_vowels();
     });
     state.borrow_mut().vietnamese_in_password = settings::vietnamese_in_password();
     let key = settings::toggle_key();

@@ -44,6 +44,8 @@ pub(crate) struct Letter {
     pub from_w: bool,
     /// Chữ "ư" có móc nhờ một phím chung với "ơ" đứng sau ("uow"): cuối từ có thể là "uơ".
     pub paired: bool,
+    /// Chữ "ơ", "ư" sinh ra từ phím `[` `]`: gõ lại phím đó thì ra dấu ngoặc.
+    pub from_bracket: bool,
 }
 
 impl Letter {
@@ -54,6 +56,7 @@ impl Letter {
             mark: Mark::None,
             from_w: false,
             paired: false,
+            from_bracket: false,
         }
     }
 }

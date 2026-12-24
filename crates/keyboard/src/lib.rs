@@ -2,8 +2,10 @@
 //! để cài và gỡ, cửa sổ cài đặt dùng để kiểm tra và sửa ([`check`]).
 
 mod check;
+mod signin;
 
 pub use check::{Problem, find_problems};
+pub use signin::{SIGN_IN_ARG, choose_at_sign_in};
 
 use std::process::Command;
 use std::time::Duration;
@@ -207,8 +209,8 @@ fn prefers_vietnamese() -> bool {
         .is_some_and(|tag| tag == "vi" || tag.starts_with("vi-"))
 }
 
-/// Dùng Phím Mộc ngay khi đăng nhập. Để bàn phím khác đứng đầu thì Windows vào bằng bàn phím đó,
-/// khoảng mười giây sau mới chuyển: gõ ngay lúc ấy ra chữ không dấu.
+/// Đưa Phím Mộc lên đầu danh sách nạp khi đăng nhập. Vẫn cần [`choose_at_sign_in`]: mở khoá màn hình
+/// xong Windows đổi sang bàn phím khác, bất kể cái nào đứng đầu.
 fn start_with_us() -> Result<()> {
     let id = HSTRING::from(our_id());
     let input = InputDll::load()?;

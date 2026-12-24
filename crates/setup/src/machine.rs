@@ -15,13 +15,13 @@ use windows::core::{GUID, PCWSTR};
 
 use phimmoc_tsf::DISPLAY_NAME;
 
-use crate::{Result, VERSION, shortcut, wide};
+use crate::{Result, VERSION, shortcut, task, wide};
 use phimmoc_config::registry::{delete_tree, get_string, set_dword, set_string};
 
 const DLL: &str = "phimmoc_tsf.dll";
 const SETUP: &str = "phimmoc-setup.exe";
 /// Cửa sổ cài đặt: nằm ở thư mục cha của hai DLL, bộ gõ tìm nó ở đó.
-const SETTINGS: &str = "phimmoc-settings.exe";
+pub(crate) const SETTINGS: &str = "phimmoc-settings.exe";
 const SETTINGS_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/settings.exe"));
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc";
 /// (thư mục con, nội dung DLL, thư mục hệ thống có regsvr32 cùng kiến trúc)
@@ -80,7 +80,7 @@ pub(crate) fn compare(installed: &str, ours: &str) -> Age {
     }
 }
 
-fn windows_dir() -> PathBuf {
+pub(crate) fn windows_dir() -> PathBuf {
     let mut buf = [0u16; 260];
     let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
     PathBuf::from(String::from_utf16_lossy(buf.get(..n).unwrap_or_default()))
@@ -198,6 +198,8 @@ pub(crate) fn install() -> Result<()> {
         place(&setup, &me_bytes)?;
     }
     shortcut::add(&dir.join(SETTINGS))?;
+    // Máy tắt Task Scheduler thì vẫn gõ được, chỉ là đăng nhập xong phải tự chọn Phím Mộc.
+    let _ = task::add(&dir);
     let root = HKEY_LOCAL_MACHINE;
     let quoted = format!("\"{}\"", setup.display());
     set_string(root, UNINSTALL_KEY, "DisplayName", DISPLAY_NAME)?;
@@ -254,6 +256,7 @@ pub(crate) fn uninstall() -> Result<()> {
             delete_at_reboot(&sub);
         }
     }
+    task::remove();
     result = result.and(shortcut::remove());
     result = result.and(retire(&dir.join(SETTINGS)));
     // Chính chương trình này thường đang chạy từ đây: đổi tên và hẹn xoá.

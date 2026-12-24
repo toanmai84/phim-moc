@@ -7,6 +7,7 @@
 //! - `--about`: mở cửa sổ giới thiệu ([`about`]).
 //! - `--quick`: mở ô gõ nhanh ([`quick`]).
 //! - `--user-default`: chương trình tự gọi mình khi sửa bàn phím ([`doctor`]).
+//! - `--sign-in`: chọn Phím Mộc lúc vừa đăng nhập rồi thoát, không mở cửa sổ (tác vụ của Windows gọi).
 //! - `--set Tên=số`, `--app tên.exe 0|1`: chỉ lưu một cài đặt, hoặc chế độ V/E của một ứng
 //!   dụng, rồi thoát. Bộ gõ trong ứng dụng đóng gói (MSIX) nhờ vậy vì registry của ứng dụng đó
 //!   là bản sao riêng.
@@ -73,6 +74,7 @@ const ID_APP_FORGET: i32 = 134;
 const ID_CHECK: i32 = 140;
 const ID_ABOUT: i32 = 141;
 const ID_PASSWORD: i32 = 113;
+const ID_BRACKET: i32 = 114;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -130,6 +132,12 @@ fn saved(window: HWND, result: config::Result<()>) -> bool {
     result.is_ok()
 }
 
+/// Tuỳ chọn dấu ngoặc chỉ có nghĩa với Telex.
+fn allow_bracket(window: HWND) {
+    let telex = config::input_method() != InputMethod::Vni;
+    let _ = unsafe { EnableWindow(item(window, ID_BRACKET), telex) };
+}
+
 /// Hiện lại các lựa chọn theo registry (có thể vừa đổi bằng menu của nút V/E).
 fn load_options(window: HWND) {
     let current = config::input_method();
@@ -138,6 +146,8 @@ fn load_options(window: HWND) {
     }
     set_check(window, ID_OLD_TONE, config::tone_style() == ToneStyle::Old);
     set_check(window, ID_SPELL, config::spell_check());
+    set_check(window, ID_BRACKET, config::bracket_vowels());
+    allow_bracket(window);
     set_check(window, ID_PASSWORD, !config::vietnamese_in_password());
     let (_, row) = config::toggle_setting(config::toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
@@ -436,6 +446,10 @@ fn command(window: HWND, id: i32, code: u32) {
             let setting = config::spell_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
+        ID_BRACKET => {
+            let setting = config::bracket_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
         ID_PASSWORD => {
             let setting = config::password_setting(!is_checked(window, id));
             saved(window, config::save(setting));
@@ -445,6 +459,7 @@ fn command(window: HWND, id: i32, code: u32) {
             // Nút tròn cũng báo "click" khi chỉ nhận focus bằng phím Tab: chỉ lưu nút đang chọn.
             if let Some(&(method, _)) = METHODS.get(index).filter(|_| is_checked(window, id)) {
                 saved(window, config::save(config::method_setting(method)));
+                allow_bracket(window);
             }
         }
     }
@@ -648,10 +663,18 @@ fn build(b: &Builder) -> Result<()> {
             text,
             style,
             ID_METHOD + i,
-            (30, 32 + 23 * i, 420, 21),
+            // Chừa chỗ bên phải hàng Telex cho tuỳ chọn dấu ngoặc.
+            (30, 32 + 23 * i, if i == 0 { 120 } else { 420 }, 21),
         )?;
     }
     let check = BS_AUTOCHECKBOX as u32 | tab | group;
+    b.add(
+        button,
+        "Phím [ ra &ơ, phím ] ra ư",
+        check,
+        ID_BRACKET,
+        (250, 32, 206, 21),
+    )?;
     b.add(
         button,
         "Đặt dấu kiểu &cũ (òa, úy thay vì oà, uý)",
@@ -894,6 +917,10 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if args == [phimmoc_keyboard::MAKE_DEFAULT_ARG] {
         return ExitCode::from(u8::from(phimmoc_keyboard::make_default().is_err()));
+    }
+    if args == [phimmoc_keyboard::SIGN_IN_ARG] {
+        phimmoc_keyboard::choose_at_sign_in();
+        return ExitCode::SUCCESS;
     }
     let done = match args.as_slice() {
         ["--set", setting] => {

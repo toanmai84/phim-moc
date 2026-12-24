@@ -38,6 +38,7 @@ fn letters_of(s: &str) -> Vec<Letter> {
                 mark,
                 from_w: false,
                 paired: false,
+                from_bracket: false,
             }
         })
         .collect()

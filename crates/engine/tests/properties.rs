@@ -26,13 +26,15 @@ fn options() -> impl Strategy<Value = Options> {
         prop_oneof![Just(ToneStyle::Modern), Just(ToneStyle::Old)],
         any::<bool>(),
         any::<bool>(),
+        any::<bool>(),
     )
         .prop_map(
-            |(input_method, tone_style, free_marking, spell_check)| Options {
+            |(input_method, tone_style, free_marking, spell_check, bracket_vowels)| Options {
                 input_method,
                 tone_style,
                 free_marking,
                 spell_check,
+                bracket_vowels,
             },
         )
 }
@@ -43,7 +45,7 @@ fn ascii_key() -> impl Strategy<Value = char> {
         8 => prop::char::range('a', 'z'),
         2 => prop::char::range('A', 'Z'),
         2 => prop::char::range('0', '9'),
-        1 => prop::sample::select(vec![' ', '.', ',', '\'', '-', '\n']),
+        1 => prop::sample::select(vec![' ', '.', ',', '\'', '-', '\n', '[', ']', '[', ']', '{', '}']),
     ]
 }
 
@@ -142,10 +144,14 @@ proptest! {
 
     /// Chốt từ rồi quay lại gõ tiếp phải cho cùng kết quả như gõ liền một mạch.
     #[test]
-    fn resume_equals_typing_in_one_go(o in options(), keys in "[a-zA-Z]{1,8}", more in "[a-z]{1,4}") {
+    fn resume_equals_typing_in_one_go(o in options(), keys in "[a-zA-Z\\[\\]]{1,8}", more in "[a-z\\[\\]]{1,4}") {
         let mut straight = Engine::new(o.clone());
         for k in keys.chars() {
             straight.push_key(k);
+        }
+        // Dấu ngoặc không ghép được thì đã kết thúc từ.
+        if straight.current_word().is_empty() {
+            return Ok(());
         }
         let mut resumed = Engine::new(o);
         prop_assert!(resumed.resume(&straight.current_keys(), straight.current_word()));

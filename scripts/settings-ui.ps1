@@ -80,6 +80,10 @@ try {
     Click 110; Check 'tắt dấu kiểu cũ' (Value 'Config' 'OldToneStyle') 0
     Click 111; Check 'tắt chính tả' (Value 'Config' 'SpellCheck') 0
     Click 111; Check 'bật chính tả' (Value 'Config' 'SpellCheck') 1
+    Check 'phím ngoặc mặc định là ngoặc' ([PM.W]::Send((Item 114), 0xF0, $z, $z)) 0
+    Click 100; Click 114; Check 'phím ngoặc ra ơ, ư' (Value 'Config' 'BracketVowels') 1
+    Click 114; Check 'phím ngoặc lại là ngoặc' (Value 'Config' 'BracketVowels') 0
+    Click 102; Check 'VNI thì không chọn được phím ngoặc' ([PM.W]::IsWindowEnabled((Item 114))) 'False'
     Check 'ô mật khẩu gõ thẳng theo mặc định' ([PM.W]::Send((Item 113), 0xF0, $z, $z)) 1
     Click 113; Check 'cho gõ tiếng Việt ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 1
     Click 113; Check 'gõ thẳng ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 0

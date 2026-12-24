@@ -2,7 +2,7 @@
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20)
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20)
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -184,12 +184,45 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
     }
 }
 
+# Ứng dụng kiểu Windows 11 (XAML): ô tìm của Settings. Không thử ô tìm của menu Start: nó gửi chữ lên mạng.
+function Test-Settings {
+    if (Get-Process SystemSettings -ErrorAction SilentlyContinue | Where-Object { $_.Responding -and $_.MainWindowHandle -ne 0 }) { Write-Host '==> Bỏ qua Settings: đang mở'; return }
+    Write-Host '==> Settings'
+    $UIA = [Windows.Automation.AutomationElement]
+    $isSettings = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $UIA::ClassNameProperty, 'ApplicationFrameWindow'), (New-Object Windows.Automation.OrCondition (New-Object Windows.Automation.PropertyCondition $UIA::NameProperty, 'Settings'), (New-Object Windows.Automation.PropertyCondition $UIA::NameProperty, 'Cài đặt'))
+    $isEdit = New-Object Windows.Automation.PropertyCondition $UIA::ControlTypeProperty, ([Windows.Automation.ControlType]::Edit)
+    if ($UIA::RootElement.FindFirst('Children', $isSettings)) { Write-Host '==> Bỏ qua Settings: đang mở'; return }
+    Start-Process 'ms-settings:about'
+    $win = $box = $null
+    for ($i = 0; $i -lt 40 -and -not $box; $i++) {
+        Start-Sleep -Milliseconds 250
+        if (-not $win) { $win = $UIA::RootElement.FindFirst('Children', $isSettings) }
+        if ($win) { $box = $win.FindFirst('Descendants', $isEdit) }
+    }
+    if (-not $box) { $script:failed++; Write-Host '  [Settings] SAI : không thấy ô tìm'; return }
+    try {
+        $h = $win.Current.NativeWindowHandle
+        foreach ($c in $plain) {
+            # Ô tìm một dòng của XAML xoá từ theo cách riêng của nó.
+            if ($c[0] -match '⊠|⇦') { continue }
+            & $exe type-window "hwnd:$h" '→' $Gap keep | Out-Null
+            $box.SetFocus(); Start-Sleep -Milliseconds 200
+            Send "hwnd:$h" ('Ⓐ⌫' + $c[0])
+            $p = $null; [void]$box.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
+            Check 'Settings' $c[0] $p.Current.Value $c[1]
+        }
+    } finally {
+        $w = $null
+        if ($win.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$w)) { $w.Close() }
+    }
+}
+
 # Kiểu gõ Telex, chế độ V cho các ứng dụng thử; xong thì trả lại như cũ.
 $config = 'HKCU:\Software\PhimMoc\Config'; $modes = 'HKCU:\Software\PhimMoc\Modes'
 if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
 $oldMethod = (Get-ItemProperty $config).InputMethod
 $oldModes = @{}
-foreach ($e in 'powershell.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
+foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
     $v = (Get-ItemProperty $modes -Name $e -ErrorAction SilentlyContinue).$e
     if ($null -ne $v) { $oldModes[$e] = $v; Remove-ItemProperty $modes -Name $e }
 }
@@ -201,6 +234,7 @@ try {
     if (-not $lang) { throw 'không chuyển được sang Phím Mộc' }
     if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox') { Test-Net $k } }
     if ($Apps -contains 'WPF') { Write-Host '==> WPF'; Test-Net 'WPF' }
+    if ($Apps -contains 'Settings') { Test-Settings }
     if ($Apps -contains 'Excel') { Test-Office 'Excel' 'Excel.Application' 'EXCEL' {
         param($x)
         $x.Visible = $true; $x.DisplayAlerts = $false

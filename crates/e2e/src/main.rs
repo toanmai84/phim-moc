@@ -1566,6 +1566,45 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
     host.reset();
 }
 
+/// Tuỳ chọn phím `[` `]` ra ơ, ư: chữ đang gõ không ghép được với dấu ngoặc thì được chốt nguyên, và
+/// gõ đúp ra chính dấu ngoặc.
+fn run_bracket_case(host: &mut Host, report: &mut Report) {
+    let on = phimmoc_config::save(phimmoc_config::bracket_setting(true));
+    host.reset();
+    if on.is_ok() && reload_settings(host, report) {
+        for (typed, wanted) in [
+            ("n][cs dd][ngf ", "nước đường "),
+            ("TH{F ", "THỜ "),
+            ("vieejt[ [[vieejt] [i ", "việt[ [việt] ơi "),
+        ] {
+            host.reset();
+            for k in keys_of(typed) {
+                host.press(k);
+            }
+            report.check("phím ngoặc", &keys_of(typed), wanted, &host.text(0));
+        }
+        host.reset();
+        for k in keys_of("n][cs").into_iter().chain([Key::Back, Key::Back]) {
+            host.press(k);
+        }
+        report.check(
+            "phím ngoặc, xoá lùi",
+            &keys_of("n][cs"),
+            "nư",
+            &host.text(0),
+        );
+    }
+    let _ = phimmoc_config::save(phimmoc_config::bracket_setting(false));
+    host.reset();
+    reload_settings(host, report);
+    host.reset();
+    for k in keys_of("a[0] ") {
+        host.press(k);
+    }
+    report.check("tắt phím ngoặc", &keys_of("a[0] "), "a[0] ", &host.text(0));
+    host.reset();
+}
+
 /// Ký tự do phần mềm khác bơm vào (VK_PACKET) không phải phím gõ: không được nhận.
 fn run_packet_case(host: &mut Host, report: &mut Report) {
     // `U+0161 š` có byte thấp trùng chữ "a": không được cắt thành "a".
@@ -3190,6 +3229,7 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     run_toggle_key_case(&mut host, &mut report);
     run_password_case(&mut host, &mut report);
     run_packet_case(&mut host, &mut report);
+    run_bracket_case(&mut host, &mut report);
     run_busy_case(&mut host, &mut report);
     run_long_word_case(&mut host, &mut report);
     run_macro_case(&mut host, &mut report);
