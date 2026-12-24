@@ -6,7 +6,8 @@
 
 /// Chỉ khi cả từ đúng bằng mục này: gõ thêm chữ khác ("passte" → paste) thì lại là huỷ dấu.
 const WHOLE: &[&str] = &[
-    "boss", "buff", "diff", "guess", "kiss", "less", "mess", "miss", "pass", "toss",
+    "bass", "boss", "buff", "chess", "diff", "guess", "hosts", "kiss", "less", "mass", "mess",
+    "miss", "pass", "posts", "sass", "tests", "toss", "uses",
 ];
 
 /// Phần đầu đủ riêng để nhận ra từ, kể cả các dạng thêm đuôi (errors, officer, sessions).
@@ -23,13 +24,19 @@ const STARTS: &[&str] = &[
     "offens", "offer", "offic", "offlin", "offset", "offshor", "passag", "passed", "passeng",
     "passes", "passing", "passion", "passiv", "passport", "password", "perrier", "possess",
     "possib", "puffer", "session", "sorry", "suffer", "suffic", "suffix", "surrend", "surround",
-    "terrac", "terrib", "terrif", "territor", "terror", "tissue", "tomorrow", "traffic", "tossed",
-    "warran", "worri", "worry",
+    "terrac", "terrib", "terrif", "territor", "terror", "tissue", "toffee", "tomorrow", "traffic",
+    "tossed", "warran", "worri", "worry",
 ];
 
 /// Từ rất thông dụng mà bản tiếng Việt đúng vần nhưng không có nghĩa ("moẻ", "thoé", "ây").
+///
+/// Trước khi thêm: gõ đúng các phím đó theo cách thông thường (dấu ở cuối) không được là chữ có
+/// nghĩa. "beef" là cách gõ "bề", "seen" là "sên". Xem `the_restored_words_mean_nothing`.
 const NOT_VIETNAMESE: &[&str] = &[
-    "away", "beef", "core", "does", "goes", "more", "queue", "raw", "rose", "those", "war", "wrong",
+    "ajax", "asus", "away", "axis", "boxes", "busy", "cheese", "core", "does", "door", "down",
+    "geese", "goes", "more", "nerf", "nose", "pasta", "per", "piece", "poor", "post", "queue",
+    "raw", "rose", "sees", "soon", "taxi", "term", "thirst", "those", "town", "trees", "virus",
+    "war", "wax", "wow", "wrong",
 ];
 
 /// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
@@ -49,4 +56,26 @@ pub(crate) fn has_double_letters(keys: &[char]) -> bool {
                 .all(|(w, k)| k.eq_ignore_ascii_case(&w))
     };
     WHOLE.iter().any(|w| keys.len() == w.len() && starts(w)) || STARTS.iter().any(|w| starts(w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NOT_VIETNAMESE;
+    use crate::{Options, convert};
+
+    /// Mọi chữ Việt mà các từ trong bảng ghép thành, để người thêm từ mới phải nhìn thấy nó.
+    #[test]
+    fn the_restored_words_mean_nothing() {
+        let shown: Vec<String> = NOT_VIETNAMESE
+            .iter()
+            .map(|word| convert(word, &Options::default()))
+            .collect();
+        // "ái", "nè", "víu", "thít", "tãi" có nghĩa, nhưng không ai gõ chúng bằng axis, nerf, virus,
+        // thirst, taxi.
+        assert_eq!(
+            shown.join(" "),
+            "ẫ aus ây ái boé buý chée coẻ doé dổ dơn gée goé moẻ nè noé pất pẻ piêc pổ pót quêu ră \
+             roé sế sôn tãi tẻm thít thoé tơn trế víu ửa ữa ươ ưởng"
+        );
+    }
 }

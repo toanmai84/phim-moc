@@ -21,10 +21,12 @@ mod compose;
 mod english;
 #[cfg(test)]
 mod golden;
+mod letters;
 mod macros;
 mod syllable;
 
 pub use charset::{Charset, convert_charset, detect_charset};
+pub use letters::{LetterStyle, restyle};
 pub use macros::{
     MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, fill_time, glues_word,
     is_function_name,
@@ -544,7 +546,20 @@ mod tests {
             &[
                 ("data keep MEET root ", "data keep MEET root "),
                 ("does more those Away ", "does more those Away "),
-                ("beef queue raw war Wrong ", "beef queue raw war Wrong "),
+                ("queue raw war Wrong ", "queue raw war Wrong "),
+                // "Beef" cũng là cách gõ "bề".
+                ("beef Beef ddaauf ", "bề Bề đầu "),
+                (
+                    "town soon Door taxi virus poor ",
+                    "town soon Door taxi virus poor ",
+                ),
+                (
+                    "law saws Jaw tests posts uses ",
+                    "law saws Jaw tests posts uses ",
+                ),
+                // Chữ ă viết riêng, và từ tiếng Việt gần giống.
+                ("aw lawn sawts daws ", "ă lăn sắt daws "),
+                ("tonw sonf toons vius ", "tơn sòn tốn víu "),
                 // Đủ dấu thanh, hoặc chỉ quên dấu thanh: vẫn là tiếng Việt.
                 ("mootj datas keeps ddeets ", "một dất kếp đết "),
                 ("vieet chawc nuwowc ddoocj ", "viêt chăc nươc độc "),

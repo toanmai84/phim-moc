@@ -6,11 +6,11 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.8**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.9**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
-**Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text in legacy Vietnamese encodings.
+**Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text (legacy Vietnamese encodings, letter case, removing diacritics).
 
 - **Download:** `phimmoc-setup.exe` on the [releases page](https://github.com/toanmai84/phim-moc/releases). Uninstall from *Settings → Apps → Installed apps*.
 - **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a task that selects the input method at sign-in and unlock and then exits. Uninstalling restores that hotkey and removes the task.
@@ -52,10 +52,10 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
-- **Từ tiếng Anh**: password, office, error, message giữ đủ chữ; data, keep, root, more, does trở lại nguyên chữ khi gõ xong từ. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
+- **Từ tiếng Anh**: password, office, error, message giữ đủ chữ; data, keep, root, more, does, down, soon, taxi trở lại nguyên chữ khi gõ xong từ. Từ trùng với chữ Việt có nghĩa (now → nơ, see → sê) thì không đoán được: đổi sang E, hoặc thêm vào bảng gõ tắt như trên. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
 - **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
 - **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.
-- **Chuyển mã văn bản cũ**: chép đoạn chữ lỗi font (`ViÖt`, `Vieät`), chuột phải vào nút V/E, chọn *Chuyển mã văn bản cũ…*. Cửa sổ tự nhận ra TCVN3 (.VnTime, ABC), VNI (VNI-Times) hoặc Unicode tổ hợp, cho ra Unicode, và chuyển ngược lại được. Chỉ chuyển chữ, không giữ định dạng. TCVN3 không phân biệt chữ hoa có dấu nên từ chỉ có một chữ hoa ("Hµ") được hiểu là Hà, trừ khi cả dòng viết hoa.
+- **Chuyển mã văn bản cũ**: chép đoạn chữ lỗi font (`ViÖt`, `Vieät`), chuột phải vào nút V/E, chọn *Chuyển mã văn bản cũ…*. Cửa sổ tự nhận ra TCVN3 (.VnTime, ABC), VNI (VNI-Times) hoặc Unicode tổ hợp, cho ra Unicode, và chuyển ngược lại được. Hộp *Kiểu chữ* đổi luôn cả đoạn sang CHỮ HOA, chữ thường, Hoa Đầu Mỗi Từ, hoặc bỏ dấu tiếng Việt (tiện đặt tên file). Chỉ chuyển chữ, không giữ định dạng. TCVN3 không phân biệt chữ hoa có dấu nên từ chỉ có một chữ hoa ("Hµ") được hiểu là Hà, trừ khi cả dòng viết hoa.
 - Đổi cài đặt xong, ứng dụng đang mở dùng theo khi bạn quay lại nó.
 - Cài đặt nằm ở `HKCU\Software\PhimMoc`: khoá con `Config` là lựa chọn chung, `Macros` là bảng gõ tắt. Khoá con `Modes` chỉ có tên file chạy của ứng dụng mà bạn từng đổi V/E, kèm số 0 (V) hoặc 1 (E).
 

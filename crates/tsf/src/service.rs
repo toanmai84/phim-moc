@@ -463,7 +463,14 @@ impl ITfThreadFocusSink_Impl for FocusSink_Impl {
     }
 
     fn OnKillThreadFocus(&self) -> Result<()> {
-        Ok(())
+        guard(|| {
+            // Ctrl giữ ở đây rồi sang ứng dụng khác mới bấm Shift: là phím tắt của bên kia, không
+            // đổi chế độ của ứng dụng này.
+            let state = self.state.get()?;
+            stop_poll(state);
+            state.borrow_mut().toggle = ToggleChord::default();
+            Ok(())
+        })
     }
 }
 

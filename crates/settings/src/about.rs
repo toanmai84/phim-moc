@@ -47,7 +47,7 @@ chèn ngày giờ lúc gõ. Thêm chữ tắt giống hệt nội dung (mix, mix
 • Mỗi ứng dụng nhớ riêng chế độ V hay E.
 • Hiểu công thức Excel: =if(, =max( giữ nguyên tên hàm.
 • Ô gõ nhanh (Ctrl+Alt+G) cho game và phần mềm không nhận bộ gõ.
-• Chuyển mã văn bản cũ: TCVN3 (.VnTime), VNI (VNI-Times), Unicode tổ hợp.
+• Chuyển mã văn bản cũ: TCVN3 (.VnTime), VNI (VNI-Times), Unicode tổ hợp; đổi chữ hoa, chữ thường, bỏ dấu.
 • Ô mật khẩu: tự gõ thẳng, không bỏ dấu (tắt được trong cài đặt).
 
 CÁCH GÕ

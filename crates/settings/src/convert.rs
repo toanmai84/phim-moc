@@ -3,7 +3,7 @@
 //! Mở lên là có sẵn đoạn vừa chép; sửa đoạn nguồn hay đổi bảng mã thì kết quả hiện ngay.
 //! Mọi thứ chỉ nằm trong cửa sổ này: không lưu, không gửi đi đâu.
 
-use phimmoc_engine::{Charset, convert_charset, detect_charset};
+use phimmoc_engine::{Charset, LetterStyle, convert_charset, detect_charset, restyle};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -24,6 +24,7 @@ const ID_RESULT: i32 = 203;
 const ID_NOTE: i32 = 204;
 const ID_PASTE: i32 = 205;
 const ID_COPY: i32 = 206;
+const ID_STYLE: i32 = 207;
 /// Bộ đếm giờ: đoạn dài thì ngừng gõ một chút mới tính lại, để phím gõ không bị khựng.
 const LATER: usize = 1;
 const LONG: isize = 20_000;
@@ -33,6 +34,15 @@ const CHARSETS: [(Charset, &str); 3] = [
     (Charset::Unicode, "Unicode"),
     (Charset::Tcvn3, "TCVN3 (font .VnTime)"),
     (Charset::Vni, "VNI (font VNI-Times)"),
+];
+
+/// Theo đúng thứ tự trong hộp chọn "Kiểu chữ".
+const STYLES: [(LetterStyle, &str); 5] = [
+    (LetterStyle::Keep, "Giữ nguyên"),
+    (LetterStyle::NoMarks, "Bỏ dấu"),
+    (LetterStyle::Upper, "CHỮ HOA"),
+    (LetterStyle::Lower, "chữ thường"),
+    (LetterStyle::Title, "Hoa Đầu Mỗi Từ"),
 ];
 
 const CF_UNICODETEXT: u32 = 13;
@@ -54,18 +64,23 @@ fn build(b: &Builder) -> Result<()> {
     let text = (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0 | tab;
 
     b.add(label, "&Từ:", 0, -1, (16, 18, 30, 18))?;
-    let from = b.add(combo, "", pick, ID_FROM, (48, 14, 190, 200))?;
-    b.add(label, "&Sang:", 0, -1, (256, 18, 40, 18))?;
-    let to = b.add(combo, "", pick, ID_TO, (298, 14, 190, 200))?;
-    let choices = |list: HWND, first: Option<&str>| {
-        for name in first.into_iter().chain(CHARSETS.map(|(_, name)| name)) {
+    let from = b.add(combo, "", pick, ID_FROM, (48, 14, 160, 200))?;
+    b.add(label, "&Sang:", 0, -1, (220, 18, 38, 18))?;
+    let to = b.add(combo, "", pick, ID_TO, (260, 14, 160, 200))?;
+    b.add(label, "K&iểu chữ:", 0, -1, (432, 18, 58, 18))?;
+    let style = b.add(combo, "", pick, ID_STYLE, (492, 14, 132, 200))?;
+    let choices = |list: HWND, names: &[&str]| {
+        for &name in names {
             let name = HSTRING::from(name);
             send(list, CB_ADDSTRING, 0, name.as_ptr() as isize);
         }
         send(list, CB_SETCURSEL, 0, 0);
     };
-    choices(from, Some("Tự nhận"));
-    choices(to, None);
+    let charsets = CHARSETS.map(|(_, name)| name);
+    choices(from, &["Tự nhận"]);
+    choices(from, &charsets);
+    choices(to, &charsets);
+    choices(style, &STYLES.map(|(_, name)| name));
 
     b.add(label, "Đoạn &nguồn:", 0, -1, (16, 50, 300, 18))?;
     let source = b.add(edit, "", text, ID_SOURCE, (16, 70, 608, 160))?;
@@ -118,7 +133,16 @@ fn refresh(window: HWND) {
     let to = CHARSETS
         .get(picked(window, ID_TO))
         .map_or(Charset::Unicode, |c| c.0);
-    set_text(item(window, ID_RESULT), &convert_charset(&source, from, to));
+    let style = STYLES
+        .get(picked(window, ID_STYLE))
+        .map_or(LetterStyle::Keep, |s| s.0);
+    let result = if style == LetterStyle::Keep {
+        convert_charset(&source, from, to)
+    } else {
+        let unicode = convert_charset(&source, from, Charset::Unicode);
+        convert_charset(&restyle(&unicode, style), Charset::Unicode, to)
+    };
+    set_text(item(window, ID_RESULT), &result);
     let name = CHARSETS.iter().find(|c| c.0 == from).map_or("", |c| c.1);
     let found = if source.trim().is_empty() || chosen.is_some() {
         String::new()
@@ -222,7 +246,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
     if msg == WM_COMMAND {
         match ((w.0 & 0xffff) as i32, (w.0 >> 16) as u32) {
             (ID_SOURCE, EN_CHANGE) => edited(window),
-            (ID_FROM | ID_TO, CBN_SELCHANGE) => refresh(window),
+            (ID_FROM | ID_TO | ID_STYLE, CBN_SELCHANGE) => refresh(window),
             (ID_PASTE, BN_CLICKED) => paste(window),
             (ID_COPY, BN_CLICKED) => copy(window),
             (ID_CLOSE, BN_CLICKED) => {

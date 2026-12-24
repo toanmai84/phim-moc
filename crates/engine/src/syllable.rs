@@ -372,6 +372,10 @@ pub(crate) fn is_unfinished(word: &Word) -> bool {
     if lacks_tone(word) {
         return true;
     }
+    // "Ă" không bao giờ đứng cuối từ, trừ khi viết riêng chữ ấy: law, saws.
+    if start > 0 && letters.len() == start + 1 && letters[start].mark == Mark::Breve {
+        return true;
+    }
     let initial: String = letters[..start].iter().map(|l| l.base).collect();
     !rimes(&initial).any(|(entry, _)| {
         entry

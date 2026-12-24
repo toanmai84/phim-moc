@@ -197,6 +197,9 @@ try {
     Pick 200 2; Check 'chọn tay TCVN3' ((Text 203) -ceq 'Tiếng Việt') 'False'
     Pick 200 1; Pick 201 2; Source 'Tiếng Việt'; Check 'Unicode sang VNI' (Text 203) 'Tieáng Vieät'
     Pick 201 1; Check 'Unicode sang TCVN3' (Text 203) 'TiÕng ViÖt'
+    Pick 201 0; Pick 207 1; Check 'bỏ dấu' (Text 203) 'Tieng Viet'
+    Pick 207 2; Check 'chữ hoa' (Text 203) 'TIẾNG VIỆT'
+    Pick 201 2; Pick 207 3; Check 'chữ thường, sang VNI' (Text 203) 'tieáng vieät'; Pick 207 0
     $long = 'Tiếng Việt ' * 20000; Source $long; Pick 201 0
     Check 'đoạn dài 220 nghìn chữ' ((Text 203) -ceq $long) 'True'
     Click 2; Check 'đóng cửa sổ chuyển mã' $p.WaitForExit(5000) 'True'

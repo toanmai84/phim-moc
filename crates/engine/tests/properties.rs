@@ -1,8 +1,8 @@
 //! Property test: engine không panic và luôn giữ các bất biến với mọi chuỗi phím.
 
 use phimmoc_engine::{
-    Charset, Engine, InputMethod, MAX_WORD_KEYS, Options, ToneStyle, convert_charset,
-    detect_charset,
+    Charset, Engine, InputMethod, LetterStyle, MAX_WORD_KEYS, Options, ToneStyle, convert_charset,
+    detect_charset, restyle,
 };
 use proptest::prelude::*;
 use unicode_normalization::UnicodeNormalization;
@@ -201,5 +201,24 @@ proptest! {
         let small = text.to_lowercase();
         let tcvn3 = convert_charset(&small, Charset::Unicode, Charset::Tcvn3);
         prop_assert_eq!(convert_charset(&tcvn3, Charset::Tcvn3, Charset::Unicode), small);
+    }
+}
+
+proptest! {
+    /// Đổi kiểu chữ: không panic, bỏ dấu thì hết dấu tiếng Việt, đổi lần hai không khác lần một.
+    #[test]
+    fn restyle_is_stable(text in "[ -~àấđĐỨƯợỷ\u{301}\u{323}ßŉ😀'\r\n]{0,40}|\\PC{0,40}") {
+        for style in [
+            LetterStyle::Keep,
+            LetterStyle::NoMarks,
+            LetterStyle::Upper,
+            LetterStyle::Lower,
+            LetterStyle::Title,
+        ] {
+            let once = restyle(&text, style);
+            prop_assert_eq!(restyle(&once, style), once, "{:?}", style);
+        }
+        let plain = restyle(&text, LetterStyle::NoMarks);
+        prop_assert!(!plain.to_lowercase().chars().any(|c| !c.is_ascii() && VIETNAMESE.contains(c)));
     }
 }
