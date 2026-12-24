@@ -334,6 +334,10 @@ pub(crate) fn is_valid(word: &Word) -> bool {
                     .any(|s| s.starts_with(initial.as_str())));
     }
     let nucleus = &letters[start..end];
+    // "Gìii" là kéo dài chữ "gì", không phải "gi" ghép với vần "i".
+    if initial == "gi" && matches!(nucleus, [i, ..] if i.base == 'i') {
+        return false;
+    }
     // Địa danh Tây Nguyên: "Krông".
     let krong = initial == "kr" && word.tone == Tone::None && nucleus[0].base == 'o';
     if !initial.is_empty()

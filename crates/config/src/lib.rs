@@ -9,6 +9,7 @@
 //!   tra chính tả; `ToggleKey`: phím tắt đổi V/E; `VietnameseInPassword`: bỏ dấu cả ở ô mật khẩu;
 //!   `BracketVowels`: Telex, phím `[` `]` ra ơ, ư.
 //!   `QuickConsonants`: gõ nhanh phụ âm (cc ra ch, g cuối từ ra ng).
+//!   `EscUndoesMarks`: Esc trả lại nguyên phím của từ đang gõ.
 //!   Dùng chung mọi nơi.
 //! - `Macros\<chữ tắt>`: nội dung gõ tắt (chữ tắt viết thường).
 //! - `Modes\<tên exe>`: chế độ của từng ứng dụng, 1 = tiếng Anh, 0 = tiếng Việt. Chỉ có
@@ -40,6 +41,7 @@ pub const OLD_TONE_STYLE: &str = "OldToneStyle";
 pub const SPELL_CHECK: &str = "SpellCheck";
 pub const BRACKET_VOWELS: &str = "BracketVowels";
 pub const QUICK_CONSONANTS: &str = "QuickConsonants";
+pub const ESC_UNDOES_MARKS: &str = "EscUndoesMarks";
 pub const TOGGLE_KEY: &str = "ToggleKey";
 pub const VIETNAMESE_IN_PASSWORD: &str = "VietnameseInPassword";
 
@@ -117,6 +119,10 @@ pub fn quick_setting(on: bool) -> Setting {
     (QUICK_CONSONANTS, u32::from(on))
 }
 
+pub fn esc_setting(on: bool) -> Setting {
+    (ESC_UNDOES_MARKS, u32::from(on))
+}
+
 pub fn password_setting(vietnamese: bool) -> Setting {
     (VIETNAMESE_IN_PASSWORD, u32::from(vietnamese))
 }
@@ -140,6 +146,7 @@ pub fn parse_setting(text: &str) -> Option<Setting> {
         (SPELL_CHECK, 1),
         (BRACKET_VOWELS, 1),
         (QUICK_CONSONANTS, 1),
+        (ESC_UNDOES_MARKS, 1),
         (TOGGLE_KEY, 2),
         (VIETNAMESE_IN_PASSWORD, 1),
     ]
@@ -199,6 +206,11 @@ impl Config {
     /// Gõ nhanh phụ âm; chưa lưu thì không, vì "tag", "fan" cũng thành chữ Việt.
     pub fn quick_consonants(&self) -> bool {
         self.read(QUICK_CONSONANTS) == Some(1)
+    }
+
+    /// Esc bỏ dấu của từ đang gõ; chưa lưu thì không, vì Esc cần cho Vim, đóng hộp thoại…
+    pub fn esc_undoes_marks(&self) -> bool {
+        self.read(ESC_UNDOES_MARKS) == Some(1)
     }
 
     /// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).

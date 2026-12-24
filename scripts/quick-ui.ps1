@@ -13,6 +13,7 @@ Add-Type -Namespace PQ -Name W -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendDlgItemMessageW(IntPtr h, int id, uint m, IntPtr w, System.Text.StringBuilder l);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
 [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint t);
+[DllImport("user32.dll")] public static extern int GetKeyboardLayoutList(int n, IntPtr[] l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr p);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 public struct R { public int a, b, c, d; }
@@ -59,7 +60,7 @@ try {
     $h2 = [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEdithai')
     $h = [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEditnhanh')
     & $E2e type-window "hwnd:$h" '⌦' 20 keep | Out-Null
-    $lang = Lang $h
+    $lang = Lang $h; $layouts = [PQ.W]::GetKeyboardLayoutList(0, $null)
     # Mở lần đầu Explorer có thể cần vài giây mới nhận phím nóng của lối tắt vừa tạo.
     for ($i = 0; $i -lt 10; $i++) { $q = Open-Quick; if ($q -ne $z -or -not $Hotkey) { break }; Start-Sleep 1 }
     Check 'ô gõ nhanh mở lên' ($q -ne $z) 'True'
@@ -77,6 +78,8 @@ try {
     [void](Wait-Until { [PQ.W]::FindWindowW('PhimMocQuick', [NullString]::Value) -eq $z }); Start-Sleep -Milliseconds 500
     Check 'Esc thì không gửi gì' ([IO.File]::ReadAllText($file)) 'chào đồng đội, 5 phút nữa'
     Check 'Esc cũng trả lại bàn phím' (Lang $h) $lang
+    # Tới bản 0.2.13, ô này nạp thêm bàn phím Tiếng Việt gốc: Win+Space có mục VIE không gõ được dấu.
+    Check 'không thêm bàn phím nào vào Win+Space' ([PQ.W]::GetKeyboardLayoutList(0, $null)) $layouts
 
     # 'Ⓤ' đứng một mình: chỉ đưa cửa sổ lên trước, không bấm phím nào.
     # Ô còn mở mà người dùng sang cửa sổ khác rồi mở lại: chữ phải tới cửa sổ mới, chữ đang gõ dở còn nguyên.

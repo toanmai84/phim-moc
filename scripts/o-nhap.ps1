@@ -2,7 +2,7 @@
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20)
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '')
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -113,13 +113,18 @@ $page = @'
 <!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:8px}</style>
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
+<input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy">
 <div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
 const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[];
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),phim:keys.join('')})};
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),phim:keys.join('')})};
 setInterval(show,50);
-const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
+const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
+// Trang tự sửa chữ sau mỗi phím, kể cả lúc đang ghép: ép viết hoa, chỉ nhận số, tự điền tiếp phần còn lại.
+$('hoa').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase()});
+$('so').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').replace(/^(\d{4})(?=\d)/,'$1 ')});
+$('goiy').addEventListener('input',e=>{const b=e.target,n=b.value.length,g='việt nam';if(/^insert/.test(e.inputType)&&n&&g.startsWith(b.value)){b.value=g;b.setSelectionRange(n,g.length)}});
 // Khung chat: Enter gửi tin, nhưng Enter lúc đang ghép chữ thì thuộc về bộ gõ (cách Teams, Messenger… làm).
 for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
 // Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
@@ -140,10 +145,14 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('pw', 'vieejt', 'pw', 'vieejt'),
         @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
+        @('ce', 'xin chaof! Tooi?', 'ce', 'xin chào! Tôi?'), @('ce', 'Vieejt ⌫, Nam', 'ce', 'Việt, Nam'),
+        @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'),
+        @('bam', 'Vieejt', 'text', 'Việt'),
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
+        if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
         # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.
         # Thanh địa chỉ dùng hồ sơ riêng: chung hồ sơ thì Edge mở lại cửa sổ trang thử của ca trước.
         $data = "$tmp\$proc$(if ($t[0] -eq 'diachi') { '-diachi' })"
@@ -177,6 +186,17 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
                 $j = $p.Current.Value | ConvertFrom-Json
                 Check "$name $($t[0])" $t[1] $j.($t[2]) $t[3]
+                if ($t[0] -eq 'bam') {
+                    # Đang gõ dở thì bấm chuột: về đầu ô (chữ mới nằm đó, từ cũ còn nguyên), rồi sang ô khác.
+                    foreach ($c in @('text', 'as', 'text', 'áViệt'), @('ta', 'Tooi', 'tav', 'Tôi')) {
+                        $r = $win.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $c[0])).Current.BoundingRectangle
+                        & $exe click-window "hwnd:$h" ([int]$r.Left + 3) ([int]($r.Top + $r.Height / 2)) | Out-Null; Start-Sleep -Milliseconds 300
+                        Send "hwnd:$h" $c[1]
+                        $j = $p.Current.Value | ConvertFrom-Json
+                        Check "$name bấm chuột" $c[1] $j.($c[2]) $c[3]
+                    }
+                    Check "$name bấm chuột" 'ô cũ' $j.text 'áViệt'
+                }
             }
         } finally {
             Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

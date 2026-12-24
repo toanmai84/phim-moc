@@ -33,9 +33,9 @@ use windows::Win32::UI::Input::Ime::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicode,
-    VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT,
-    VK_RWIN, VK_SHIFT, VK_SPACE,
+    VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+    VK_LWIN, VK_MENU, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU,
+    VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -273,6 +273,8 @@ pub(crate) struct State {
     pub(crate) english: bool,
     /// Người dùng cho bỏ dấu cả ở ô mật khẩu.
     vietnamese_in_password: bool,
+    /// Esc bỏ hết dấu của từ đang gõ.
+    esc_undoes_marks: bool,
     /// Lần hỏi gần nhất, ô đang gõ có phải ô mật khẩu không.
     password: bool,
     engine: Engine,
@@ -288,6 +290,8 @@ pub(crate) struct State {
     /// Ký tự của phím gần nhất không thuộc từ nào (dấu cách, dấu chấm…), cho ô không đọc
     /// được chữ đứng trước con trỏ (Windows Terminal, ô Win32 cũ).
     last_char: Option<char>,
+    /// Ô nhận `last_char` (chỉ để so, không dùng làm con trỏ).
+    last_field: usize,
     /// Ứng dụng này đã từng cho đọc chữ đứng trước: không cần `last_char` nữa.
     reads_text: bool,
     /// Phím gốc của từ vừa chốt bằng dấu cách hoặc dấu câu, để quay lại sửa được.
@@ -439,6 +443,8 @@ enum KeyAction {
     Char(char),
     /// Xoá trong từ đang gõ.
     Backspace,
+    /// Esc: trả lại nguyên phím của từ đang gõ.
+    UndoMarks,
     /// Chốt từ đang gõ rồi cho phím đi tiếp (dấu cách, Enter, mũi tên, Ctrl+…).
     CommitAndPass,
 }
@@ -534,6 +540,7 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
             s.engine.reset();
         }
         s.last_char = last;
+        s.last_field = field_id(ctx);
         s.went_back = vk == u32::from(VK_BACK.0) && !command;
         s.cut_short = false;
         if command || (last.is_none() && !s.went_back) {
@@ -542,6 +549,10 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
         }
     }
     action
+}
+
+fn field_id(ctx: Option<&ITfContext>) -> usize {
+    ctx.map_or(0, |c| c.as_raw() as usize)
 }
 
 /// Đang giữ Ctrl, Alt hoặc phím Windows: phím là lệnh, không phải chữ.
@@ -575,6 +586,12 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
         } else {
             KeyAction::Pass
         };
+    }
+    if vk == u32::from(VK_ESCAPE.0) && composing {
+        let s = state.borrow();
+        if s.esc_undoes_marks && s.composed == s.engine.current_word() && s.engine.has_marks() {
+            return KeyAction::UndoMarks;
+        }
     }
     // Ký tự do phần mềm khác bơm vào (SendInput Unicode: dán từng chữ, điều khiển từ xa,
     // gõ tắt…) là chữ đã xong, không phải phím gõ: không bao giờ biến đổi.
@@ -1267,8 +1284,13 @@ fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> 
         }
         KeyAction::Char(c) => {
             reopen_word(state, ctx);
+            // Chỉ "w" cần biết: "65w" là đơn vị, không phải "65ư".
+            let number = matches!(c, 'w' | 'W') && is_after_digit(state, ctx);
             let full = {
                 let s = &mut *state.borrow_mut();
+                if number {
+                    s.engine.follows_digit();
+                }
                 s.engine.push_key(c).apply_to(&mut s.composed);
                 s.engine.is_overflowing() && s.composed.chars().count() >= LONG_PIECE
             };
@@ -1277,6 +1299,15 @@ fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> 
                 state.borrow_mut().engine.skip_rest_of_word();
             }
             done
+        }
+        KeyAction::UndoMarks => {
+            {
+                let s = &mut *state.borrow_mut();
+                if let Some(edit) = s.engine.undo_marks() {
+                    edit.apply_to(&mut s.composed);
+                }
+            }
+            update_or_give_up(state, ctx, false)
         }
         KeyAction::Backspace => {
             let empty = {
@@ -1291,6 +1322,55 @@ fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> 
             };
             update_or_give_up(state, ctx, empty)
         }
+    }
+}
+
+/// Từ sắp gõ dính liền một chữ số vừa gõ. Ứng dụng có thể đã xoá ô hay dời con trỏ từ lúc đó, nên hỏi
+/// lại chữ đứng trước, nếu nó cho đọc.
+fn is_after_digit(state: &Shared, ctx: &ITfContext) -> bool {
+    let tid = {
+        let s = state.borrow();
+        let digit = s.last_char.is_some_and(|c| c.is_ascii_digit());
+        if !digit || s.last_field != field_id(Some(ctx)) || !s.composed.is_empty() {
+            return false;
+        }
+        s.client_id
+    };
+    let before = Rc::new(Cell::new(None));
+    let session: ITfEditSession = LookBack {
+        inner: ThreadBound::new((ctx.clone(), before.clone())),
+    }
+    .into();
+    let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READ.0);
+    if is_busy(&unsafe { ctx.RequestEditSession(tid, &session, flags) }) {
+        // Đang bận chèn chính chữ số đó.
+        return true;
+    }
+    match before.get() {
+        Some(c) => char::is_ascii_digit(&c),
+        None => !state.borrow().reads_text,
+    }
+}
+
+/// Đọc ký tự đứng ngay trước con trỏ.
+#[implement(ITfEditSession)]
+struct LookBack {
+    inner: ThreadBound<(ITfContext, Rc<Cell<Option<char>>>)>,
+}
+
+impl ITfEditSession_Impl for LookBack_Impl {
+    fn DoEditSession(&self, ec: u32) -> Result<()> {
+        guard(|| {
+            let (ctx, before) = self.inner.get()?;
+            let mut selection = [TF_SELECTION::default()];
+            let mut fetched = 0u32;
+            unsafe { ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)? };
+            let [first] = selection;
+            if let Some(caret) = ManuallyDrop::into_inner(first.range) {
+                before.set(text_before(&caret, ec).chars().next_back());
+            }
+            Ok(())
+        })
     }
 }
 
@@ -1317,7 +1397,11 @@ fn apply_settings(state: &Shared) {
         o.bracket_vowels = saved.bracket_vowels();
         o.quick_consonants = saved.quick_consonants();
     });
-    state.borrow_mut().vietnamese_in_password = saved.vietnamese_in_password();
+    {
+        let mut s = state.borrow_mut();
+        s.vietnamese_in_password = saved.vietnamese_in_password();
+        s.esc_undoes_marks = saved.esc_undoes_marks();
+    }
     let key = saved.toggle_key();
     if state.borrow().toggle_key != key {
         stop_poll(state);

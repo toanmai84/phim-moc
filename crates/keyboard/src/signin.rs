@@ -25,8 +25,8 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayout, GetKeyboardLayoutList, GetLastInputInfo, HKL,
-    LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RWIN,
+    GetAsyncKeyState, GetKeyboardLayout, GetLastInputInfo, HKL, LASTINPUTINFO, VIRTUAL_KEY,
+    VK_LBUTTON, VK_LWIN, VK_MENU, VK_RWIN,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr,
@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, IsGUIThread, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT,
     RegisterClassW, SetForegroundWindow, WM_CLOSE, WM_ENDSESSION, WM_INPUTLANGCHANGEREQUEST,
-    WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -45,7 +45,18 @@ use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC, diagnose};
 
 use phimmoc_config::registry::{get_string, set_string};
 
-use crate::{Problem, SETTINGS, find_problems, is_vietnamese, startup_layout};
+use crate::{Problem, SETTINGS, find_problems, is_vietnamese, session_layouts, startup_layout};
+
+/// Bản debug dùng tên riêng, để bài thử `scripts/nho-ban-phim.ps1` chạy được cạnh bản đã cài.
+macro_rules! own_name {
+    ($name:literal) => {
+        if cfg!(debug_assertions) {
+            concat!($name, "Dev")
+        } else {
+            $name
+        }
+    };
+}
 
 /// Tham số để tác vụ đăng nhập của Windows gọi [`keep_choice`].
 pub const SIGN_IN_ARG: &str = "--sign-in";
@@ -54,21 +65,35 @@ pub const KEEP_ARG: &str = "--keep-choice";
 
 /// Nhật ký của lần đăng nhập gần nhất, để biết vì sao Phím Mộc không được chọn. Chỉ có giờ và mã bàn
 /// phím, không có chữ người dùng gõ.
-pub(crate) const LOG: &str = "LastSignIn";
+pub(crate) const LOG: &str = own_name!("LastSignIn");
 /// Như [`LOG`], cho lần mở khoá gần nhất.
-pub(crate) const UNLOCK_LOG: &str = "LastUnlock";
+pub(crate) const UNLOCK_LOG: &str = own_name!("LastUnlock");
 const LOG_LINES: usize = 60;
 /// Bàn phím người dùng chọn gần nhất, dạng `04090409`.
-pub(crate) const CHOICE: &str = "LastKeyboard";
-const KEEPER: PCWSTR = w!("PhimMocKeeper");
+pub(crate) const CHOICE: &str = own_name!("LastKeyboard");
+const KEEPER: PCWSTR = if cfg!(debug_assertions) {
+    w!("PhimMocKeeperDev")
+} else {
+    w!("PhimMocKeeper")
+};
+const ONLY_ONE: PCWSTR = if cfg!(debug_assertions) {
+    w!("Local\\PhimMocSignInDev")
+} else {
+    w!("Local\\PhimMocSignIn")
+};
 
 const TICK: Duration = Duration::from_millis(250);
 /// Máy khoá lâu (để qua đêm) thì hỏi thưa đi cho đỡ tốn điện.
 const SLOW_TICK: Duration = Duration::from_secs(1);
 const LONG_LOCK: Duration = Duration::from_secs(300);
+/// Nhịp xem cửa sổ đầu tiên đã lên chưa. Chưa có cửa sổ nào thì chọn bàn phím không ăn, nên nó vừa lên
+/// là phải chọn ngay, không thì người dùng thấy ENG chớp qua.
+const FRONT: Duration = Duration::from_millis(25);
 /// Nhịp hỏi bàn phím khi đang dùng máy, và khi không ai đụng tới máy.
-const BUSY: Duration = Duration::from_millis(500);
+const BUSY: Duration = Duration::from_millis(250);
 const IDLE: Duration = Duration::from_secs(1);
+/// Đang dùng máy liên tục thì cứ chừng này nhịp [`BUSY`] lại hỏi cả phiên một lần.
+const FULL_LOOK: u32 = 16;
 
 /// Canh thế nào sau khi mở khoá, tính bằng nhịp [`TICK`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,14 +276,19 @@ fn foreground_layout() -> Option<Layout> {
     (thread != 0).then(|| layout_of(thread))
 }
 
-fn has_recent_input() -> bool {
+/// Lúc bấm phím hay chuột gần nhất (theo `GetTickCount`), không biết là phím nào.
+fn last_input() -> Option<u32> {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
     };
+    let known = unsafe { GetLastInputInfo(&mut info) }.as_bool();
+    known.then_some(info.dwTime)
+}
+
+fn is_recent(input: Option<u32>) -> bool {
     let now = unsafe { GetTickCount() };
-    unsafe { GetLastInputInfo(&mut info) }.as_bool()
-        && u128::from(now.wrapping_sub(info.dwTime)) < RECENT_INPUT.as_millis()
+    input.is_some_and(|at| u128::from(now.wrapping_sub(at)) < RECENT_INPUT.as_millis())
 }
 
 struct Log {
@@ -302,6 +332,10 @@ fn pressed_a_switch_key() -> bool {
 thread_local! {
     /// Vừa khoá hay mở khoá: đừng chờ hết nhịp.
     static WOKEN: Cell<bool> = const { Cell::new(false) };
+    /// Windows nhận báo khoá máy cho cửa sổ này; không thì phải tự hỏi đều.
+    static TOLD: Cell<bool> = const { Cell::new(false) };
+    /// Đã khoá, kể cả khi tới lúc đọc tin thì máy đã mở lại (máy vừa ngủ dậy).
+    static WAS_LOCKED: Cell<bool> = const { Cell::new(false) };
     /// Windows đang tắt máy hay đăng xuất: bàn phím đổi lúc này không phải do người dùng.
     static ENDING: Cell<bool> = const { Cell::new(false) };
     static STOPPED: Cell<bool> = const { Cell::new(false) };
@@ -309,7 +343,12 @@ thread_local! {
 
 extern "system" fn keeper_proc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
-        WM_WTSSESSION_CHANGE => WOKEN.set(true),
+        WM_WTSSESSION_CHANGE => {
+            WOKEN.set(true);
+            if w.0 == WTS_SESSION_LOCK as usize {
+                WAS_LOCKED.set(true);
+            }
+        }
         WM_QUERYENDSESSION => {
             ENDING.set(true);
             return LRESULT(1);
@@ -349,7 +388,7 @@ fn open_window() {
             None,
         );
         if let Ok(window) = window {
-            let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+            TOLD.set(WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION).is_ok());
         }
     }
 }
@@ -368,8 +407,8 @@ pub fn stop_keeping() -> bool {
 }
 
 /// Chờ mà vẫn nhận tin nhắn: TSF báo đổi bàn phím cho các ứng dụng qua cửa sổ của luồng này. Dừng
-/// sớm khi vừa khoá, vừa mở khoá hay phải thoát.
-fn wait(time: Duration) {
+/// sớm khi vừa khoá, vừa mở khoá hay phải thoát. Trả về: Windows có vừa báo khoá hay mở khoá không.
+fn wait(time: Duration) -> bool {
     let start = Instant::now();
     let mut msg = MSG::default();
     loop {
@@ -377,11 +416,23 @@ fn wait(time: Duration) {
             unsafe { DispatchMessageW(&msg) };
         }
         let left = time.saturating_sub(start.elapsed());
-        if left.is_zero() || WOKEN.take() || STOPPED.get() {
-            return;
+        let woken = WOKEN.take();
+        if left.is_zero() || woken || STOPPED.get() {
+            return woken;
         }
         let left = left.as_millis() as u32 + 1;
         unsafe { MsgWaitForMultipleObjectsEx(None, left, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    }
+}
+
+/// Như [`wait`] một nhịp [`TICK`], nhưng dừng ngay khi có cửa sổ nhận phím.
+fn wait_for_front() -> bool {
+    let start = Instant::now();
+    loop {
+        let woken = wait(FRONT);
+        if woken || STOPPED.get() || start.elapsed() >= TICK || foreground_layout().is_some() {
+            return woken;
+        }
     }
 }
 
@@ -434,10 +485,7 @@ fn to_hkl(layout: Layout) -> HKL {
 }
 
 fn has_layout(layout: Layout) -> bool {
-    let mut all = [HKL::default(); 64];
-    let count = unsafe { GetKeyboardLayoutList(Some(&mut all)) };
-    let count = usize::try_from(count).unwrap_or(0);
-    all.iter().take(count).any(|&k| k == to_hkl(layout))
+    session_layouts().contains(&to_hkl(layout))
 }
 
 fn parse_choice(text: &str) -> Option<Layout> {
@@ -489,7 +537,7 @@ pub fn keep_choice(restore: bool) {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(100));
         }
-        is_first(w!("Local\\PhimMocSignIn"))
+        is_first(ONLY_ONE)
     });
     if !first || unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
         return;
@@ -527,11 +575,12 @@ fn restore_after_unlock(log: &mut Log, mut watch: Watch) -> Option<Layout> {
     log.add(format_args!("bắt đầu, cần={target:08x?}, khoá={locked}"));
     let mut profiles: Option<ITfInputProcessorProfileMgr> = None;
     let (mut tick, mut late, mut focused, mut seen, mut hand) = (0, 0, false, None, HAND_TICKS);
+    let mut woken = false;
     while tick <= watch.last && !STOPPED.get() && !ENDING.get() {
         let now_locked = session().locked;
         if now_locked != locked {
             locked = now_locked;
-            log.add(format_args!("khoá={locked}"));
+            log.add(format_args!("khoá={locked}, được báo={woken}"));
             if locked && tick > 0 {
                 // Đã dùng máy rồi mới khoá lại.
                 watch = UNLOCK;
@@ -540,7 +589,7 @@ fn restore_after_unlock(log: &mut Log, mut watch: Watch) -> Option<Layout> {
         if locked {
             (tick, late, focused, hand) = (0, 0, false, HAND_TICKS);
             let long = log.started.elapsed() > LONG_LOCK;
-            wait(if long { SLOW_TICK } else { TICK });
+            woken = wait(if long { SLOW_TICK } else { TICK });
             continue;
         }
         let layout = target?;
@@ -561,7 +610,7 @@ fn restore_after_unlock(log: &mut Log, mut watch: Watch) -> Option<Layout> {
             right: same(session, layout) && front.is_none_or(|l| same(l, layout)),
             ours: is_ours(layout),
             by_hand: hand < HAND_TICKS,
-            recent_input: has_recent_input(),
+            recent_input: is_recent(last_input()),
         };
         match step(watch, tick, now, late) {
             Step::Stay => {}
@@ -592,15 +641,25 @@ fn restore_after_unlock(log: &mut Log, mut watch: Watch) -> Option<Layout> {
                 log.add(format_args!("nhịp {tick} chọn {layout:08x}: {result}"));
             }
         }
-        wait(TICK);
+        woken = if front.is_none() {
+            wait_for_front()
+        } else {
+            wait(TICK)
+        };
         tick += 1;
     }
     log.add(format_args!("xong"));
+    // Lần khoá này đã lo xong; nếu đang khoá lại thì `follow_until_locked` hỏi ngay từ đầu.
+    WAS_LOCKED.set(false);
     seen.map(|(session, _)| session)
 }
 
 /// Ghi lại mỗi lần người dùng đổi bàn phím, tới khi khoá màn hình. `last`: bàn phím thấy lần cuối, để
 /// không sót lần đổi xảy ra ngay trước khi vào đây.
+///
+/// Hỏi bàn phím của phiên phải mở một luồng, còn hỏi của cửa sổ đang ở trước thì rẻ hơn trăm lần. Nên không
+/// ai bấm gì thì thôi, có người bấm thì xem cửa sổ trước, thấy khác mới hỏi cả phiên. Có cửa sổ trả lời
+/// sai (treo, hay cửa sổ dòng lệnh kiểu cũ), nên họ ngừng tay vẫn hỏi cả phiên thêm một lần.
 fn follow_until_locked(log: &mut Log, last: Option<Layout>) {
     let mut settled = last.unwrap_or_else(session_layout);
     // Chưa ghi lần nào thì bàn phím hiện tại là lựa chọn của họ.
@@ -608,10 +667,13 @@ fn follow_until_locked(log: &mut Log, last: Option<Layout>) {
         remember(settled);
     }
     let mut candidate = settled;
+    let mut looked_at = None;
+    // Số nhịp đã tin cửa sổ đang ở trước mà chưa hỏi cả phiên.
+    let mut trusted = 0;
     while !STOPPED.get() {
         // Vừa thấy đổi thì xem lại sớm: người dùng có thể khởi động lại máy ngay sau đó.
         let pending = !same(candidate, settled);
-        wait(if pending || has_recent_input() {
+        let woken = wait(if pending || is_recent(last_input()) {
             BUSY
         } else {
             IDLE
@@ -619,7 +681,21 @@ fn follow_until_locked(log: &mut Log, last: Option<Layout>) {
         if ENDING.get() {
             continue;
         }
-        if session().locked {
+        let input = last_input();
+        let touched = input.is_none() || input != looked_at || is_recent(input);
+        looked_at = input;
+        if !(pending || woken) && TOLD.get() {
+            let unchanged = || foreground_layout().is_some_and(|l| same(l, settled));
+            if touched && trusted < FULL_LOOK && unchanged() {
+                trusted += 1;
+                continue;
+            }
+            if !touched && trusted == 0 {
+                continue;
+            }
+        }
+        trusted = 0;
+        if WAS_LOCKED.take() || session().locked {
             log.add(format_args!("khoá, đang nhớ {settled:08x}"));
             return;
         }

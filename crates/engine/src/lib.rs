@@ -120,8 +120,11 @@ pub struct Engine {
     /// Từ hiện tại đã quá [`MAX_WORD_KEYS`]: cho phím đi thẳng đến hết từ.
     overflow: bool,
     /// Sau khi xoá lùi, không chuỗi phím nào ra được chữ còn lại ("oocf"): `keys` là chính chữ đó,
-    /// hiện nguyên và gõ thêm gì thì nối vào.
+    /// hiện nguyên và gõ thêm gì thì nối vào. Cũng dùng cho từ tiếng Anh đang xoá dở ("horro")
+    /// và từ mà người dùng đã bỏ hết dấu.
     literal: bool,
+    /// Từ sắp gõ dính liền một chữ số: "w" mở đầu là đơn vị watt ("65w"), không phải "ư".
+    after_digit: bool,
 }
 
 impl Engine {
@@ -165,6 +168,12 @@ impl Engine {
         self.shown.clear();
         self.overflow = false;
         self.literal = false;
+        self.after_digit = false;
+    }
+
+    /// Từ sắp gõ dính liền một chữ số không đi qua [`push_key`](Self::push_key).
+    pub fn follows_digit(&mut self) {
+        self.after_digit = true;
     }
 
     /// Từ hiện tại đã quá dài, phím đi thẳng đến hết từ.
@@ -197,6 +206,7 @@ impl Engine {
                 None => literal,
             };
             self.reset();
+            self.after_digit = key.is_ascii_digit();
             return edit;
         }
         if self.overflow {
@@ -207,6 +217,9 @@ impl Engine {
             self.shown.clear();
             self.overflow = true;
             return literal;
+        }
+        if self.keys.is_empty() && self.after_digit && matches!(key, 'w' | 'W') {
+            self.literal = true;
         }
         self.keys.push(key);
         self.recompute()
@@ -226,7 +239,14 @@ impl Engine {
         target.pop();
         let raw = self.shown.chars().eq(self.keys.iter().copied());
         if raw {
+            let english = compose::is_english(&self.keys, &self.options);
             self.keys.pop();
+            let shown = compose::transform(&self.keys, &self.options);
+            if shown == target && target.is_ascii() {
+                self.literal = false;
+            } else {
+                self.literal |= english;
+            }
         } else {
             self.keys = compose::keys_for(&self.keys, &target, &self.options);
             let shown = compose::transform(&self.keys, &self.options);
@@ -242,6 +262,18 @@ impl Engine {
         Some(edit)
     }
 
+    /// Bỏ hết dấu của từ đang gõ, trả lại nguyên các phím ("tét" → "test"); gõ tiếp thì nối thêm
+    /// vào, không bỏ dấu nữa. `None`: từ không có gì để bỏ.
+    pub fn undo_marks(&mut self) -> Option<Edit> {
+        self.literal |= self.has_marks();
+        self.has_marks().then(|| self.recompute())
+    }
+
+    /// Chữ đang hiện khác các phím đã gõ.
+    pub fn has_marks(&self) -> bool {
+        !self.overflow && !self.shown.chars().eq(self.keys.iter().copied())
+    }
+
     /// Từ vừa gõ xong có dấu nhưng không phải tiếng Việt ("yés", "ủe"): các phím đã gõ, để chốt
     /// thay cho chữ đang hiện. Từ bình thường thì `None`.
     /// `next`: ký tự của phím kết thúc từ, nếu có.
@@ -253,18 +285,36 @@ impl Engine {
     }
 
     /// Gõ tiếp một từ đã chốt: `keys` là phím gốc lúc chốt, `text` là chữ còn lại trong văn
-    /// bản (có thể đã bị xoá bớt ở cuối, hoặc được ứng dụng viết hoa chữ đầu).
+    /// bản (có thể đã bị xoá bớt ở cuối, hoặc được ứng dụng viết hoa, viết thường).
     /// Không khớp thì engine về trạng thái trống và trả về `false`.
     pub fn resume(&mut self, keys: &str, text: &str) -> bool {
+        // Ô ép viết hoa ("HỌ TÊN" trên các trang khai thông tin) hay viết thường (tên đăng nhập)
+        // đổi cả từ; Word chỉ đổi chữ đầu.
+        self.resume_cased(keys, text)
+            || (!text.chars().any(char::is_lowercase)
+                && self.resume_cased(
+                    &keys.chars().map(|k| self.raise(k)).collect::<String>(),
+                    text,
+                ))
+            || (!text.chars().any(char::is_uppercase)
+                && self.resume_cased(&keys.to_ascii_lowercase(), text))
+    }
+
+    /// Phím này khi viết hoa.
+    fn raise(&self, key: char) -> char {
+        match key {
+            '[' if self.options.bracket_vowels => '{',
+            ']' if self.options.bracket_vowels => '}',
+            key => key.to_ascii_uppercase(),
+        }
+    }
+
+    fn resume_cased(&mut self, keys: &str, text: &str) -> bool {
         self.reset();
         let upper = text.chars().next().is_some_and(char::is_uppercase);
         self.keys = keys.chars().take(MAX_WORD_KEYS).collect();
-        if let (true, Some(first)) = (upper, self.keys.first_mut()) {
-            *first = match *first {
-                '[' if self.options.bracket_vowels => '{',
-                ']' if self.options.bracket_vowels => '}',
-                key => key.to_ascii_uppercase(),
-            };
+        if let (true, Some(&first)) = (upper, self.keys.first()) {
+            self.keys[0] = self.raise(first);
         }
         self.recompute();
         let len = text.chars().count();
@@ -372,6 +422,21 @@ mod tests {
             "traffic",
             "mirror",
             "pass",
+            "horror",
+            "Russia",
+            "Messi",
+            "Nassr",
+            "warrior",
+            "offload",
+            "lesser",
+            "dessert",
+            "loss",
+            "tariff",
+            "giraffes",
+            "Larissa",
+            "swiss",
+            "www",
+            "wwwroot",
         ] {
             let typed = format!("{word} ");
             assert_eq!(convert(&typed, &Options::default()), typed);
@@ -385,7 +450,7 @@ mod tests {
             ("passte", "paste"),
             ("buss", "bus"),
             ("yess", "yes"),
-            ("loss", "los"),
+            ("Loss", "Los"),
         ] {
             assert_eq!(convert(typed, &Options::default()), wanted, "{typed}");
         }
@@ -406,6 +471,48 @@ mod tests {
                 engine.current_word()
             );
         }
+    }
+
+    /// Từ tiếng Anh có chữ đúp: mỗi lần xoá lùi bớt đúng một chữ, xoá tới phần không còn nhầm được
+    /// với dấu thì gõ tiếng Việt lại như thường.
+    #[test]
+    fn backspacing_an_english_word_removes_one_letter_at_a_time() {
+        for word in ["horror", "password", "tariff", "www", "sorry"] {
+            let mut engine = Engine::default();
+            word.chars().for_each(|k| drop(engine.push_key(k)));
+            for left in (0..word.len()).rev() {
+                assert!(engine.backspace().is_some());
+                assert_eq!(engine.current_word(), &word[..left]);
+            }
+        }
+        let mut engine = Engine::default();
+        "horror".chars().for_each(|k| drop(engine.push_key(k)));
+        engine.backspace();
+        engine.push_key('r');
+        assert_eq!(engine.current_word(), "horror");
+        (0..4).for_each(|_| drop(engine.backspace()));
+        engine.push_key('f');
+        assert_eq!(engine.current_word(), "hò");
+    }
+
+    #[test]
+    fn undoing_the_marks_gives_the_keys_back() {
+        let mut engine = Engine::default();
+        assert_eq!(engine.undo_marks(), None);
+        "Test".chars().for_each(|k| drop(engine.push_key(k)));
+        let mut text = "Tét".to_string();
+        engine
+            .undo_marks()
+            .into_iter()
+            .for_each(|edit| edit.apply_to(&mut text));
+        assert_eq!((text.as_str(), engine.current_word()), ("Test", "Test"));
+        assert_eq!(engine.undo_marks(), None);
+        engine.push_key('s');
+        assert_eq!(engine.current_word(), "Tests");
+        assert_eq!(engine.restored(Some(' ')), None);
+        engine.push_key(' ');
+        "vaf".chars().for_each(|k| drop(engine.push_key(k)));
+        assert_eq!(engine.current_word(), "và");
     }
 
     #[test]
@@ -432,6 +539,7 @@ mod tests {
                 ("texts nexts sorts ", "texts nexts sorts "),
                 // Kéo dài chữ rồi mới bỏ dấu.
                 ("vaoooof tuuuus hoaiiiif", "vàoooo túuuu hoàiiii"),
+                ("gifii gifiii giaf", "gìii gìiii già"),
                 ("heyyy hmmms okkk", "heyyy hmmms okkk"),
                 // Âm đầu z, dz; từ tiếng Anh thì để yên.
                 ("zoo zaayj dzungx dzoo ", "zoo zậy dzũng dzô "),
@@ -440,6 +548,15 @@ mod tests {
                 // Tên đánh số; từ Việt kèm số thì vẫn có dấu.
                 ("test1 List2 ver3.0 ", "test1 List2 ver3.0 "),
                 ("test lowps12 cos2 ", "tét lớp12 có2 "),
+                (
+                    "test_case list_item test@abc ",
+                    "test_case list_item test@abc ",
+                ),
+                ("tuwf_ddieenr ddepj@ ", "từ_điển đẹp@ "),
+                // "w" dính liền chữ số là đơn vị watt; cách ra thì vẫn là "ư".
+                ("65w 65W 5watt 5w. wa w ", "65w 65W 5watt 5w. ưa ư "),
+                ("www.google.com USA Usa ", "www.google.com USA Úa "),
+                ("sofa Paris horse ", "sofa Paris horse "),
                 // Địa danh và họ Tây Nguyên.
                 ("Proong Ploong Pawh Kpaw ", "Prông Plông Păh Kpă "),
                 ("Ddrawks Hree Braau ", "Đrắk Hrê Brâu "),
@@ -930,6 +1047,11 @@ mod tests {
             // Word tự viết hoa đầu câu.
             ("vieet", "Viêt", "j", "Việt"),
             ("dduwowng", "Đương", "f", "Đường"),
+            // Ô ép viết hoa, viết thường.
+            ("Vi", "VI", "eejt", "VIệt"),
+            ("VIEe", "VIÊ", "j", "VIỆ"),
+            ("asn", "ÁN", "h", "ÁNh"),
+            ("As", "á", "n", "án"),
         ] {
             assert!(e.resume(keys, text), "{keys} {text}");
             assert_eq!(e.current_word(), text);
@@ -969,7 +1091,7 @@ mod tests {
             for (keys, shown) in [
                 ("ww", "w"),
                 ("tww", "tw"),
-                ("www", "ww"),
+                ("www", if spell_check { "www" } else { "ww" }),
                 ("Wbeew", "Wbeew"),
                 ("wngw", "wngw"),
                 ("waw", "waw"),

@@ -18,8 +18,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, KLF_ACTIVATE, LoadKeyboardLayoutW, SendInput, VK_CONTROL, VK_LWIN, VK_MENU,
-    VK_RETURN, VK_RWIN, VK_SHIFT,
+    KEYEVENTF_UNICODE, SendInput, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr,
@@ -76,7 +75,7 @@ impl Keyboard {
             let mut before = TF_INPUTPROCESSORPROFILE::default();
             profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut before)?;
             // Chỉ kích hoạt bộ gõ thì ô nhập nhận tiêu điểm là Windows trả lại ngôn ngữ cũ.
-            LoadKeyboardLayoutW(w!("0000042a"), KLF_ACTIVATE)?;
+            phimmoc_keyboard::switch_thread_to(LANGID_VIETNAMESE)?;
             profiles.ActivateProfile(
                 TF_PROFILETYPE_INPUTPROCESSOR,
                 LANGID_VIETNAMESE,

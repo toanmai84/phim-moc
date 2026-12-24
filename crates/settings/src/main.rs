@@ -76,6 +76,7 @@ const ID_ABOUT: i32 = 141;
 const ID_PASSWORD: i32 = 113;
 const ID_BRACKET: i32 = 114;
 const ID_QUICK: i32 = 115;
+const ID_ESC: i32 = 116;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -151,6 +152,7 @@ fn load_options(window: HWND) {
     set_check(window, ID_BRACKET, saved.bracket_vowels());
     allow_bracket(window);
     set_check(window, ID_QUICK, saved.quick_consonants());
+    set_check(window, ID_ESC, saved.esc_undoes_marks());
     set_check(window, ID_PASSWORD, !saved.vietnamese_in_password());
     let (_, row) = config::toggle_setting(saved.toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
@@ -457,6 +459,10 @@ fn command(window: HWND, id: i32, code: u32) {
             let setting = config::quick_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
+        ID_ESC => {
+            let setting = config::esc_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
         ID_PASSWORD => {
             let setting = config::password_setting(!is_checked(window, id));
             saved(window, config::save(setting));
@@ -711,14 +717,21 @@ fn build(b: &Builder) -> Result<()> {
         ID_PASSWORD,
         (30, 166, 420, 21),
     )?;
+    b.add(
+        button,
+        "Phím E&sc trả lại các phím đã gõ của từ (tét → test)",
+        check,
+        ID_ESC,
+        (30, 190, 420, 21),
+    )?;
 
-    b.add(label, "&Phím tắt đổi V/E:", 0, -1, (30, 195, 112, 18))?;
+    b.add(label, "&Phím tắt đổi V/E:", 0, -1, (30, 219, 112, 18))?;
     let toggle = b.add(
         w!("COMBOBOX"),
         "",
         CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | tab,
         ID_TOGGLE,
-        (146, 191, 304, 200),
+        (146, 215, 304, 200),
     )?;
     for key in ToggleKey::ALL {
         let text = HSTRING::from(match key {
@@ -734,19 +747,19 @@ fn build(b: &Builder) -> Result<()> {
         "Gõ tắt",
         BS_GROUPBOX as u32 | group,
         -1,
-        (16, 226, 448, 312),
+        (16, 248, 448, 290),
     )?;
     b.add(
         label,
         "Gõ chữ tắt rồi bấm dấu cách, Enter hoặc dấu câu. Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
         0,
         -1,
-        (30, 248, 420, 36),
+        (30, 268, 420, 36),
     )?;
     b.list(
         "Bảng gõ tắt",
         ID_LIST,
-        (30, 290, 420, 148),
+        (30, 308, 420, 130),
         [("Chữ tắt", 96), ("Nội dung", 300)],
     )?;
 

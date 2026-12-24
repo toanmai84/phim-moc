@@ -2,9 +2,11 @@
 //! để cài và gỡ, cửa sổ cài đặt dùng để kiểm tra và sửa ([`check`]).
 
 mod check;
+mod layout;
 mod signin;
 
 pub use check::{Problem, find_problems};
+pub use layout::{session_layouts, switch_thread_to};
 pub use signin::{KEEP_ARG, SIGN_IN_ARG, keep_choice, last_sign_in, stop_keeping};
 
 use std::process::Command;

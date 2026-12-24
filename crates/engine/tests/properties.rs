@@ -14,6 +14,8 @@ const VIETNAMESE: &str =
 enum Op {
     Key(char),
     Backspace,
+    UndoMarks,
+    FollowsDigit,
 }
 
 fn options() -> impl Strategy<Value = Options> {
@@ -64,7 +66,12 @@ fn any_key() -> impl Strategy<Value = char> {
 
 fn ops(key: impl Strategy<Value = char>) -> impl Strategy<Value = Vec<Op>> {
     prop::collection::vec(
-        prop_oneof![6 => key.prop_map(Op::Key), 1 => Just(Op::Backspace)],
+        prop_oneof![
+            24 => key.prop_map(Op::Key),
+            4 => Just(Op::Backspace),
+            1 => Just(Op::UndoMarks),
+            1 => Just(Op::FollowsDigit),
+        ],
         0..120,
     )
 }
@@ -91,6 +98,19 @@ fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
                     text.pop();
                 }
             },
+            Op::UndoMarks => {
+                let had_marks = engine.has_marks();
+                let edit = engine.undo_marks();
+                prop_assert_eq!(edit.is_some(), had_marks);
+                if let Some(edit) = edit {
+                    prop_assert!(edit.delete <= shown_before, "xoá quá phần engine đã chèn");
+                    edit.apply_to(&mut text);
+                    prop_assert_eq!(engine.current_word(), engine.current_keys());
+                    prop_assert!(engine.undo_marks().is_none());
+                }
+            }
+            Op::FollowsDigit if engine.current_word().is_empty() => engine.follows_digit(),
+            Op::FollowsDigit => {}
         }
         prop_assert!(
             text.ends_with(engine.current_word()),

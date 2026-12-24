@@ -43,11 +43,9 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::EM_POSFROMCHAR;
 use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Controls::RichEdit::{EM_SETEDITSTYLE, SES_CTFALLOWEMBED, SES_USECTF};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, KLF_ACTIVATE, LoadKeyboardLayoutW,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
@@ -114,6 +112,8 @@ enum Key {
     Toggle,
     /// Không phải phím: ứng dụng tự chốt từ đang gõ, con trỏ vẫn ở đó.
     Cut,
+    /// Esc, khi đang bật tuỳ chọn cho nó bỏ dấu.
+    Esc,
 }
 
 /// Mô hình tham chiếu: điều người dùng phải thấy trong ô nhập.
@@ -127,6 +127,8 @@ struct Model {
     went_back: bool,
     /// `recent` là từ vừa bị ứng dụng chốt ngang.
     cut_short: bool,
+    /// Ký tự vừa gõ mà không thuộc từ nào.
+    last: Option<char>,
 }
 
 impl Model {
@@ -160,9 +162,17 @@ impl Model {
         match key {
             Key::Char(c) if !english && self.engine.accepts_key(c) => {
                 self.reopen();
+                let digit = |c: char| c.is_ascii_digit();
+                if self.composed.is_empty()
+                    && self.last.is_some_and(digit)
+                    && self.doc.chars().next_back().is_some_and(digit)
+                {
+                    self.engine.follows_digit();
+                }
                 self.engine.push_key(c).apply_to(&mut self.composed);
             }
             Key::Char(c) => {
+                self.last = Some(c);
                 self.went_back = false;
                 self.cut_short = false;
                 if !self.composed.is_empty() {
@@ -186,6 +196,7 @@ impl Model {
                 self.doc.push(c);
             }
             Key::Back if self.composed.is_empty() => {
+                self.last = None;
                 self.went_back = true;
                 self.cut_short = false;
                 self.doc.pop();
@@ -204,6 +215,20 @@ impl Model {
             Key::Toggle => {
                 self.recent = None;
                 self.commit();
+            }
+            Key::Esc => {
+                if !english && self.composed == self.engine.current_word() {
+                    if let Some(edit) = self.engine.undo_marks() {
+                        edit.apply_to(&mut self.composed);
+                        return;
+                    }
+                }
+                if let Some(raw) = self.engine.restored(None) {
+                    self.composed = raw;
+                }
+                self.commit();
+                (self.went_back, self.cut_short) = (false, false);
+                (self.last, self.recent) = (None, None);
             }
             Key::Cut => {
                 if !self.composed.is_empty() {
@@ -545,6 +570,10 @@ impl Host {
                 self.english = !self.english;
             }
             Key::Cut => terminate_composition(self),
+            Key::Esc => {
+                self.key_event(VK_ESCAPE.0, false, &[VK_ESCAPE.0]);
+                self.key_event(VK_ESCAPE.0, true, &[]);
+            }
         }
     }
 
@@ -591,6 +620,7 @@ fn show(keys: &[Key]) -> String {
             Key::Back => "⌫".into(),
             Key::Toggle => "⇄".into(),
             Key::Cut => "✂".into(),
+            Key::Esc => "⎋".into(),
         })
         .collect()
 }
@@ -999,7 +1029,7 @@ impl Host {
     /// Đổi bàn phím của luồng sang Tiếng Việt, như Alt+Shift. `ActivateProfile` một mình chỉ
     /// chọn bộ gõ: ô nhập nhận tiêu điểm là TSF trả lại ngôn ngữ của luồng.
     fn switch_language(&self) -> Result<()> {
-        unsafe { LoadKeyboardLayoutW(w!("0000042a"), KLF_ACTIVATE)? };
+        phimmoc_keyboard::switch_thread_to(LANGID_VIETNAMESE)?;
         wait_pumping(200);
         self.switch_to_phimmoc()
     }
@@ -1007,7 +1037,7 @@ impl Host {
     /// Như Alt+Shift: sang bàn phím English (US), Phím Mộc bị tắt.
     fn switch_to_english_language(&self) -> Result<()> {
         unsafe {
-            let hkl = LoadKeyboardLayoutW(w!("00000409"), KLF_ACTIVATE)?;
+            let hkl = phimmoc_keyboard::switch_thread_to(0x0409)?;
             self.profiles.ActivateProfile(
                 TF_PROFILETYPE_KEYBOARDLAYOUT,
                 0x0409,
@@ -1627,8 +1657,51 @@ fn run_bracket_case(host: &mut Host, report: &mut Report) {
         report.check("gõ nhanh phụ âm, xoá lùi", &keys_of("ttafh"), "thà", &text);
     }
     let _ = phimmoc_config::save(phimmoc_config::quick_setting(false));
+    let on = phimmoc_config::save(phimmoc_config::esc_setting(true));
+    host.reset();
+    if on.is_ok() && reload_settings(host, report) {
+        // Esc trả lại phím của từ, gõ tiếp thì nối vào; từ không có dấu thì Esc là của ứng dụng.
+        for (typed, wanted) in [
+            ("test\u{1b}", "test"),
+            ("test\u{1b}s vieetj ", "tests việt "),
+            ("vaf test\u{1b} nhes ", "và test nhé "),
+            ("vieetj\u{1b}", "vieetj"),
+        ] {
+            host.reset();
+            for k in keys_of(typed) {
+                host.press(k);
+            }
+            report.check("Esc bỏ dấu", &keys_of(typed), wanted, &host.text(0));
+        }
+    }
+    let _ = phimmoc_config::save(phimmoc_config::esc_setting(false));
     host.reset();
     reload_settings(host, report);
+    host.reset();
+    for k in keys_of("test\u{1b}") {
+        host.press(k);
+    }
+    report.check(
+        "Esc như thường",
+        &keys_of("test\u{1b}"),
+        "tét",
+        &host.text(0),
+    );
+    for (typed, wanted) in [
+        ("65w wa 5W ", "65w ưa 5W "),
+        ("horror Russia tariff ", "horror Russia tariff "),
+        (
+            "www.google.com test_a test@b.vn ",
+            "www.google.com test_a test@b.vn ",
+        ),
+    ] {
+        host.reset();
+        for k in keys_of(typed) {
+            host.press(k);
+        }
+        report.check("tiếng Anh, đơn vị", &keys_of(typed), wanted, &host.text(0));
+    }
+    host.reset();
     host.reset();
     for k in keys_of("a[0] ") {
         host.press(k);
@@ -1752,7 +1825,7 @@ impl Rng {
     }
 }
 
-fn random_keys(rng: &mut Rng) -> Vec<Key> {
+fn random_keys(rng: &mut Rng, esc: bool) -> Vec<Key> {
     const POOL: &str = "aaeeiioouuyydwwsfrxjzqgnhctmkpblv AEDOUW.,1=(";
     let pool: Vec<char> = POOL.chars().collect();
     let len = 1 + rng.below(24);
@@ -1761,6 +1834,7 @@ fn random_keys(rng: &mut Rng) -> Vec<Key> {
             0..=9 => Key::Back,
             10 => Key::Toggle,
             11..=14 => Key::Cut,
+            15..=18 if esc => Key::Esc,
             _ => Key::Char(pool[rng.below(pool.len())]),
         })
         .collect()
@@ -2482,6 +2556,7 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
         };
         let seq: Vec<(u16, bool)> = match key {
             Key::Back => vec![(VK_BACK.0, false), (VK_BACK.0, true)],
+            Key::Esc => vec![(VK_ESCAPE.0, false), (VK_ESCAPE.0, true)],
             Key::Cut => continue,
             Key::Toggle => vec![
                 (VK_LCONTROL.0, false),
@@ -3269,9 +3344,14 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     run_macro_case(&mut host, &mut report);
 
     let mut rng = Rng(seed | 1);
-    for _ in 0..random_cases {
-        let keys = random_keys(&mut rng);
-        run_case(&mut host, &mut report, "ngẫu nhiên", &keys);
+    for esc in [false, true] {
+        let _ = phimmoc_config::save(phimmoc_config::esc_setting(esc));
+        host.reset();
+        reload_settings(&mut host, &mut report);
+        for _ in 0..random_cases.div_ceil(2) {
+            let keys = random_keys(&mut rng, esc);
+            run_case(&mut host, &mut report, "ngẫu nhiên", &keys);
+        }
     }
 
     let arch = if cfg!(target_pointer_width = "64") {

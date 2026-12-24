@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 phimmoc-config = { path = "../config" }
 phimmoc-engine = { path = "../engine" }
+phimmoc-keyboard = { path = "../keyboard" }
 phimmoc-tsf = { path = "../tsf" }
 windows-core = "0.101"
 

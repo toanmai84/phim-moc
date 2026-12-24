@@ -1,9 +1,10 @@
 ﻿# Thử việc nhớ bàn phím (Phím Mộc hay tiếng Anh) qua khoá màn hình, bằng Win+Space thật. Không khoá máy
 # được từ script, nên giả lập: đổi bàn phím lúc chương trình chưa chạy, rồi gọi nó như lúc mở khoá.
-# Máy phải có Phím Mộc và một bàn phím tiếng Anh; đừng đụng bàn phím trong lúc chạy (khoảng 45 giây).
+# Máy phải có Phím Mộc và một bàn phím tiếng Anh; đừng đụng bàn phím trong lúc chạy (khoảng một phút).
 # Xong thì trả lại bàn phím, lựa chọn và nhật ký cũ. Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1).
-# Cách chạy: .\scripts\nho-ban-phim.ps1 [-Exe đường-dẫn]
-param([string]$Exe = 'dist\phimmoc-settings.exe')
+# Chạy bản debug: nó dùng tên riêng (đuôi Dev) nên không đụng bản đã cài đang chạy.
+# Cách chạy: cargo build -p phimmoc-settings; .\scripts\nho-ban-phim.ps1 [-Exe đường-dẫn]
+param([string]$Exe = 'target\debug\phimmoc-settings.exe')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -24,6 +25,7 @@ public class Kb {
     string r = ""; var t = new Thread(() => { IsGUIThread(true); r = GetKeyboardLayout(0).ToString("x8"); }); t.Start(); t.Join();
     return r + "/" + GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero)).ToString("x8");
   }
+  public static void Shift() { keybd_event(0xA0, 0, 0, IntPtr.Zero); keybd_event(0xA0, 0, 2, IntPtr.Zero); }
   public static void Switch() {
     keybd_event(0x5B, 0, 1, IntPtr.Zero); keybd_event(0x20, 0, 0, IntPtr.Zero); keybd_event(0x20, 0, 2, IntPtr.Zero);
     Thread.Sleep(60); keybd_event(0x5B, 0, 3, IntPtr.Zero); Thread.Sleep(400);
@@ -35,27 +37,34 @@ $script:failed = 0
 function Check([string]$name, $ok, $got) {
     if ($ok) { Write-Host "  đúng: $name" } else { Write-Host "  SAI : $name -> '$got'"; $script:failed++ }
 }
-function Saved { (Get-Item $key).GetValue('LastKeyboard') }
+function Saved { (Get-Item $key).GetValue('LastKeyboardDev') }
 function Is-Eng { [Kb]::Now() -match '0409/.*0409$' }
 function Is-Vie { [Kb]::Now() -match '042a/.*042a$' }
 function Set-Eng([bool]$eng) { if ((Is-Eng) -ne $eng) { [Kb]::Switch() } }
-function Tell([uint32]$msg) { [void][Kb]::PostMessageW([Kb]::FindWindowW('PhimMocKeeper', $z), $msg, $z, $z) }
+function Tell([uint32]$msg) { [void][Kb]::PostMessageW([Kb]::FindWindowW('PhimMocKeeperDev', $z), $msg, $z, $z) }
 function Stop-Keeper { Tell 0x10; $script:p.WaitForExit(3000) }
 function Start-Keeper([string]$how) { $script:p = Start-Process $path $how -PassThru }
-if ([Kb]::FindWindowW('PhimMocKeeper', $z) -ne $z) { Write-Host 'Bản nhớ bàn phím đã cài đang chạy: thoát nó trước đã.'; exit 2 }
+if ([Kb]::FindWindowW('PhimMocKeeperDev', $z) -ne $z) { Write-Host 'Lần thử trước còn chạy: thoát nó trước đã.'; exit 2 }
 $p = $null; $was = Is-Eng; $old = @{}
-foreach ($n in 'LastKeyboard', 'LastUnlock') { $old[$n] = (Get-Item $key).GetValue($n) }
+foreach ($n in 'LastKeyboardDev', 'LastUnlockDev') { $old[$n] = (Get-Item $key).GetValue($n) }
 try {
-    Set-Eng $false; Remove-ItemProperty $key LastKeyboard -ErrorAction SilentlyContinue
+    Set-Eng $false; Remove-ItemProperty $key LastKeyboardDev -ErrorAction SilentlyContinue
     Start-Keeper '--keep-choice'; Start-Sleep 2
     Check 'lần đầu: ghi bàn phím đang dùng' ((Saved) -like '*042a') (Saved)
-    [Kb]::Switch(); Start-Sleep 2
+    [Kb]::Switch(); $t = [Diagnostics.Stopwatch]::StartNew()
+    while ((Saved) -notlike '*0409' -and $t.ElapsedMilliseconds -lt 2000) { Start-Sleep -Milliseconds 20 }
+    Check "nhớ kịp trước khi khoá máy ngay: $($t.ElapsedMilliseconds + 400) ms" ($t.ElapsedMilliseconds -lt 600) $t.ElapsedMilliseconds
     Check 'đổi sang ENG thì nhớ' ((Saved) -like '*0409') (Saved)
     Check 'không giành lại' (Is-Eng) ([Kb]::Now())
     Check 'bản thứ hai tự thoát' ((Start-Process $path '--sign-in' -PassThru).WaitForExit(3000)) ''
     $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $p.Refresh()
     $ms = $p.TotalProcessorTime.TotalMilliseconds - $c
-    Check "nhẹ: $ms ms CPU trong 10 giây, $([int]($p.PrivateMemorySize64 / 1KB)) KB" ($ms -lt 100) $ms
+    Check "không ai bấm gì: $ms ms CPU trong 10 giây, $([int]($p.PrivateMemorySize64 / 1KB)) KB" ($ms -lt 100) $ms
+    # Shift không gõ ra gì nhưng vẫn là có người đang dùng máy.
+    $p.Refresh(); $c = $p.TotalProcessorTime.TotalMilliseconds
+    for ($i = 0; $i -lt 40; $i++) { [Kb]::Shift(); Start-Sleep -Milliseconds 250 }
+    $p.Refresh(); $ms = $p.TotalProcessorTime.TotalMilliseconds - $c
+    Check "đang bấm phím liên tục: $ms ms CPU trong 10 giây" ($ms -lt 100) $ms
     # Đang tắt máy (WM_QUERYENDSESSION) thì bàn phím đổi không phải do người dùng; có ứng dụng xin dừng
     # việc tắt máy (WM_ENDSESSION, 0) thì lại nhớ như thường.
     Tell 0x11; Start-Sleep -Milliseconds 300; [Kb]::Switch(); Start-Sleep 2

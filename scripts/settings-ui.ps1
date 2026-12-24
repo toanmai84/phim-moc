@@ -91,6 +91,9 @@ try {
     Check 'gõ nhanh phụ âm mặc định tắt' ([PM.W]::Send((Item 115), 0xF0, $z, $z)) 0
     Click 115; Check 'bật gõ nhanh phụ âm' (Value 'Config' 'QuickConsonants') 1
     Click 115; Check 'tắt gõ nhanh phụ âm' (Value 'Config' 'QuickConsonants') 0
+    Check 'Esc bỏ dấu mặc định tắt' ([PM.W]::Send((Item 116), 0xF0, $z, $z)) 0
+    Click 116; Check 'bật Esc bỏ dấu' (Value 'Config' 'EscUndoesMarks') 1
+    Click 116; Check 'tắt Esc bỏ dấu' (Value 'Config' 'EscUndoesMarks') 0
     Check 'ô mật khẩu gõ thẳng theo mặc định' ([PM.W]::Send((Item 113), 0xF0, $z, $z)) 1
     Click 113; Check 'cho gõ tiếng Việt ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 1
     Click 113; Check 'gõ thẳng ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 0

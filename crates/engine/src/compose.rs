@@ -143,12 +143,20 @@ pub(crate) fn raw_if_unfinished(
         after_bracket(keys, options).map_or((None, keys), |(b, rest)| (Some(b), rest));
     let telex = options.input_method != InputMethod::Vni;
     let unfinished = options.spell_check
-        && (telex && next.is_some_and(|c| c.is_ascii_digit()) && english::is_numbered_name(word)
+        && (telex && next.is_some_and(|c| english::is_name_before(word, c))
             || compose(word, options).is_ok_and(|w| {
                 syllable::is_unfinished(&w)
                     || telex && (syllable::is_camel_case(&w) || english::is_common_word(word))
             }));
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
+}
+
+/// Từ tiếng Anh có chữ đúp ("horror") đang hiện nguyên phím: xoá lùi thì bớt đúng một chữ, không
+/// quay lại hiểu phần còn lại là huỷ dấu ("horo").
+pub(crate) fn is_english(keys: &[char], options: &Options) -> bool {
+    options.spell_check
+        && options.input_method != InputMethod::Vni
+        && english::has_double_letters(keys)
 }
 
 /// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
@@ -200,7 +208,13 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
                 // khác mà từ gõ tiếp thành chuỗi không phải tiếng Việt ("userEffect").
                 let doubled = i > 0 && keys[i - 1].eq_ignore_ascii_case(&key);
                 let leftover = !rest.is_empty() && !shown.is_ascii();
-                if options.spell_check && (!doubled || leftover) {
+                // Phím thanh gõ trước đó đã bị thanh này thay ("tariff", "larissa"): huỷ thì mất
+                // thêm cả chữ đó. Hai phím thanh gõ liền nhau là đang sửa dấu, để như thường.
+                let swallowed = i > 1
+                    && shown.is_ascii()
+                    && shown.len() < i
+                    && !matches!(action_for(keys[i - 2], options), Action::Tone(_));
+                if options.spell_check && (!doubled || leftover || swallowed) {
                     return Err(keys.iter().collect());
                 }
                 shown.extend(rest);
