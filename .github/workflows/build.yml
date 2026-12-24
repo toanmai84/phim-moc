@@ -1,0 +1,36 @@
+# Build bộ cài từ mã nguồn trên máy chủ của GitHub. SignPath chỉ ký file được build như thế này,
+# để ai cũng đối chiếu được file đã ký với mã nguồn. Bước ký thêm sau khi dự án được duyệt.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit 1 }
+          rustup default stable
+      - name: Kiểm tra
+        run: .\scripts\check.ps1 -Quick
+      - name: Đóng gói bộ cài
+        run: .\scripts\build-setup.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phimmoc-setup
+          path: dist/phimmoc-setup.exe
+          if-no-files-found: error

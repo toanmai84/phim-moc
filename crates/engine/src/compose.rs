@@ -1,0 +1,405 @@
+//! Biến chuỗi phím gốc của một từ thành chữ hiển thị theo Telex / Simple Telex / VNI.
+//!
+//! Mỗi lần gọi đều xử lý lại từ đầu, lần lượt từng phím:
+//! - Phím có thể là phím bỏ dấu (thanh, mũ, móc, trăng, đ). Nếu áp được và kết quả
+//!   vẫn là âm tiết hợp lệ thì nhận; không thì phím được coi là chữ thường.
+//! - Gõ lại đúng phím dấu vừa áp (ví dụ `ass`, `aaa`, `ww`) thì huỷ dấu, giữ phím đó
+//!   thành chữ, và các phím còn lại của từ được giữ nguyên như đã gõ.
+//! - Khi từ không còn là âm tiết tiếng Việt (bật kiểm tra chính tả), trả lại nguyên
+//!   các phím đã gõ, ví dụ `text`, `windows`.
+
+use crate::syllable::{self, Letter, Mark, Tone, Word};
+use crate::{InputMethod, Options};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Tone(Tone),
+    RemoveTone,
+    /// Dấu mũ. Telex chỉ định chữ đích (a/e/o); VNI thì `None` (chữ a/e/o gần cuối nhất).
+    Hat(Option<char>),
+    Breve,
+    /// Dấu móc kiểu VNI (o, u).
+    Horn,
+    /// Phím `w` của Telex: móc cho o/u, trăng cho a, hoặc tự thành "ư".
+    W,
+    Stroke,
+    Plain,
+}
+
+fn action_for(key: char, method: InputMethod) -> Action {
+    let k = key.to_ascii_lowercase();
+    match method {
+        InputMethod::Telex | InputMethod::SimpleTelex => match k {
+            's' => Action::Tone(Tone::Acute),
+            'f' => Action::Tone(Tone::Grave),
+            'r' => Action::Tone(Tone::Hook),
+            'x' => Action::Tone(Tone::Tilde),
+            'j' => Action::Tone(Tone::Dot),
+            'z' => Action::RemoveTone,
+            'a' | 'e' | 'o' => Action::Hat(Some(k)),
+            'w' => Action::W,
+            'd' => Action::Stroke,
+            _ => Action::Plain,
+        },
+        InputMethod::Vni => match k {
+            '1' => Action::Tone(Tone::Acute),
+            '2' => Action::Tone(Tone::Grave),
+            '3' => Action::Tone(Tone::Hook),
+            '4' => Action::Tone(Tone::Tilde),
+            '5' => Action::Tone(Tone::Dot),
+            '0' => Action::RemoveTone,
+            '6' => Action::Hat(None),
+            '7' => Action::Horn,
+            '8' => Action::Breve,
+            '9' => Action::Stroke,
+            _ => Action::Plain,
+        },
+    }
+}
+
+/// Phím có phải là một phần của từ theo kiểu gõ này không.
+/// Phím khác (dấu cách, dấu câu…) kết thúc từ.
+pub(crate) fn is_word_key(key: char, method: InputMethod) -> bool {
+    match method {
+        InputMethod::Telex | InputMethod::SimpleTelex => key.is_ascii_alphabetic(),
+        InputMethod::Vni => key.is_ascii_alphanumeric(),
+    }
+}
+
+enum Outcome {
+    Applied(Word),
+    /// Huỷ dấu: chuỗi hiển thị đến hết phím hiện tại; các phím sau giữ nguyên.
+    Undo(String),
+    /// Huỷ cả từ: trả lại nguyên các phím đã gõ.
+    Raw,
+    NotApplicable,
+}
+
+pub(crate) fn transform(keys: &[char], options: &Options) -> String {
+    match compose(keys, options) {
+        Ok(word) => syllable::render(&word, options.tone_style),
+        Err(shown) => shown,
+    }
+}
+
+/// Từ vừa gõ xong có phải trả lại nguyên phím không (xem [`syllable::is_unfinished`]).
+pub(crate) fn is_unfinished(keys: &[char], options: &Options) -> bool {
+    options.spell_check && compose(keys, options).is_ok_and(|w| syllable::is_unfinished(&w))
+}
+
+/// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
+fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
+    let mut word = Word::default();
+    for (i, &key) in keys.iter().enumerate() {
+        let action = action_for(key, options.input_method);
+        match apply(&word, action, key, options) {
+            Outcome::Applied(next) if acceptable(&next, options) => word = next,
+            Outcome::Undo(mut shown) => {
+                let rest = &keys[i + 1..];
+                if let Some(word) = long_o(&word, key, rest, options) {
+                    return Ok(word);
+                }
+                shown.extend(rest);
+                return Err(shown);
+            }
+            Outcome::Raw => return Err(keys.iter().collect()),
+            _ => {
+                let mut next = word.clone();
+                next.letters.push(Letter::from_key(key));
+                if acceptable(&next, options) {
+                    word = next;
+                } else {
+                    let shown = stretched(&word, &keys[i..], options);
+                    return Err(shown.unwrap_or_else(|| keys.iter().collect()));
+                }
+            }
+        }
+    }
+    Ok(word)
+}
+
+/// Kéo dài chữ cuối của một từ đã có dấu, kiểu trò chuyện: "ddejppp" → đẹppp, "trowfiii" →
+/// trờiii. `rest` phải toàn là chữ cuối đó; còn chữ khác thì không phải tiếng Việt.
+fn stretched(word: &Word, rest: &[char], options: &Options) -> Option<String> {
+    let last = word.letters.last()?;
+    let same = last.mark == Mark::None && rest.iter().all(|k| k.eq_ignore_ascii_case(&last.base));
+    let marked = word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
+    // "Wii": "ư" từ phím `w` đứng đầu từ thường là tiếng Anh.
+    if !same || !marked || word.letters.first().is_some_and(|l| l.from_w) {
+        return None;
+    }
+    let mut shown = syllable::render(word, options.tone_style);
+    shown.extend(rest);
+    Some(shown)
+}
+
+/// Vần "oong", "ooc" có dấu thanh của Telex: "ddooongf" → đoòng, "mooocs" → moóc. `word` là từ
+/// ngay trước khi phím `o` thứ ba huỷ dấu mũ. Chỉ nhận đúng hai vần này kèm một phím thanh, để
+/// huỷ dấu khi gõ tiếng Anh ("mooons" → moons) vẫn như cũ.
+fn long_o(word: &Word, key: char, rest: &[char], options: &Options) -> Option<Word> {
+    if options.input_method == InputMethod::Vni || !key.eq_ignore_ascii_case(&'o') {
+        return None;
+    }
+    let mut next = word.clone();
+    let last = next.letters.last_mut()?;
+    if (last.base, last.mark, next.tone) != ('o', Mark::Hat, Tone::None) {
+        return None;
+    }
+    last.mark = Mark::None;
+    next.letters.push(Letter::from_key(key));
+    let mut fin = String::new();
+    for &k in rest {
+        match action_for(k, options.input_method) {
+            Action::Tone(tone) if next.tone == Tone::None => next.tone = tone,
+            _ => {
+                next.letters.push(Letter::from_key(k));
+                fin.push(k.to_ascii_lowercase());
+            }
+        }
+    }
+    let whole = next.tone != Tone::None && matches!(fin.as_str(), "ng" | "c");
+    (whole && acceptable(&next, options)).then_some(next)
+}
+
+/// Chuỗi phím cho ra `target`, là từ của `keys` đã bỏ chữ cuối. Ưu tiên giữ các phím đã gõ
+/// (bỏ một phím), không được thì viết lại từ đầu. Dấu thanh có thể đổi chỗ khi vần ngắn đi.
+pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<char> {
+    let mut candidates: Vec<Vec<char>> = (0..keys.len())
+        .rev()
+        .map(|skip| {
+            let kept = keys.iter().enumerate().filter(|&(i, _)| i != skip);
+            kept.map(|(_, &k)| k).collect()
+        })
+        .collect();
+    candidates.push(spell_out(target, options.input_method, false));
+    if options.input_method == InputMethod::Telex {
+        // Sau "q" chỉ phím "w" đứng riêng mới ra "ư" ("quw" thì "u" thuộc phụ âm "qu").
+        candidates.push(spell_out(target, options.input_method, true));
+    }
+    // Chữ không dấu thì phím cũng chính là chữ. (Chữ có dấu không phải phím: engine hiện lại
+    // nguyên phím lạ nên trông như khớp, nhưng gõ tiếp sẽ sai.)
+    if target.is_ascii() {
+        candidates.push(target.chars().collect());
+    }
+    // Khớp hẳn thì dừng ngay; không có thì lấy cách đầu tiên chỉ khác chỗ đặt dấu thanh.
+    let folded = syllable::fold_tone(target);
+    let mut best = None;
+    for (i, candidate) in candidates.iter().enumerate() {
+        let shown = transform(candidate, options);
+        if shown == target {
+            best = Some(i);
+            break;
+        }
+        if best.is_none() && syllable::fold_tone(&shown) == folded {
+            best = Some(i);
+        }
+    }
+    match best {
+        Some(i) => candidates.swap_remove(i),
+        // Không có chuỗi phím nào ("boón"): giữ nguyên chữ, hơn là mất dấu hay mất nhiều chữ.
+        None => target.chars().collect(),
+    }
+}
+
+/// Phím để gõ một chữ có dấu: dấu phụ ngay sau chữ cái, dấu thanh ngay sau vần.
+/// `lone_w`: viết "ư" bằng một phím `w` của Telex thay cho `uw`.
+fn spell_out(text: &str, method: InputMethod, lone_w: bool) -> Vec<char> {
+    let vni = method == InputMethod::Vni;
+    let mut keys = Vec::new();
+    let mut tone = Tone::None;
+    let mut tone_at = 0;
+    for c in text.chars() {
+        let (base, mark, t) = syllable::take_apart(c);
+        let is_lone_w = lone_w && mark == Mark::Horn && base.eq_ignore_ascii_case(&'u');
+        keys.push(match (is_lone_w, base) {
+            (true, 'U') => 'W',
+            (true, _) => 'w',
+            _ => base,
+        });
+        match (mark, vni) {
+            (Mark::None, _) => {}
+            _ if is_lone_w => {}
+            (Mark::Hat, true) => keys.push('6'),
+            (Mark::Horn, true) => keys.push('7'),
+            (Mark::Breve, true) => keys.push('8'),
+            (Mark::Stroke, true) => keys.push('9'),
+            (Mark::Hat | Mark::Stroke, false) => keys.push(base.to_ascii_lowercase()),
+            (Mark::Horn | Mark::Breve, false) => keys.push('w'),
+        }
+        if t != Tone::None {
+            tone = t;
+        }
+        if syllable::is_vowel(base.to_ascii_lowercase()) {
+            tone_at = keys.len();
+        }
+    }
+    let key = match (tone, vni) {
+        (Tone::None, _) => return keys,
+        (Tone::Acute, false) => 's',
+        (Tone::Grave, false) => 'f',
+        (Tone::Hook, false) => 'r',
+        (Tone::Tilde, false) => 'x',
+        (Tone::Dot, false) => 'j',
+        (Tone::Acute, true) => '1',
+        (Tone::Grave, true) => '2',
+        (Tone::Hook, true) => '3',
+        (Tone::Tilde, true) => '4',
+        (Tone::Dot, true) => '5',
+    };
+    keys.insert(tone_at, key);
+    keys
+}
+
+fn acceptable(word: &Word, options: &Options) -> bool {
+    !options.spell_check || syllable::is_valid(word)
+}
+
+fn apply(word: &Word, action: Action, key: char, options: &Options) -> Outcome {
+    let (start, end) = syllable::split(&word.letters);
+    let letters = &word.letters;
+    match action {
+        Action::Plain => Outcome::NotApplicable,
+        Action::Tone(tone) => {
+            if start == end || (!options.free_marking && end < letters.len()) {
+                return Outcome::NotApplicable;
+            }
+            if word.tone == tone {
+                let mut undone = word.clone();
+                undone.tone = Tone::None;
+                return undo(&undone, key, options);
+            }
+            let mut next = word.clone();
+            next.tone = tone;
+            Outcome::Applied(next)
+        }
+        Action::RemoveTone => {
+            if word.tone == Tone::None {
+                return Outcome::NotApplicable;
+            }
+            let mut next = word.clone();
+            next.tone = Tone::None;
+            Outcome::Applied(next)
+        }
+        Action::Hat(target) => {
+            let found = (start..end).rev().find(|&i| match target {
+                Some(t) => letters[i].base == t,
+                None => matches!(letters[i].base, 'a' | 'e' | 'o'),
+            });
+            match found {
+                Some(i) => toggle(word, &[(i, Mark::Hat)], key, options),
+                None => Outcome::NotApplicable,
+            }
+        }
+        Action::Breve => match (start..end).rev().find(|&i| letters[i].base == 'a') {
+            Some(i) => toggle(word, &[(i, Mark::Breve)], key, options),
+            None => Outcome::NotApplicable,
+        },
+        Action::Horn => {
+            let targets = horn_targets(letters, start, end, false);
+            if targets.is_empty() {
+                Outcome::NotApplicable
+            } else {
+                toggle(word, &targets, key, options)
+            }
+        }
+        Action::W => {
+            let targets = horn_targets(letters, start, end, true);
+            if !targets.is_empty() {
+                return toggle(word, &targets, key, options);
+            }
+            if options.input_method != InputMethod::Telex {
+                return Outcome::NotApplicable;
+            }
+            // Telex: `w` đứng riêng thành "ư".
+            let mut next = word.clone();
+            next.letters.push(Letter {
+                base: 'u',
+                upper: key.is_ascii_uppercase(),
+                mark: Mark::Horn,
+                from_w: true,
+                paired: false,
+            });
+            Outcome::Applied(next)
+        }
+        Action::Stroke => match letters.first() {
+            Some(l) if l.base == 'd' => toggle(word, &[(0, Mark::Stroke)], key, options),
+            _ => Outcome::NotApplicable,
+        },
+    }
+}
+
+/// Chữ nhận dấu móc (và dấu trăng nếu `with_breve`) trong vần `start..end`.
+fn horn_targets(
+    letters: &[Letter],
+    start: usize,
+    end: usize,
+    with_breve: bool,
+) -> Vec<(usize, Mark)> {
+    let nucleus = start..end;
+    // "uo" → "ươ" (cả hai chữ).
+    if let Some(i) = nucleus
+        .clone()
+        .find(|&i| i + 1 < end && letters[i].base == 'u' && letters[i + 1].base == 'o')
+    {
+        return vec![(i, Mark::Horn), (i + 1, Mark::Horn)];
+    }
+    // "ua" → "ưa" (khi u không thuộc "qu", vì "qu" đã nằm ngoài vần).
+    // "uu" → "ưu": lưu, cứu, hữu.
+    let second = |c| c == 'u' || (with_breve && c == 'a');
+    if let Some(i) = nucleus
+        .clone()
+        .find(|&i| i + 1 < end && letters[i].base == 'u' && second(letters[i + 1].base))
+    {
+        return vec![(i, Mark::Horn)];
+    }
+    nucleus
+        .rev()
+        .find_map(|i| match letters[i].base {
+            'u' | 'o' => Some((i, Mark::Horn)),
+            'a' if with_breve => Some((i, Mark::Breve)),
+            _ => None,
+        })
+        .into_iter()
+        .collect()
+}
+
+/// Gắn dấu phụ cho các chữ đích; nếu tất cả đã có đúng dấu đó thì huỷ.
+fn toggle(word: &Word, targets: &[(usize, Mark)], key: char, options: &Options) -> Outcome {
+    let all_set = targets
+        .iter()
+        .all(|&(i, mark)| word.letters.get(i).is_some_and(|l| l.mark == mark));
+    let mut next = word.clone();
+    if all_set {
+        if let [(i, _)] = targets {
+            if next.letters.get(*i).is_some_and(|l| l.from_w) {
+                // "ww" → "w": phím vừa gõ thế chỗ chữ "ư". Đã gõ gì sau "ư" thì bỏ chữ đó đi
+                // là mất phím.
+                if *i + 1 < next.letters.len() || next.tone != Tone::None {
+                    return Outcome::Raw;
+                }
+                next.letters.remove(*i);
+                return undo(&next, key, options);
+            }
+        }
+        for &(i, _) in targets {
+            if let Some(l) = next.letters.get_mut(i) {
+                l.mark = Mark::None;
+            }
+        }
+        return undo(&next, key, options);
+    }
+    for &(i, mark) in targets {
+        if let Some(l) = next.letters.get_mut(i) {
+            l.paired = targets.len() == 2 && l.base == 'u' && l.mark == Mark::None;
+            l.mark = mark;
+            l.from_w = false;
+        }
+    }
+    Outcome::Applied(next)
+}
+
+fn undo(word: &Word, key: char, options: &Options) -> Outcome {
+    let mut shown = syllable::render(word, options.tone_style);
+    shown.push(key);
+    Outcome::Undo(shown)
+}

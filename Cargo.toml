@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/engine", "crates/config", "crates/keyboard", "crates/resource", "crates/settings", "crates/tsf", "crates/e2e", "crates/setup"]
+
+[workspace.package]
+version = "0.2.2"
+authors = ["Mai Mỹ Toàn"]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+# Chỉ phát triển trên máy cục bộ: không bao giờ xuất bản lên crates.io.
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,199 @@
+//! Property test: engine không panic và luôn giữ các bất biến với mọi chuỗi phím.
+
+use phimmoc_engine::{
+    Charset, Engine, InputMethod, MAX_WORD_KEYS, Options, ToneStyle, convert_charset,
+    detect_charset,
+};
+use proptest::prelude::*;
+use unicode_normalization::UnicodeNormalization;
+
+const VIETNAMESE: &str =
+    "aàáảãạăằắẳẵặâầấẩẫậbcdđeèéẻẽẹêềếểễệghiìíỉĩịklmnoòóỏõọôồốổỗộơờớởỡợpqrstuùúủũụưừứửữựvxyỳýỷỹỵfjwz";
+
+#[derive(Debug, Clone)]
+enum Op {
+    Key(char),
+    Backspace,
+}
+
+fn options() -> impl Strategy<Value = Options> {
+    (
+        prop_oneof![
+            Just(InputMethod::Telex),
+            Just(InputMethod::SimpleTelex),
+            Just(InputMethod::Vni)
+        ],
+        prop_oneof![Just(ToneStyle::Modern), Just(ToneStyle::Old)],
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(
+            |(input_method, tone_style, free_marking, spell_check)| Options {
+                input_method,
+                tone_style,
+                free_marking,
+                spell_check,
+            },
+        )
+}
+
+/// Phím ASCII hay gặp khi gõ (chữ, số, dấu cách, dấu câu).
+fn ascii_key() -> impl Strategy<Value = char> {
+    prop_oneof![
+        8 => prop::char::range('a', 'z'),
+        2 => prop::char::range('A', 'Z'),
+        2 => prop::char::range('0', '9'),
+        1 => prop::sample::select(vec![' ', '.', ',', '\'', '-', '\n']),
+    ]
+}
+
+fn any_key() -> impl Strategy<Value = char> {
+    prop_oneof![9 => ascii_key(), 1 => any::<char>()]
+}
+
+fn ops(key: impl Strategy<Value = char>) -> impl Strategy<Value = Vec<Op>> {
+    prop::collection::vec(
+        prop_oneof![6 => key.prop_map(Op::Key), 1 => Just(Op::Backspace)],
+        0..120,
+    )
+}
+
+/// Chạy các thao tác như một ô nhập liệu thật và trả về văn bản cuối cùng.
+fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
+    let mut engine = Engine::new(options.clone());
+    let mut text = String::new();
+    for op in ops {
+        let shown_before = engine.current_word().chars().count();
+        match op {
+            Op::Key(k) => {
+                let edit = engine.push_key(*k);
+                prop_assert!(edit.delete <= shown_before, "xoá quá phần engine đã chèn");
+                edit.apply_to(&mut text);
+            }
+            Op::Backspace => match engine.backspace() {
+                Some(edit) => {
+                    prop_assert!(edit.delete <= shown_before, "xoá quá phần engine đã chèn");
+                    edit.apply_to(&mut text);
+                }
+                None => {
+                    // Ứng dụng tự xoá một ký tự.
+                    text.pop();
+                }
+            },
+        }
+        prop_assert!(
+            text.ends_with(engine.current_word()),
+            "văn bản {text:?} không kết thúc bằng từ đang gõ {:?}",
+            engine.current_word()
+        );
+        prop_assert!(engine.current_word().chars().count() <= MAX_WORD_KEYS);
+    }
+    Ok(text)
+}
+
+/// Số ca mỗi test: mặc định 4096, đặt `PROPTEST_CASES` để chạy nhiều hơn khi săn lỗi.
+fn cases() -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4096)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn never_panics_and_text_stays_consistent(o in options(), ops in ops(any_key())) {
+        simulate(&o, &ops)?;
+    }
+
+    #[test]
+    fn ascii_input_gives_nfc_vietnamese_or_ascii(o in options(), ops in ops(ascii_key())) {
+        let text = simulate(&o, &ops)?;
+        let nfc: String = text.nfc().collect();
+        prop_assert_eq!(&nfc, &text);
+        for c in text.chars() {
+            let lower: String = c.to_lowercase().collect();
+            prop_assert!(
+                c.is_ascii() || VIETNAMESE.contains(lower.as_str()),
+                "ký tự lạ {:?} trong {:?}", c, text
+            );
+        }
+    }
+
+    #[test]
+    fn backspace_removes_one_visible_char(o in options(), keys in prop::collection::vec(ascii_key(), 1..14)) {
+        let mut engine = Engine::new(o);
+        for k in keys {
+            engine.push_key(k);
+        }
+        while !engine.current_word().is_empty() {
+            let before = engine.current_word().to_owned();
+            let raw = before == engine.current_keys();
+            prop_assert!(engine.backspace().is_some());
+            let after = engine.current_word();
+            if !raw {
+                prop_assert_eq!(after.chars().count() + 1, before.chars().count(), "{} -> {}", before, after);
+            }
+            prop_assert!(after.chars().count() < before.chars().count());
+        }
+        prop_assert!(engine.backspace().is_none());
+    }
+
+    /// Chốt từ rồi quay lại gõ tiếp phải cho cùng kết quả như gõ liền một mạch.
+    #[test]
+    fn resume_equals_typing_in_one_go(o in options(), keys in "[a-zA-Z]{1,8}", more in "[a-z]{1,4}") {
+        let mut straight = Engine::new(o.clone());
+        for k in keys.chars() {
+            straight.push_key(k);
+        }
+        let mut resumed = Engine::new(o);
+        prop_assert!(resumed.resume(&straight.current_keys(), straight.current_word()));
+        for k in more.chars() {
+            straight.push_key(k);
+            resumed.push_key(k);
+            prop_assert_eq!(straight.current_word(), resumed.current_word());
+        }
+    }
+
+    #[test]
+    fn output_is_deterministic(o in options(), ops in ops(any_key())) {
+        prop_assert_eq!(simulate(&o, &ops)?, simulate(&o, &ops)?);
+    }
+}
+
+fn vietnamese_text() -> impl Strategy<Value = String> {
+    let letters: Vec<char> = VIETNAMESE
+        .chars()
+        .chain(VIETNAMESE.to_uppercase().chars())
+        .chain(" .,-\n0123".chars())
+        .collect();
+    prop::collection::vec(prop::sample::select(letters), 0..60)
+        .prop_map(|v| v.into_iter().collect())
+}
+
+const CHARSETS: [Charset; 3] = [Charset::Unicode, Charset::Tcvn3, Charset::Vni];
+
+proptest! {
+    /// Văn bản dán vào có thể là bất cứ thứ gì.
+    #[test]
+    fn charset_conversion_never_panics(text in any::<String>()) {
+        detect_charset(&text);
+        for from in CHARSETS {
+            for to in CHARSETS {
+                convert_charset(&text, from, to);
+            }
+        }
+    }
+
+    #[test]
+    fn vietnamese_survives_vni_and_decomposed_unicode(text in vietnamese_text()) {
+        let vni = convert_charset(&text, Charset::Unicode, Charset::Vni);
+        prop_assert_eq!(convert_charset(&vni, Charset::Vni, Charset::Unicode), text.clone());
+        let apart: String = text.nfd().collect();
+        prop_assert_eq!(convert_charset(&apart, Charset::Unicode, Charset::Unicode), text.clone());
+        let small = text.to_lowercase();
+        let tcvn3 = convert_charset(&small, Charset::Unicode, Charset::Tcvn3);
+        prop_assert_eq!(convert_charset(&tcvn3, Charset::Tcvn3, Charset::Unicode), small);
+    }
+}

@@ -1,0 +1,40 @@
+# Cấu hình cargo-deny: `cargo deny check`
+# Mục đích chính: giữ Phím Mộc tương thích "MIT OR Apache-2.0",
+# không vô tình kéo dependency copyleft (GPL/AGPL/LGPL).
+
+[graph]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "i686-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+# Khi thêm Slint (giao diện cấu hình): Slint có giấy phép
+# "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0".
+# Phím Mộc dùng nhánh Royalty-free (cần ghi công Slint trong app/trang tải).
+# Thêm exception riêng cho các crate slint* tại đây, KHÔNG thêm GPL vào `allow`.
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

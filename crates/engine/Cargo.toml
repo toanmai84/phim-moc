@@ -1,0 +1,21 @@
+[package]
+name = "phimmoc-engine"
+description = "Lõi xử lý gõ tiếng Việt (Telex, VNI, Simple Telex) — Rust thuần, không phụ thuộc nền tảng"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "phimmoc_engine"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true

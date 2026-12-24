@@ -1,0 +1,220 @@
+//! Phần của người dùng đang đăng nhập: danh sách bàn phím và phím nóng Ctrl+Shift. Bộ cài dùng
+//! để cài và gỡ, cửa sổ cài đặt dùng để kiểm tra và sửa ([`check`]).
+
+mod check;
+
+pub use check::{Problem, find_problems};
+
+use std::process::Command;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
+};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfiles,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_SETLANGTOGGLE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
+use windows::core::{BOOL, HSTRING, PCWSTR, s, w};
+
+use phimmoc_config::DEFAULT_KEY as SETTINGS;
+use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
+
+use phimmoc_config::Result;
+use phimmoc_config::registry::{
+    delete_tree, delete_value, get_string, set_string, subkeys, value_names,
+};
+
+const TOGGLE: &str = r"Keyboard Layout\Toggle";
+const PRELOAD: &str = r"Keyboard Layout\Preload";
+const LANGUAGES: &str = r"Control Panel\International\User Profile";
+/// Bàn phím mặc định của Tiếng Việt, do Windows ghi.
+const VIETNAMESE_DEFAULT: &str =
+    r"Software\Microsoft\CTF\Assemblies\0x0000042a\{34745C63-B2F0-4784-8B67-5E12C8701A31}";
+const LAYOUT_HOTKEY: &str = "Layout Hotkey";
+/// "3" nghĩa là không dùng phím nóng nào.
+const NO_HOTKEY: &str = "3";
+/// Giá trị cũ của `Layout Hotkey`, để trả lại khi gỡ ("" nghĩa là trước đó không có).
+const SAVED_HOTKEY: &str = "PreviousLayoutHotkey";
+
+/// Tham số để chương trình này tự gọi lại [`make_default`] trong tiến trình mới.
+pub const MAKE_DEFAULT_ARG: &str = "--user-default";
+
+const ILOT_UNINSTALL: u32 = 1;
+
+/// input.dll: hàm có trong tài liệu của Microsoft nhưng không có thư viện liên kết.
+struct InputDll(HMODULE);
+
+impl InputDll {
+    fn load() -> Result<Self> {
+        unsafe { LoadLibraryExW(w!("input.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Thêm (`flags` = 0) hoặc bớt một bàn phím cho người dùng hiện tại.
+    fn install(&self, id: PCWSTR, flags: u32) -> bool {
+        type InstallLayoutOrTip = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+        unsafe {
+            GetProcAddress(self.0, s!("InstallLayoutOrTip")).is_some_and(|f| {
+                // SAFETY: chữ ký theo tài liệu: BOOL (LPCWSTR psz, DWORD dwFlags).
+                let f: InstallLayoutOrTip = std::mem::transmute(f);
+                f(id, flags).as_bool()
+            })
+        }
+    }
+}
+
+impl Drop for InputDll {
+    fn drop(&mut self) {
+        let _ = unsafe { FreeLibrary(self.0) };
+    }
+}
+
+/// Các bàn phím trong danh sách ngôn ngữ của người dùng, dạng `0409:00000409`.
+fn current_layouts() -> Vec<String> {
+    let mut found: Vec<String> = subkeys(HKEY_CURRENT_USER, LANGUAGES)
+        .iter()
+        .flat_map(|tag| value_names(HKEY_CURRENT_USER, &format!(r"{LANGUAGES}\{tag}")))
+        .filter(|name| name.contains(':'))
+        .collect();
+    if found.is_empty() {
+        // Chưa có danh sách: bàn phím mặc định của ngôn ngữ Windows đang hiển thị.
+        let lang = unsafe { GetUserDefaultUILanguage() };
+        found.push(format!("{lang:04x}:{lang:08x}"));
+    }
+    found
+}
+
+fn layout_or_tip(flags: u32) -> Result<()> {
+    let id = HSTRING::from(format!(
+        "{LANGID_VIETNAMESE:04x}:{{{CLSID_PHIMMOC:?}}}{{{PROFILE_PHIMMOC:?}}}"
+    ));
+    let input = InputDll::load()?;
+    // Hồ sơ Windows mới tinh có thể chưa ghi danh sách nạp bàn phím (`Preload`). Thêm Phím
+    // Mộc lúc đó thì Windows chỉ nạp mỗi tiếng Việt, không chuyển về tiếng Anh được nữa.
+    if flags != ILOT_UNINSTALL && get_string(HKEY_CURRENT_USER, PRELOAD, "1").is_none() {
+        for layout in current_layouts() {
+            input.install(PCWSTR(HSTRING::from(layout).as_ptr()), 0);
+        }
+    }
+    input
+        .install(PCWSTR(id.as_ptr()), flags)
+        .then_some(())
+        .ok_or_else(|| "Windows không cập nhật được danh sách bàn phím.".into())
+}
+
+/// Đặt Phím Mộc làm bàn phím mặc định của Tiếng Việt. Người từng dùng Tiếng Việt với bàn phím
+/// khác thì mặc định cũ vẫn còn: không đổi thì Alt+Shift chọn bàn phím cũ, không phải Phím Mộc.
+///
+/// Vừa thêm bàn phím xong thì Windows cần một lát mới nhận, mà mỗi tiến trình chỉ đọc danh sách
+/// một lần: đã nhận `E_FAIL` thì thử lại trong tiến trình đó bao lâu cũng vậy. Vì thế phải gọi
+/// trong tiến trình mới, và gọi lại bằng tiến trình khác tới khi được.
+pub fn make_default() -> windows::core::Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = CoCreateInstance::<_, ITfInputProcessorProfiles>(
+            &CLSID_TF_InputProcessorProfiles,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .and_then(|p| {
+            p.SetDefaultLanguageProfile(LANGID_VIETNAMESE, &CLSID_PHIMMOC, &PROFILE_PHIMMOC)
+        });
+        CoUninitialize();
+        result
+    }
+}
+
+/// Gỡ xong thì Windows vẫn ghi Phím Mộc là mặc định của Tiếng Việt: bỏ đi để Windows tự chọn.
+fn forget_default() -> Result<()> {
+    let ours = format!("{{{CLSID_PHIMMOC:?}}}");
+    match get_string(HKEY_CURRENT_USER, VIETNAMESE_DEFAULT, "Default") {
+        Some(id) if id.eq_ignore_ascii_case(&ours) => {
+            delete_tree(HKEY_CURRENT_USER, VIETNAMESE_DEFAULT)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Windows đọc lại phím nóng ngay, không cần đăng xuất.
+fn reload_hotkeys() {
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_SETLANGTOGGLE,
+            0,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+}
+
+/// Thêm Phím Mộc vào danh sách bàn phím, làm mặc định của Tiếng Việt, và tắt phím nóng
+/// Ctrl+Shift của Windows.
+pub fn enable() -> Result<()> {
+    release_hotkey()?;
+    add_as_default()
+}
+
+/// Tắt phím nóng đổi bàn phím (Ctrl+Shift) của Windows, nhớ giá trị cũ để trả lại khi gỡ.
+fn release_hotkey() -> Result<()> {
+    // Cài đè lên bản cũ thì giữ giá trị gốc đã lưu từ lần cài đầu.
+    if get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY).is_none() {
+        let old = get_string(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY).unwrap_or_default();
+        set_string(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY, &old)?;
+    }
+    set_string(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY, NO_HOTKEY)?;
+    reload_hotkeys();
+    Ok(())
+}
+
+/// Chương trình gọi hàm này phải nhận tham số [`MAKE_DEFAULT_ARG`] và chạy [`make_default`].
+fn add_as_default() -> Result<()> {
+    layout_or_tip(0)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Thường được ngay ở lần hai; tối đa khoảng 5 giây cho máy chậm.
+    for _ in 0..25 {
+        let status = Command::new(&exe).arg(MAKE_DEFAULT_ARG).status();
+        if status.map_err(|e| e.to_string())?.success() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(
+        "Chưa đặt được Phím Mộc làm bàn phím mặc định của Tiếng Việt. \
+         Bấm Win+Space để chọn Phím Mộc."
+            .into(),
+    )
+}
+
+/// Trả bàn phím và phím nóng của Windows lại như trước khi cài. Chưa xoá gì của người dùng:
+/// [`enable`] đưa lại được như cũ nếu việc gỡ dừng giữa chừng.
+pub fn disable() -> Result<()> {
+    let tip = layout_or_tip(ILOT_UNINSTALL).and(forget_default());
+    let hotkey = match get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY) {
+        Some(old) if old.is_empty() => delete_value(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY),
+        Some(old) => set_string(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY, &old),
+        None => Ok(()),
+    };
+    reload_hotkeys();
+    tip.and(hotkey)
+}
+
+/// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ
+/// của bộ cài.
+pub fn forget(keep: bool) -> Result<()> {
+    if keep {
+        delete_value(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY)
+    } else {
+        delete_tree(HKEY_CURRENT_USER, SETTINGS)
+    }
+}

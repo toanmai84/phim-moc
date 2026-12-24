@@ -1,0 +1,231 @@
+﻿# Gõ thật vào các loại ô nhập mà người dùng bộ gõ khác hay báo lỗi: Excel, PowerPoint, ô WinForms
+# và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
+# Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
+# Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
+param([string[]]$Apps = @('WinForms', 'WPF', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20)
+$ErrorActionPreference = 'Stop'
+$Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Set-Location (Split-Path $PSScriptRoot -Parent)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
+$tmp = Join-Path $env:TEMP "phimmoc-o-nhap-$PID"
+New-Item -ItemType Directory $tmp | Out-Null
+$script:failed = 0; $script:passed = 0
+
+function Send([string]$to, [string]$keys, [int]$gap = $Gap) {
+    & $exe type-window $to $keys $gap keep | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "không gõ được vào $to (cửa sổ khác giành tiền cảnh?)" }
+    Start-Sleep -Milliseconds 250
+}
+function Check([string]$where, [string]$keys, [string]$got, [string]$want) {
+    $got = ($got -replace "`r`n|`r", "`n") -replace [char]0xA0, ' '
+    if ($got -ceq $want) { $script:passed++; Write-Host "  [$where] đúng: $keys -> $got" }
+    else { $script:failed++; Write-Host "  [$where] SAI : $keys -> '$got' (mong '$want')" }
+}
+function Set-Language([string]$Id) {
+    $p = Start-Process $exe -ArgumentList 'host-edit', "`"$tmp\ngon-ngu.txt`"" -WindowStyle Hidden -PassThru
+    Start-Sleep 1
+    try { $was = & $exe language PhimMocEdit $Id; if ($LASTEXITCODE -eq 0) { $was } }
+    finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+}
+$plain = @(
+    @('Vieejt Nam', 'Việt Nam'), @('Quynhf cuuws thuowr', 'Quỳnh cứu thuở'), @('yes, user ddejppp', 'yes, user đẹppp'),
+    @('Vieejt⌫c', 'Việc'), @('Vieet ⌫j Nam', 'Việt Nam'), @('xin chaof⊠Vieejt', 'xin Việt'), @('xin chaofⒶTooi', 'Tôi'),
+    @('Vieejt←←a', 'Viaệt'), @('xin chaof⇦Vieejt', 'xin Việt'), @('ANH em DDi', 'ANH em Đi')
+)
+
+# Cửa sổ .NET: chạy trong tiến trình riêng, ghi chữ của ô đang có con trỏ ra file.
+$hostScript = @'
+param([string]$Kind, [string]$Out)
+[Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US'
+Add-Type -AssemblyName System.Windows.Forms, PresentationFramework, PresentationCore, WindowsBase
+function Save([string]$t) { [IO.File]::WriteAllText($Out, $t) }
+if ($Kind -eq 'WPF') {
+    $w = New-Object Windows.Window; $w.Title = 'PhimMocNet'; $w.Width = 500; $w.Height = 200
+    $b = New-Object Windows.Controls.TextBox; $w.Content = $b
+    $b.Add_TextChanged({ Save $b.Text })
+    $w.Add_Activated({ [void]$b.Focus() })
+    [void]$w.ShowDialog()
+} else {
+    $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
+    $b = if ($Kind -eq 'RichTextBox') { New-Object Windows.Forms.RichTextBox } else { New-Object Windows.Forms.TextBox }
+    $b.Dock = 'Fill'; $w.Controls.Add($b)
+    # TextBox đời cũ không tự hiểu Ctrl+A.
+    if ($Kind -eq 'TextBox') { $b.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'A') { $b.SelectAll(); $_.SuppressKeyPress = $true } }) }
+    $b.Add_TextChanged({ Save $b.Text })
+    [void]$w.ShowDialog()
+}
+'@
+function Test-Net([string]$kind) {
+    $file = "$tmp\net.ps1"; Set-Content $file $hostScript -Encoding utf8
+    $out = "$tmp\$kind.txt"; [IO.File]::WriteAllText($out, '')
+    $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$file`"", $kind, "`"$out`"" -PassThru
+    try {
+        Start-Sleep 4
+        foreach ($c in $plain) {
+            # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước nên không mở lại từ đã chốt được.
+            if ($c[0] -match ' ⌫' -and $kind -ne 'WPF') { continue }
+            # TextBox đời cũ cũng không có Ctrl+Backspace.
+            if ($c[0] -match '⊠' -and $kind -eq 'TextBox') { continue }
+            Send 'PhimMocNet' ('⌦' + $c[0] + '→')
+            Check $kind $c[0] ([IO.File]::ReadAllText($out)) $c[1]
+            if ($p.HasExited) { $script:failed++; Write-Host "  [$kind] SAI : ứng dụng bị tắt giữa chừng"; break }
+        }
+    } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-Office([string]$name, [string]$progId, [string]$proc, [scriptblock]$body) {
+    if (Get-Process $proc -ErrorAction SilentlyContinue) { Write-Host "==> Bỏ qua ${name}: đang mở"; return }
+    if (-not (Test-Path "HKLM:\SOFTWARE\Classes\$progId")) { Write-Host "==> Bỏ qua ${name}: chưa cài"; return }
+    Write-Host "==> $name"
+    $app = New-Object -ComObject $progId
+    $id = (Get-Process $proc | Select-Object -First 1).Id
+    try { & $body $app }
+    finally {
+        try { $app.Quit() } catch {}
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app); $app = $null
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if ($p -and -not $p.WaitForExit(5000)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+$page = @'
+<!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:8px}</style>
+<input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
+<input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
+<div id=ce contenteditable aria-label="ce"></div><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
+<script>
+const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',log=[];
+ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,ce:$('ce').innerText,ec:ect})};
+setInterval(show,50);
+const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
+addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
+window.go=go;addEventListener('hashchange',go);go();
+</script>
+'@
+function Test-Browser([string]$name, [string]$proc, [string]$path) {
+    if (-not (Test-Path $path)) { Write-Host "==> Bỏ qua ${name}: chưa cài"; return }
+    Write-Host "==> $name"
+    $html = "$tmp\o.html"; Set-Content $html $page -Encoding utf8
+    $url = "file:///$($html -replace '\\','/')"
+    $lbl = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'phimmoc-kq'
+    $edit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Edit)
+    foreach ($t in @(
+        @('mail', 'vieejtnam@a.vn⇥', 'focus', 'pw'), @('mail', 'vieejt⇥', 'mail', 'việt'),
+        @('pw', 'vieejt', 'pw', 'vieejt'),
+        @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
+        @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
+        @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
+        @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
+    )) {
+        # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.
+        $flags = @("--user-data-dir=`"$tmp\$proc`"", '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--proxy-server=127.0.0.1:9', '--host-resolver-rules="MAP * ~NOTFOUND"', '--window-size=900,600')
+        $flags += if ($t[0] -eq 'diachi') { 'about:blank' } else { "--app=$url#$($t[0])" }
+        Start-Process $path -ArgumentList $flags
+        $mine = $null
+        for ($i = 0; $i -lt 40 -and -not $mine; $i++) {
+            Start-Sleep -Milliseconds 250
+            $ids = @(Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object ProcessId)
+            $mine = Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+        }
+        if (-not $mine) { $script:failed++; Write-Host "  [$name] SAI : không mở được cửa sổ thử"; return }
+        Start-Sleep -Milliseconds 1200
+        $h = $mine.MainWindowHandle; $win = [Windows.Automation.AutomationElement]::FromHandle($h)
+        try {
+            if ($t[0] -eq 'diachi') {
+                Send "hwnd:$h" ('Ⓛ' + $t[1])
+                $got = '(không đọc được)'
+                for ($i = 0; $i -lt 40; $i++) {
+                    $el = [Windows.Automation.AutomationElement]::FocusedElement; $p = $null
+                    if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $got = $p.Current.Value; break }
+                    Start-Sleep -Milliseconds 100
+                }
+                Check "$name thanh địa chỉ" $t[1] $got $t[3]
+                Send "hwnd:$h" 'Ⓐ⎋'
+            } else {
+                for ($i = 0; $i -lt 20 -and -not $win.FindFirst('Descendants', $lbl); $i++) { Start-Sleep -Milliseconds 200 }
+                Send "hwnd:$h" $t[1]
+                $el = $win.FindFirst('Descendants', $lbl); $p = $null
+                [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
+                $j = $p.Current.Value | ConvertFrom-Json
+                Check "$name $($t[0])" $t[1] $j.($t[2]) $t[3]
+            }
+        } finally {
+            Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
+# Kiểu gõ Telex, chế độ V cho các ứng dụng thử; xong thì trả lại như cũ.
+$config = 'HKCU:\Software\PhimMoc\Config'; $modes = 'HKCU:\Software\PhimMoc\Modes'
+if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
+$oldMethod = (Get-ItemProperty $config).InputMethod
+$oldModes = @{}
+foreach ($e in 'powershell.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
+    $v = (Get-ItemProperty $modes -Name $e -ErrorAction SilentlyContinue).$e
+    if ($null -ne $v) { $oldModes[$e] = $v; Remove-ItemProperty $modes -Name $e }
+}
+Set-ItemProperty $config -Name InputMethod -Value 0 -Type DWord
+& "$PSScriptRoot\dll-thu.ps1"
+$lang = $null
+try {
+    $lang = Set-Language '042a'
+    if (-not $lang) { throw 'không chuyển được sang Phím Mộc' }
+    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; Test-Net 'TextBox'; Test-Net 'RichTextBox' }
+    if ($Apps -contains 'WPF') { Write-Host '==> WPF'; Test-Net 'WPF' }
+    if ($Apps -contains 'Excel') { Test-Office 'Excel' 'Excel.Application' 'EXCEL' {
+        param($x)
+        $x.Visible = $true; $x.DisplayAlerts = $false
+        $book = $x.Workbooks.Add(); $sheet = $book.ActiveSheet; $to = "hwnd:$($x.Hwnd)"
+        Start-Sleep 2
+        $row = 1; $sep = $x.International(5) # dấu ngăn tham số theo vùng của Windows
+        # Cột mới cho mỗi ca, trừ nhóm gợi ý (cùng cột để Excel tự điền theo ô phía trên).
+        foreach ($c in @(
+            @('Vieejt Nam⏎', 'Việt Nam', 1), @('Vieets⏎', 'Viết', 1), @('Vieetj⌫⌫⌫nh⏎', 'Vnh', 1), @('Quynhf cuuws⏎', 'Quỳnh cứu', 1), @('Quyts⏎', 'Quýt', 1),
+            @('NGUWOWIF⏎', 'NGƯỜI', 2), @("=sum(1${sep}2)⏎", '3', 2), @("=if(1>0${sep}5${sep}6)⏎", '5', 2), @("=max(4${sep}9)⏎", '9', 2),
+            @('user yes⏎', 'user yes', 3), @('Vieejt✎⌫c⏎', 'Việc', 3), @('Tooi⇥', 'Tôi', 4)
+        )) {
+            $sheet.Cells.Item($row, $c[2]).Select() | Out-Null
+            Send $to $c[0]
+            Check 'Excel' $c[0] $sheet.Cells.Item($row, $c[2]).Text $c[1]
+            $at = $x.ActiveCell
+            $moved = if ($c[0].EndsWith('⇥')) { $at.Column -eq $c[2] + 1 -and $at.Row -eq $row } else { $at.Row -eq $row + 1 -and $at.Column -eq $c[2] }
+            if (-not $moved) { $script:failed++; Write-Host "  [Excel] SAI : $($c[0]) không sang ô kế (đang ở $($at.Address($false, $false)))"; Send $to '⎋' }
+            $row++
+        }
+        $book.Close($false)
+    } }
+    if ($Apps -contains 'PowerPoint') { Test-Office 'PowerPoint' 'PowerPoint.Application' 'POWERPNT' {
+        param($x)
+        $x.Visible = -1
+        $deck = $x.Presentations.Add(-1); $slide = $deck.Slides.Add(1, 12); $to = "hwnd:$($x.HWND)"
+        Start-Sleep 2
+        foreach ($c in $plain) {
+            # Xoá cả từ thì PowerPoint tự bỏ luôn dấu cách trước nó, bàn phím thường cũng vậy.
+            if ($c[0] -match '⊠|⇦') { continue }
+            $box = $slide.Shapes.AddTextbox(1, 50, 50, 500, 60); $box.TextFrame.TextRange.Text = 'x'
+            $x.Activate(); $box.TextFrame.TextRange.Select()
+            Send $to ('Ⓐ' + $c[0] + '→')
+            # PowerPoint tự viết hoa đầu câu.
+            $got = $box.TextFrame.TextRange.Text; $cap = $c[1].Substring(0, 1).ToUpper() + $c[1].Substring(1)
+            Check 'PowerPoint' $c[0] $got $(if ($got -ceq $cap) { $cap } else { $c[1] })
+            $box.Delete()
+        }
+        $deck.Saved = -1; $deck.Close()
+    } }
+    if ($Apps -contains 'Edge') { Test-Browser 'Edge' 'msedge' 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' }
+    if ($Apps -contains 'Chrome') { Test-Browser 'Chrome' 'chrome' 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
+} catch { $script:failed++; Write-Host "DỪNG: $_ ($($_.InvocationInfo.ScriptLineNumber))" }
+finally {
+    & "$PSScriptRoot\dll-thu.ps1" -Off
+    if ($lang -and $lang -ne '042a') { [void](Set-Language $lang) }
+    if ($null -eq $oldMethod) { Remove-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name InputMethod -Value $oldMethod -Type DWord }
+    foreach ($e in $oldModes.Keys) { Set-ItemProperty $modes -Name $e -Value $oldModes[$e] -Type DWord }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Host "`n$script:passed ca đúng, $script:failed ca sai"
+if ($script:failed) { exit 1 }

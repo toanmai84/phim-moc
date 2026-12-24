@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+*.pdb
+.vs/
+.vscode/
+.idea/
+/dist
+# Tài liệu làm việc (kế hoạch, ghi chú tham khảo): chỉ để trên máy, không đưa lên.
+/docs

@@ -1,0 +1,234 @@
+//! Tìm (và sửa) những chỗ cài đặt của Windows làm Phím Mộc không gõ được.
+
+use std::path::Path;
+
+use phimmoc_config::registry::{get_string, subkeys, value_names};
+use phimmoc_config::{Result, ToggleKey, toggle_key};
+use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+use crate::{LANGUAGES, LAYOUT_HOTKEY, TOGGLE, VIETNAMESE_DEFAULT, add_as_default, release_hotkey};
+
+/// Phím nóng của Windows: "2" là Ctrl+Shift.
+const CTRL_SHIFT: &str = "2";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    /// Windows không còn biết bộ gõ, hoặc file DLL đã mất.
+    NotInstalled,
+    /// Không có trong danh sách bàn phím của người dùng.
+    NotListed,
+    /// Tiếng Việt đang mặc định dùng một bàn phím khác.
+    NotDefault,
+    /// Windows cũng dùng Ctrl+Shift để đổi bàn phím.
+    LayoutHotkey,
+    /// Windows cũng dùng Ctrl+Shift để đổi ngôn ngữ.
+    LanguageHotkey,
+}
+
+impl Problem {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NotInstalled => {
+                "Windows không tìm thấy bộ gõ Phím Mộc. Hãy chạy lại bộ cài phimmoc-setup.exe."
+            }
+            Self::NotListed => "Phím Mộc không có trong danh sách bàn phím của Windows.",
+            Self::NotDefault => {
+                "Tiếng Việt đang dùng một bàn phím khác, nên Alt+Shift không chọn Phím Mộc."
+            }
+            Self::LayoutHotkey => {
+                "Windows cũng dùng Ctrl+Shift để đổi bàn phím, nên đổi V/E có thể tắt luôn Phím Mộc."
+            }
+            Self::LanguageHotkey => {
+                "Windows đang dùng Ctrl+Shift để đổi ngôn ngữ, trùng với phím đổi V/E. Hãy chọn \
+                 phím tắt khác trong cửa sổ này, ví dụ Ctrl+Space."
+            }
+        }
+    }
+
+    /// Sửa được từ đây không (không thì `text` đã nói phải làm gì).
+    pub fn can_fix(self) -> bool {
+        matches!(
+            self,
+            Self::NotListed | Self::NotDefault | Self::LayoutHotkey
+        )
+    }
+
+    pub fn fix(self) -> Result<()> {
+        match self {
+            Self::NotListed | Self::NotDefault => add_as_default(),
+            Self::LayoutHotkey => release_hotkey(),
+            Self::NotInstalled | Self::LanguageHotkey => Err(self.text().into()),
+        }
+    }
+}
+
+/// Những gì đọc được từ Windows.
+#[derive(Debug, Default)]
+struct State {
+    installed: bool,
+    /// Bàn phím của người dùng, dạng `0409:00000409` hoặc `042A:{…}{…}`.
+    keyboards: Vec<String>,
+    /// CLSID bàn phím mặc định của Tiếng Việt.
+    default: Option<String>,
+    layout_hotkey: Option<String>,
+    language_hotkey: Option<String>,
+    uses_ctrl_shift: bool,
+}
+
+impl State {
+    fn read() -> Self {
+        let toggle = |name| get_string(HKEY_CURRENT_USER, TOGGLE, name);
+        Self {
+            installed: is_installed(),
+            keyboards: subkeys(HKEY_CURRENT_USER, LANGUAGES)
+                .iter()
+                .flat_map(|tag| value_names(HKEY_CURRENT_USER, &format!(r"{LANGUAGES}\{tag}")))
+                .filter(|name| name.contains(':'))
+                .collect(),
+            default: get_string(HKEY_CURRENT_USER, VIETNAMESE_DEFAULT, "Default"),
+            layout_hotkey: toggle(LAYOUT_HOTKEY),
+            // Windows cũ chỉ ghi "Hotkey".
+            language_hotkey: toggle("Language Hotkey").or_else(|| toggle("Hotkey")),
+            uses_ctrl_shift: toggle_key() == ToggleKey::CtrlShift,
+        }
+    }
+
+    fn problems(&self) -> Vec<Problem> {
+        if !self.installed {
+            // Chưa có bộ gõ thì những chỗ khác sửa cũng vô ích.
+            return vec![Problem::NotInstalled];
+        }
+        let ours = format!("{{{CLSID_PHIMMOC:?}}}");
+        let id = format!("{LANGID_VIETNAMESE:04x}:{ours}{{{PROFILE_PHIMMOC:?}}}");
+        let vietnamese = format!("{LANGID_VIETNAMESE:04x}:");
+        let is_ours = |k: &&String| k.eq_ignore_ascii_case(&id);
+        let mut found = Vec::new();
+        if !self.keyboards.iter().any(|k| is_ours(&k)) {
+            found.push(Problem::NotListed);
+        } else {
+            let others = self
+                .keyboards
+                .iter()
+                .any(|k| !is_ours(&k) && k.to_ascii_lowercase().starts_with(&vietnamese));
+            // Chỉ có Phím Mộc thì Windows luôn chọn nó, dù mặc định cũ còn ghi lại.
+            let is_default = self
+                .default
+                .as_ref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(&ours));
+            if others && !is_default {
+                found.push(Problem::NotDefault);
+            }
+        }
+        if self.uses_ctrl_shift {
+            // Không ghi gì thì Windows dùng Ctrl+Shift để đổi bàn phím.
+            if self.layout_hotkey.as_deref().unwrap_or(CTRL_SHIFT) == CTRL_SHIFT {
+                found.push(Problem::LayoutHotkey);
+            }
+            if self.language_hotkey.as_deref() == Some(CTRL_SHIFT) {
+                found.push(Problem::LanguageHotkey);
+            }
+        }
+        found
+    }
+}
+
+/// Bộ gõ đã đăng ký với TSF, và file DLL của cả hai kiến trúc còn đó.
+fn is_installed() -> bool {
+    let clsid = format!("{{{CLSID_PHIMMOC:?}}}");
+    let profiles = format!(
+        r"SOFTWARE\Microsoft\CTF\TIP\{clsid}\LanguageProfile\0x{:08x}",
+        u32::from(LANGID_VIETNAMESE)
+    );
+    let profile = format!("{{{PROFILE_PHIMMOC:?}}}");
+    subkeys(HKEY_LOCAL_MACHINE, &profiles)
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(&profile))
+        && ["", r"WOW6432Node\"].iter().all(|view| {
+            let key = format!(r"SOFTWARE\Classes\{view}CLSID\{clsid}\InprocServer32");
+            get_string(HKEY_LOCAL_MACHINE, &key, "").is_some_and(|dll| Path::new(&dll).exists())
+        })
+}
+
+/// Các chỗ cần sửa, theo thứ tự nên sửa; rỗng nghĩa là ổn cả.
+pub fn find_problems() -> Vec<Problem> {
+    State::read().problems()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OURS: &str =
+        "042A:{470C6CE7-9E50-4E89-95AB-87CB722CA34A}{CC34750A-3A0C-4917-9BB6-1A931D30B740}";
+    const ENGLISH: &str = "0409:00000409";
+
+    fn good() -> State {
+        State {
+            installed: true,
+            keyboards: vec![ENGLISH.into(), OURS.into()],
+            default: Some("{470C6CE7-9E50-4E89-95AB-87CB722CA34A}".into()),
+            layout_hotkey: Some("3".into()),
+            language_hotkey: None,
+            uses_ctrl_shift: true,
+        }
+    }
+
+    #[test]
+    fn a_working_setup_has_no_problem() {
+        assert_eq!(good().problems(), []);
+        // Chỉ có Phím Mộc cho Tiếng Việt thì không cần ghi mặc định.
+        let state = State {
+            default: None,
+            ..good()
+        };
+        assert_eq!(state.problems(), []);
+    }
+
+    #[test]
+    fn finds_a_missing_or_shadowed_keyboard() {
+        let state = State {
+            keyboards: vec![ENGLISH.into()],
+            ..good()
+        };
+        assert_eq!(state.problems(), [Problem::NotListed]);
+        for default in [None, Some("{00000000-0000-0000-0000-000000000000}".into())] {
+            let state = State {
+                keyboards: vec!["042a:0000042a".into(), OURS.into()],
+                default,
+                ..good()
+            };
+            assert_eq!(state.problems(), [Problem::NotDefault]);
+        }
+        let state = State {
+            installed: false,
+            keyboards: Vec::new(),
+            ..good()
+        };
+        assert_eq!(state.problems(), [Problem::NotInstalled]);
+    }
+
+    #[test]
+    fn finds_hotkeys_taken_by_windows() {
+        for layout_hotkey in [None, Some("2".into())] {
+            let state = State {
+                layout_hotkey,
+                ..good()
+            };
+            assert_eq!(state.problems(), [Problem::LayoutHotkey]);
+        }
+        let state = State {
+            language_hotkey: Some("2".into()),
+            ..good()
+        };
+        assert_eq!(state.problems(), [Problem::LanguageHotkey]);
+        // Không đổi V/E bằng Ctrl+Shift thì để Windows dùng.
+        let state = State {
+            layout_hotkey: None,
+            language_hotkey: Some("2".into()),
+            uses_ctrl_shift: false,
+            ..good()
+        };
+        assert_eq!(state.problems(), []);
+    }
+}

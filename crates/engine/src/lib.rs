@@ -1,0 +1,721 @@
+//! Lõi xử lý gõ tiếng Việt của Phím Mộc.
+//!
+//! Thiết kế:
+//! - Mỗi từ giữ **chuỗi phím gốc**; mỗi phím mới thì tính lại toàn bộ từ.
+//! - Backspace = bỏ chữ cuối nhìn thấy: tìm chuỗi phím cho ra phần còn lại.
+//! - Kết quả trả về là một [`Edit`]: số ký tự cần xoá + chuỗi cần chèn,
+//!   để lớp nền tảng (TSF, hook…) áp vào văn bản.
+//!
+//! Crate này không phụ thuộc Windows, không dùng `unsafe` và không được panic
+//! với bất kỳ chuỗi phím nào (có property test kiểm tra).
+//!
+//! ```
+//! use phimmoc_engine::{convert, Options};
+//! assert_eq!(convert("Tieengs Vieejt", &Options::default()), "Tiếng Việt");
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod charset;
+mod compose;
+#[cfg(test)]
+mod golden;
+mod macros;
+mod syllable;
+
+pub use charset::{Charset, convert_charset, detect_charset};
+pub use macros::{
+    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, glues_word, is_function_name,
+};
+
+/// Số phím tối đa của một từ. Quá số này engine ngừng xử lý từ đó
+/// (cho phím đi thẳng) để không tốn thời gian với chuỗi rất dài.
+pub const MAX_WORD_KEYS: usize = 32;
+
+/// Kiểu gõ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InputMethod {
+    #[default]
+    Telex,
+    /// Telex nhưng `w` đứng riêng không thành "ư".
+    SimpleTelex,
+    Vni,
+}
+
+/// Kiểu đặt dấu thanh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToneStyle {
+    /// Kiểu cũ: òa, úy
+    Old,
+    /// Kiểu mới: oà, uý
+    #[default]
+    Modern,
+}
+
+/// Tuỳ chọn của engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    pub input_method: InputMethod,
+    pub tone_style: ToneStyle,
+    /// Cho phép đặt dấu thanh sau phụ âm cuối (ví dụ "hoanf" → "hoàn").
+    pub free_marking: bool,
+    /// Âm tiết không hợp lệ thì trả lại nguyên chữ đã gõ.
+    pub spell_check: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            input_method: InputMethod::default(),
+            tone_style: ToneStyle::default(),
+            free_marking: true,
+            spell_check: true,
+        }
+    }
+}
+
+/// Thay đổi cần áp vào văn bản sau mỗi phím.
+///
+/// Đơn vị là ký tự Unicode (scalar). Mọi chữ tiếng Việt dựng sẵn đều nằm trong
+/// BMP nên một ký tự cũng là một đơn vị UTF-16.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Edit {
+    /// Số ký tự cần xoá trước con trỏ.
+    pub delete: usize,
+    /// Chuỗi cần chèn sau khi xoá.
+    pub insert: String,
+}
+
+impl Edit {
+    /// Áp thay đổi vào cuối một chuỗi (dùng cho test và nền tảng đơn giản).
+    pub fn apply_to(&self, text: &mut String) {
+        for _ in 0..self.delete {
+            if text.pop().is_none() {
+                break;
+            }
+        }
+        text.push_str(&self.insert);
+    }
+}
+
+/// Engine xử lý một từ đang gõ.
+#[derive(Debug, Default)]
+pub struct Engine {
+    options: Options,
+    /// Các phím gốc của từ hiện tại.
+    keys: Vec<char>,
+    /// Chuỗi đang hiển thị cho từ hiện tại.
+    shown: String,
+    /// Từ hiện tại đã quá [`MAX_WORD_KEYS`]: cho phím đi thẳng đến hết từ.
+    overflow: bool,
+}
+
+impl Engine {
+    pub fn new(options: Options) -> Self {
+        Self {
+            options,
+            ..Self::default()
+        }
+    }
+
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
+        self.reset();
+    }
+
+    /// Chuỗi đang hiển thị của từ hiện tại.
+    pub fn current_word(&self) -> &str {
+        &self.shown
+    }
+
+    /// Các phím gốc của từ hiện tại (rỗng nếu từ đã quá dài).
+    pub fn current_keys(&self) -> String {
+        self.keys.iter().collect()
+    }
+
+    /// Phím này có thuộc từ đang gõ không (theo kiểu gõ hiện tại).
+    /// Phím không thuộc từ thì nền tảng nên kết thúc từ và cho phím đi tiếp.
+    pub fn accepts_key(&self, key: char) -> bool {
+        compose::is_word_key(key, self.options.input_method)
+    }
+
+    /// Kết thúc từ hiện tại (Space, Enter, click chuột, đổi cửa sổ…).
+    pub fn reset(&mut self) {
+        self.keys.clear();
+        self.shown.clear();
+        self.overflow = false;
+    }
+
+    /// Từ hiện tại đã quá dài, phím đi thẳng đến hết từ.
+    pub fn is_overflowing(&self) -> bool {
+        self.overflow
+    }
+
+    /// Phần đầu của một từ quá dài vừa được chốt: phần còn lại vẫn thuộc từ đó, cho phím đi thẳng
+    /// tới khi [`reset`](Self::reset).
+    pub fn skip_rest_of_word(&mut self) {
+        self.reset();
+        self.overflow = true;
+    }
+
+    /// Nhận một phím ký tự và trả về thay đổi cần áp.
+    ///
+    /// Phím không thuộc từ (dấu cách, dấu câu, chữ ngoài ASCII…) kết thúc từ
+    /// hiện tại và được chèn nguyên.
+    pub fn push_key(&mut self, key: char) -> Edit {
+        let literal = Edit {
+            delete: 0,
+            insert: key.to_string(),
+        };
+        if !compose::is_word_key(key, self.options.input_method) {
+            let edit = match self.restored() {
+                Some(mut keys) => {
+                    keys.push(key);
+                    diff(&self.shown, &keys)
+                }
+                None => literal,
+            };
+            self.reset();
+            return edit;
+        }
+        if self.overflow {
+            return literal;
+        }
+        if self.keys.len() >= MAX_WORD_KEYS {
+            self.keys.clear();
+            self.shown.clear();
+            self.overflow = true;
+            return literal;
+        }
+        self.keys.push(key);
+        self.recompute()
+    }
+
+    /// Xử lý Backspace. Trả về `None` nếu engine không theo dõi từ nào
+    /// (để nền tảng cho phím Backspace đi tiếp bình thường).
+    ///
+    /// Xoá đúng chữ cuối đang thấy ("tiếng" → "tiến", dù phím cuối là dấu sắc). Riêng từ
+    /// đang hiện nguyên phím đã gõ thì bỏ phím cuối, để gõ nhầm một phím ("vieetjd") xoá đi
+    /// là chữ có dấu trở lại.
+    pub fn backspace(&mut self) -> Option<Edit> {
+        if self.overflow || self.keys.is_empty() {
+            return None;
+        }
+        let mut target = self.shown.clone();
+        target.pop();
+        let raw = self.shown.chars().eq(self.keys.iter().copied());
+        if raw {
+            self.keys.pop();
+        } else {
+            self.keys = compose::keys_for(&self.keys, &target, &self.options);
+        }
+        Some(self.recompute())
+    }
+
+    /// Từ vừa gõ xong có dấu nhưng không phải tiếng Việt ("yés", "ủe"): các phím đã gõ, để chốt
+    /// thay cho chữ đang hiện. Từ bình thường thì `None`.
+    pub fn restored(&self) -> Option<String> {
+        compose::is_unfinished(&self.keys, &self.options).then(|| self.current_keys())
+    }
+
+    /// Gõ tiếp một từ đã chốt: `keys` là phím gốc lúc chốt, `text` là chữ còn lại trong văn
+    /// bản (có thể đã bị xoá bớt ở cuối, hoặc được ứng dụng viết hoa chữ đầu).
+    /// Không khớp thì engine về trạng thái trống và trả về `false`.
+    pub fn resume(&mut self, keys: &str, text: &str) -> bool {
+        self.reset();
+        let upper = text.chars().next().is_some_and(char::is_uppercase);
+        self.keys = keys.chars().take(MAX_WORD_KEYS).collect();
+        if let (true, Some(first)) = (upper, self.keys.first_mut()) {
+            first.make_ascii_uppercase();
+        }
+        self.recompute();
+        let len = text.chars().count();
+        while self.shown.chars().count() > len {
+            let before = self.shown.chars().count();
+            if self.backspace().is_none() || self.shown.chars().count() >= before {
+                break;
+            }
+        }
+        let mut same = !text.is_empty() && self.shown == text;
+        if !same && !text.is_empty() && keys.starts_with(text) {
+            // Từ đã chốt nguyên phím ([`Self::restored`]) rồi bị xoá bớt.
+            self.keys = text.chars().collect();
+            self.recompute();
+            same = self.shown == text;
+        }
+        if !same {
+            self.reset();
+        }
+        same
+    }
+
+    fn recompute(&mut self) -> Edit {
+        let next = compose::transform(&self.keys, &self.options);
+        let edit = diff(&self.shown, &next);
+        self.shown = next;
+        edit
+    }
+}
+
+/// Gõ cả một chuỗi qua engine và trả về văn bản thu được.
+pub fn convert(input: &str, options: &Options) -> String {
+    let mut engine = Engine::new(options.clone());
+    let mut out = String::new();
+    for key in input.chars() {
+        engine.push_key(key).apply_to(&mut out);
+    }
+    out
+}
+
+/// Tính thay đổi tối thiểu để biến `old` thành `new` (giữ phần đầu chung).
+fn diff(old: &str, new: &str) -> Edit {
+    let common = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    Edit {
+        delete: old.chars().count().saturating_sub(common),
+        insert: new.chars().skip(common).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(method: InputMethod) -> Options {
+        Options {
+            input_method: method,
+            ..Options::default()
+        }
+    }
+
+    fn check(method: InputMethod, cases: &[(&str, &str)]) {
+        let o = opts(method);
+        for (input, expected) in cases {
+            assert_eq!(convert(input, &o), *expected, "{method:?}: {input}");
+        }
+    }
+
+    #[test]
+    fn telex_words() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("vieejt", "việt"),
+                ("tieengs", "tiếng"),
+                ("nguwowif", "người"),
+                ("dduwowngf", "đường"),
+                ("nuwowcs", "nước"),
+                ("ruouwj", "rượu"),
+                ("muaw", "mưa"),
+                ("quaw", "quă"),
+                ("quas", "quá"),
+                ("gif", "gì"),
+                ("giaf", "già"),
+                ("giuwax", "giữa"),
+                ("uoongs", "uống"),
+                ("nguyeenx", "nguyễn"),
+                ("tooi", "tôi"),
+                // "y" sau "qu" có được phụ âm cuối.
+                ("Quynhf", "Quỳnh"),
+                ("quyts", "quýt"),
+                ("quyj", "quỵ"),
+                ("quyeets", "quyết"),
+                // Móc gõ ở cuối vần "ưu".
+                ("luuw", "lưu"),
+                ("cuuws", "cứu"),
+                ("huuwx", "hữu"),
+                ("luuww", "luuw"),
+                // Cặp "uo": móc một chữ là đủ, và "uơ" ở cuối từ sau h, kh, th.
+                ("dduwocj", "được"),
+                ("nguwoif", "người"),
+                ("ruwouj", "rượu"),
+                ("thuowr", "thuở"),
+                ("huow", "huơ"),
+                ("khuow", "khuơ"),
+                ("huowng", "hương"),
+                ("thuowngf", "thường"),
+                ("huwow", "hươ"),
+                // Sơn Đoòng, rơ moóc; huỷ dấu cho tiếng Anh vẫn như cũ.
+                ("ddooongf", "đoòng"),
+                ("mooocs", "moóc"),
+                ("mooons", "moons"),
+                ("sooon", "soon"),
+                // Kéo dài chữ cuối.
+                ("ddejppp", "đẹppp"),
+                ("trowfiii", "trờiii"),
+                ("ddiii", "điii"),
+                ("DDEEMMM", "ĐÊMMM"),
+                ("vaanggg", "vânggg"),
+                ("ddejppa", "ddejppa"),
+                ("wii", "wii"),
+                // Địa danh Tây Nguyên.
+                ("Ddawks", "Đắk"),
+                ("Lawks", "Lắk"),
+                ("Kroong", "Krông"),
+                ("lawk", "lăk"),
+                ("hawks", "hawks"),
+                ("kraft", "kraft"),
+                ("ddoongf", "đồng"),
+                ("tw", "tư"),
+                ("nhw", "như"),
+                ("hoanf", "hoàn"),
+                ("hoafn", "hoàn"),
+                ("chuyeenj", "chuyện"),
+                ("khuyeen", "khuyên"),
+                ("ngoaif", "ngoài"),
+                ("awn", "ăn"),
+                ("awa", "â"),
+                ("did", "đi"),
+            ],
+        );
+    }
+
+    /// Từ tiếng Anh bị bỏ dấu trong lúc gõ được trả lại nguyên phím khi gõ xong.
+    #[test]
+    fn unfinished_rime_is_restored_at_word_end() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("yes ", "yes "),
+                ("user,", "user,"),
+                ("lies tier ", "lies tier "),
+                ("yes", "ýe"),
+                ("tieengs quys uys thuees ", "tiếng quý uý thuế "),
+                ("ddieuf ", "đièu "),
+                ("ngoef nhuwx ", "ngoè nhữ "),
+            ],
+        );
+        check(InputMethod::Vni, &[("ye1 ", "ye1 "), ("d9ie6u2 ", "điều ")]);
+        // Phím của chữ đã xoá không được hiện lại.
+        let mut engine = Engine::new(opts(InputMethod::Telex));
+        "chuws".chars().for_each(|k| drop(engine.push_key(k)));
+        engine.backspace();
+        "ajk".chars().for_each(|k| drop(engine.push_key(k)));
+        assert_eq!(engine.current_word(), "chajk");
+        let free = Options {
+            spell_check: false,
+            ..opts(InputMethod::Telex)
+        };
+        assert_eq!(convert("yes ", &free), "ýe ");
+        // Xoá lùi vào từ đã trả lại nguyên phím rồi sửa tiếp.
+        let mut engine = Engine::new(opts(InputMethod::Telex));
+        assert!(engine.resume("nguoif", "nguoi"));
+        engine.push_key('w');
+        engine.push_key('f');
+        assert_eq!(engine.current_word(), "người");
+    }
+
+    #[test]
+    fn a_word_too_long_stays_plain_until_it_ends() {
+        let mut engine = Engine::new(Options::default());
+        "k".repeat(MAX_WORD_KEYS)
+            .chars()
+            .for_each(|k| drop(engine.push_key(k)));
+        assert!(!engine.is_overflowing());
+        engine.push_key('k');
+        assert!(engine.is_overflowing());
+        engine.skip_rest_of_word();
+        let mut text = String::new();
+        "dda dda"
+            .chars()
+            .for_each(|k| engine.push_key(k).apply_to(&mut text));
+        assert_eq!(text, "dda đa");
+    }
+
+    #[test]
+    fn telex_case_is_kept() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("Vieejt", "Việt"),
+                ("VIEEJT", "VIỆT"),
+                ("Dduwowngf", "Đường"),
+                ("DD", "Đ"),
+                ("W", "Ư"),
+                ("Tieengs Vieejt", "Tiếng Việt"),
+            ],
+        );
+    }
+
+    #[test]
+    fn telex_double_key_undoes_mark() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("ass", "as"),
+                ("aaa", "aa"),
+                ("ooo", "oo"),
+                ("ww", "w"),
+                ("tww", "tw"),
+                ("ddd", "dd"),
+                ("uww", "uw"),
+                ("asz", "a"),
+                ("asf", "à"),
+            ],
+        );
+    }
+
+    #[test]
+    fn telex_restores_non_vietnamese_words() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("text", "text"),
+                ("windows", "windows"),
+                ("chatf", "chatf"),
+                ("hello", "hello"),
+                ("and", "and"),
+                ("az", "az"),
+                ("facebook", "facebook"),
+                ("dvd", "dvd"),
+                ("dd", "đ"),
+            ],
+        );
+    }
+
+    #[test]
+    fn abbreviations_may_start_with_d_stroke() {
+        check(
+            InputMethod::Telex,
+            &[
+                ("ddc", "đc"),
+                ("ddt", "đt"),
+                ("ddhs", "đhs"),
+                ("DDHQG", "ĐHQG"),
+                ("ddcc", "đcc"),
+                ("ddca", "ddca"),
+                ("dddc", "ddc"),
+            ],
+        );
+        check(InputMethod::Vni, &[("d9c", "đc"), ("D9H", "ĐH")]);
+    }
+
+    #[test]
+    fn simple_telex_keeps_lone_w() {
+        check(
+            InputMethod::SimpleTelex,
+            &[("w", "w"), ("tw", "tw"), ("uw", "ư"), ("muaw", "mưa")],
+        );
+    }
+
+    #[test]
+    fn vni_words() {
+        check(
+            InputMethod::Vni,
+            &[
+                ("vie65t", "việt"),
+                ("d9u7o7ng2", "đường"),
+                ("a1", "á"),
+                ("a11", "a1"),
+                ("mua7", "mưa"),
+                ("a8n", "ăn"),
+                ("b2b", "b2b"),
+                ("Vie65t Nam", "Việt Nam"),
+            ],
+        );
+    }
+
+    #[test]
+    fn tone_style_old_and_modern() {
+        let mut o = Options::default();
+        for (input, modern, old) in [
+            ("hoaf", "hoà", "hòa"),
+            ("thuyr", "thuỷ", "thủy"),
+            ("khoer", "khoẻ", "khỏe"),
+        ] {
+            o.tone_style = ToneStyle::Modern;
+            assert_eq!(convert(input, &o), modern);
+            o.tone_style = ToneStyle::Old;
+            assert_eq!(convert(input, &o), old);
+        }
+    }
+
+    #[test]
+    fn free_marking_off_needs_tone_right_after_vowel() {
+        let o = Options {
+            free_marking: false,
+            ..Options::default()
+        };
+        assert_eq!(convert("hoafn", &o), "hoàn");
+        assert_eq!(convert("hoanf", &o), "hoanf");
+    }
+
+    #[test]
+    fn diff_keeps_common_prefix() {
+        assert_eq!(
+            diff("hoa", "hoà"),
+            Edit {
+                delete: 1,
+                insert: "à".into()
+            }
+        );
+        assert_eq!(
+            diff("", "a"),
+            Edit {
+                delete: 0,
+                insert: "a".into()
+            }
+        );
+        assert_eq!(diff("ab", "ab"), Edit::default());
+    }
+
+    #[test]
+    fn backspace_on_empty_word_passes_through() {
+        let mut e = Engine::default();
+        assert_eq!(e.backspace(), None);
+    }
+
+    #[test]
+    fn typing_then_backspacing_everything_returns_to_empty() {
+        let mut e = Engine::default();
+        for k in "vieejt".chars() {
+            e.push_key(k);
+        }
+        assert_eq!(e.current_word(), "việt");
+        while e.backspace().is_some() {}
+        assert_eq!(e.current_word(), "");
+    }
+
+    #[test]
+    fn backspace_recomputes_from_keys() {
+        let mut e = Engine::default();
+        for k in "hoaf".chars() {
+            e.push_key(k);
+        }
+        assert_eq!(e.current_word(), "hoà");
+        assert_eq!(
+            e.backspace(),
+            Some(Edit {
+                delete: 1,
+                insert: String::new()
+            })
+        );
+        // Dấu huyền đi theo chữ "a" bị xoá.
+        assert_eq!(e.current_word(), "ho");
+    }
+
+    #[test]
+    fn backspace_deletes_the_last_visible_letter() {
+        let telex = opts(InputMethod::Telex);
+        let vni = opts(InputMethod::Vni);
+        let old = Options {
+            tone_style: ToneStyle::Old,
+            ..Options::default()
+        };
+        for (o, keys, expected) in [
+            (&telex, "tieengs", "tiến"),
+            (&telex, "vieetj", "việ"),
+            (&telex, "dd", ""),
+            (&telex, "uw", ""),
+            (&telex, "hoas", "ho"),
+            (&telex, "quas", "qu"),
+            (&telex, "muaw", "mư"),
+            (&telex, "nguwowif", "ngườ"),
+            (&telex, "DDUWOWCJ", "ĐƯỢ"),
+            (&telex, "ass", "a"),
+            // Gõ nhầm làm từ hiện nguyên phím: xoá phím nhầm thì chữ có dấu trở lại.
+            (&telex, "vieetjd", "việt"),
+            (&vni, "tieng61", "tiến"),
+            (&vni, "duong972", "đườn"),
+            (&old, "hoaf", "hò"),
+            // Bỏ "u" thì dấu về đúng chỗ của kiểu cũ.
+            (&old, "khuyur", "khủy"),
+        ] {
+            let mut e = Engine::new(o.clone());
+            keys.chars().for_each(|k| drop(e.push_key(k)));
+            assert!(e.backspace().is_some());
+            assert_eq!(e.current_word(), expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn resume_continues_a_committed_word() {
+        let mut e = Engine::default();
+        for (keys, text, next, expected) in [
+            ("vieet", "viêt", "j", "việt"),
+            ("vieetj", "việ", "n", "viện"),
+            ("tex", "tẽ", "t", "text"),
+            // Word tự viết hoa đầu câu.
+            ("vieet", "Viêt", "j", "Việt"),
+            ("dduwowng", "Đương", "f", "Đường"),
+        ] {
+            assert!(e.resume(keys, text), "{keys} {text}");
+            assert_eq!(e.current_word(), text);
+            next.chars().for_each(|k| drop(e.push_key(k)));
+            assert_eq!(e.current_word(), expected);
+        }
+        for (keys, text) in [
+            ("vieet", "nam"),
+            ("vieet", "viêts"),
+            ("vieet", ""),
+            ("", "a"),
+        ] {
+            assert!(!e.resume(keys, text), "{keys} {text}");
+            assert_eq!(e.current_word(), "");
+        }
+    }
+
+    #[test]
+    fn backspace_after_a_lone_w_vowel_removes_the_letter() {
+        let mut engine = Engine::new(Options {
+            spell_check: false,
+            ..Options::default()
+        });
+        for key in "qWur".chars() {
+            engine.push_key(key);
+        }
+        assert_eq!(engine.current_word(), "qƯủ");
+        engine.backspace();
+        assert_eq!(engine.current_word(), "qƯ");
+    }
+
+    /// `w` thứ hai chỉ thay chữ "ư" ngay trước nó ("ww" → "w"); ở xa hơn thì không được làm
+    /// mất phím nào đã gõ.
+    #[test]
+    fn undoing_a_w_vowel_loses_no_key() {
+        for spell_check in [true, false] {
+            for (keys, shown) in [
+                ("ww", "w"),
+                ("tww", "tw"),
+                ("www", "ww"),
+                ("Wbeew", "Wbeew"),
+                ("wngw", "wngw"),
+                ("waw", "waw"),
+                ("wsw", "wsw"),
+            ] {
+                let options = Options {
+                    spell_check,
+                    ..Options::default()
+                };
+                assert_eq!(
+                    convert(keys, &options),
+                    shown,
+                    "{keys}, chính tả {spell_check}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn very_long_word_stops_tracking_without_growing() {
+        let mut e = Engine::default();
+        let mut text = String::new();
+        for _ in 0..10_000 {
+            e.push_key('a').apply_to(&mut text);
+        }
+        assert!(e.keys.len() <= MAX_WORD_KEYS);
+        assert_eq!(e.backspace(), None);
+        // Kết thúc từ thì engine hoạt động lại bình thường.
+        e.push_key(' ');
+        e.push_key('a');
+        e.push_key('s');
+        assert_eq!(e.current_word(), "á");
+    }
+}

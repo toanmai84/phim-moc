@@ -1,0 +1,19 @@
+[package]
+name = "phimmoc-config"
+description = "Cài đặt của Phím Mộc trong registry: bộ gõ, cửa sổ cài đặt và bộ cài dùng chung"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+phimmoc-engine = { path = "../engine" }
+
+[dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry"]
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+; Các hàm export COM chuẩn của DLL text service.
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE
+    DllRegisterServer   PRIVATE
+    DllUnregisterServer PRIVATE

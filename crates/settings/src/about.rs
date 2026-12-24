@@ -1,0 +1,238 @@
+//! Cửa sổ giới thiệu (`phimmoc-settings.exe --about`): tác giả, phiên bản, tính năng, cách gõ,
+//! quyền riêng tư, giấy phép. Nút chép chỉ lấy thông tin cần để tìm lỗi.
+
+use phimmoc_config::{self as config};
+use phimmoc_engine::{InputMethod, ToneStyle};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::CreateFontIndirectW;
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, Result, w};
+
+use crate::{Builder, ID_CLOSE, View, convert, focus, item, send, set_text, warn};
+
+const ID_TITLE: i32 = 300;
+const ID_VERSION: i32 = 301;
+const ID_TEXT: i32 = 302;
+const ID_COPY: i32 = 303;
+const ID_NOTE: i32 = 304;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub(crate) const VIEW: View = View {
+    class: w!("PhimMocAbout"),
+    title: w!("Giới thiệu – Phím Mộc"),
+    size: (620, 540),
+    icon: 1,
+    proc: wndproc,
+    build,
+    ready: |window| focus(window, ID_CLOSE),
+};
+
+const TEXT: &str = "\
+PHÍM MỘC LÀ GÌ
+Bộ gõ tiếng Việt cho Windows 10 và 11. \"Mộc\" là mộc mạc: gọn, nhẹ, không quảng cáo, không thu \
+thập dữ liệu. Tên cũng gợi tới những phím gỗ làm cẩn thận, gõ êm.
+
+Phím Mộc dùng Text Services Framework, cơ chế nhập liệu chính thức của Windows. Nó không theo dõi \
+bàn phím toàn máy, cũng không giả lập phím xoá lùi như các bộ gõ kiểu cũ, nên chữ ra đúng cả khi \
+gõ nhanh.
+
+TÍNH NĂNG
+• Kiểu gõ Telex, Telex đơn giản và VNI; đặt dấu kiểu mới (oà, uý) hoặc kiểu cũ (òa, úy).
+• Kiểm tra chính tả: từ tiếng Anh giữ nguyên phím đã gõ (windows, email, user).
+• Quay lại sửa từ vừa gõ: Vieet, dấu cách, xoá lùi, j → Việt.
+• Gõ tắt, nhập và xuất bảng gõ tắt cùng kiểu file với UniKey.
+• Mỗi ứng dụng nhớ riêng chế độ V hay E.
+• Hiểu công thức Excel: =if(, =max( giữ nguyên tên hàm.
+• Ô gõ nhanh (Ctrl+Alt+G) cho game và phần mềm không nhận bộ gõ.
+• Chuyển mã văn bản cũ: TCVN3 (.VnTime), VNI (VNI-Times), Unicode tổ hợp.
+• Ô mật khẩu: tự gõ thẳng, không bỏ dấu (tắt được trong cài đặt).
+
+CÁCH GÕ
+Dấu\tTelex\tVNI\tVí dụ
+sắc\ts\t1\tmas, ma1 → má
+huyền\tf\t2\tmaf, ma2 → mà
+hỏi\tr\t3\tmar, ma3 → mả
+ngã\tx\t4\tmax, ma4 → mã
+nặng\tj\t5\tmaj, ma5 → mạ
+bỏ dấu\tz\t0\tmasz, ma10 → ma
+â, ê, ô\taa, ee, oo\t6\tcaan, ca6n → cân
+ơ, ư\tow, uw, w\t7\ttuw, tu7 → tư
+ă\taw\t8\tawn, a8n → ăn
+đ\tdd\t9\tddi, d9i → đi
+
+Dấu gõ ngay sau nguyên âm hay ở cuối từ đều được: tieengs, tieesng → tiếng. Gõ lặp phím dấu để \
+lấy chữ thường: ass → as.
+
+PHÍM TẮT
+• Ctrl+Shift (bấm rồi thả) hoặc nút V/E trên thanh tác vụ: đổi tiếng Việt / tiếng Anh. Đổi được \
+trong cài đặt.
+• Chuột phải vào nút V/E: chọn kiểu gõ, chuyển mã, cài đặt.
+• Alt+Shift hoặc Win+Space: chuyển giữa Phím Mộc và bàn phím khác của Windows.
+
+QUYỀN RIÊNG TƯ
+Phím Mộc không kết nối mạng và không lưu chữ bạn gõ. Trên máy chỉ có cài đặt, bảng gõ tắt và tên \
+các ứng dụng bạn từng đổi V/E, nằm trong registry của tài khoản bạn (HKCU\\Software\\PhimMoc). Gỡ \
+Phím Mộc thì phần này cũng được xoá, trừ khi bạn chọn giữ lại.
+
+TÁC GIẢ VÀ GIẤY PHÉP
+Tác giả: Mai Mỹ Toàn.
+Mã nguồn mở, viết bằng Rust, theo giấy phép MIT hoặc Apache-2.0 tuỳ bạn chọn. Có dùng thư viện \
+windows-rs của Microsoft (MIT hoặc Apache-2.0).
+Phần mềm được cung cấp nguyên trạng, không kèm bảo hành.
+";
+
+/// Bản Windows, ví dụ "Windows 11 Pro 25H2 (26200.1234)".
+fn windows_version() -> String {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let text = |name| config::registry::get_string(HKEY_LOCAL_MACHINE, KEY, name);
+    let build = text("CurrentBuild").unwrap_or_else(|| "?".into());
+    let patch = config::registry::get_dword(HKEY_LOCAL_MACHINE, KEY, "UBR").unwrap_or(0);
+    let mut name = text("ProductName").unwrap_or_else(|| "Windows".into());
+    // Windows 11 vẫn ghi "Windows 10" ở đây.
+    if build.parse().is_ok_and(|b: u32| b >= 22000) {
+        name = name.replace("Windows 10", "Windows 11");
+    }
+    let release = text("DisplayVersion").unwrap_or_default();
+    format!("{name} {release} ({build}.{patch})")
+}
+
+/// Thông tin để kèm khi báo lỗi: chỉ phiên bản và cài đặt chung, không có gì riêng tư.
+fn report() -> String {
+    let method = match config::input_method() {
+        InputMethod::Telex => "Telex",
+        InputMethod::SimpleTelex => "Telex đơn giản",
+        InputMethod::Vni => "VNI",
+    };
+    let tone = match config::tone_style() {
+        ToneStyle::Old => "kiểu cũ",
+        ToneStyle::Modern => "kiểu mới",
+    };
+    let on = |on: bool| if on { "bật" } else { "tắt" };
+    format!(
+        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\n\
+         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\n",
+        windows_version(),
+        on(config::spell_check()),
+        config::toggle_key().name().unwrap_or("không dùng"),
+        on(!config::vietnamese_in_password()),
+        config::macros().iter().count(),
+    )
+}
+
+fn build(b: &Builder) -> Result<()> {
+    let tab = WS_TABSTOP.0;
+    let (button, label) = (w!("BUTTON"), w!("STATIC"));
+
+    let picture = b.add(label, "", SS_ICON | SS_CENTERIMAGE, -1, (16, 14, 64, 64))?;
+    let size = b.px(64);
+    unsafe {
+        let name = PCWSTR(std::ptr::without_provenance(1));
+        if let Ok(icon) = LoadImageW(Some(b.instance), name, IMAGE_ICON, size, size, LR_SHARED) {
+            send(picture, STM_SETICON, icon.0 as usize, 0);
+        }
+    }
+    let title = b.add(label, "Phím Mộc", 0, ID_TITLE, (96, 12, 500, 34))?;
+    let mut big = b.face;
+    big.lfHeight *= 2;
+    big.lfWeight = 600;
+    send(
+        title,
+        WM_SETFONT,
+        unsafe { CreateFontIndirectW(&big) }.0 as usize,
+        1,
+    );
+    let version =
+        format!("Bộ gõ tiếng Việt cho Windows. Phiên bản {VERSION}. Tác giả: Mai Mỹ Toàn");
+    b.add(label, &version, 0, ID_VERSION, (96, 52, 508, 20))?;
+
+    let style = (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32 | WS_VSCROLL.0 | tab;
+    let text = b.add(w!("EDIT"), "", style, ID_TEXT, (16, 92, 588, 380))?;
+    // Cột của bảng cách gõ, tính theo đơn vị hộp thoại (1/4 bề rộng chữ trung bình).
+    let stops = [44u32, 104, 140];
+    send(
+        text,
+        windows::Win32::UI::Controls::EM_SETTABSTOPS,
+        stops.len(),
+        stops.as_ptr() as isize,
+    );
+    set_text(text, &TEXT.replace('\n', "\r\n"));
+
+    b.add(
+        button,
+        "&Chép thông tin để báo lỗi",
+        tab,
+        ID_COPY,
+        (16, 494, 190, 28),
+    )?;
+    b.add(label, "", 0, ID_NOTE, (216, 499, 280, 18))?;
+    let close = BS_DEFPUSHBUTTON as u32 | tab;
+    b.add(button, "Đó&ng", close, ID_CLOSE, (514, 494, 90, 28))?;
+    Ok(())
+}
+
+const STM_SETICON: u32 = 0x0170;
+const SS_ICON: u32 = 0x3;
+const SS_CENTERIMAGE: u32 = 0x200;
+
+extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_COMMAND {
+        match ((w.0 & 0xffff) as i32, (w.0 >> 16) as u32) {
+            (ID_COPY, BN_CLICKED) => {
+                if convert::set_clipboard(window, &report()) {
+                    set_text(
+                        item(window, ID_NOTE),
+                        "Đã chép: phiên bản và cài đặt chung.",
+                    );
+                } else {
+                    warn(window, "Ứng dụng khác đang giữ khay nhớ tạm. Hãy thử lại.");
+                }
+            }
+            (ID_CLOSE, BN_CLICKED) => {
+                let _ = unsafe { DestroyWindow(window) };
+            }
+            _ => {}
+        }
+        return LRESULT(0);
+    }
+    crate::common_proc(window, msg, w, l)
+}
+
+#[cfg(test)]
+mod tests {
+    use phimmoc_engine::{InputMethod, Options, convert};
+
+    use super::*;
+
+    /// Mọi ví dụ trong phần "Cách gõ" phải đúng với bộ gõ thật.
+    #[test]
+    fn examples_match_the_engine() {
+        let mut checked = 0;
+        for line in TEXT.lines() {
+            let Some((keys, word)) = line.rsplit('\t').next().and_then(|e| e.split_once(" → "))
+            else {
+                continue;
+            };
+            if !line.contains('\t') {
+                continue;
+            }
+            for (keys, method) in keys.split(", ").zip([InputMethod::Telex, InputMethod::Vni]) {
+                let options = Options {
+                    input_method: method,
+                    ..Options::default()
+                };
+                assert_eq!(convert(keys, &options), word, "{keys}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 20);
+    }
+
+    #[test]
+    fn report_has_no_user_details() {
+        let text = report();
+        assert!(text.starts_with("Phím Mộc "));
+        assert!(!text.contains('\\'), "không có đường dẫn: {text}");
+    }
+}

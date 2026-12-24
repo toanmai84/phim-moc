@@ -1,0 +1,11 @@
+# Gộp luôn thư viện chạy Visual C++ vào DLL/EXE: Windows mới cài không có vcruntime140.dll,
+# thiếu nó thì mọi ứng dụng đều không nạp được bộ gõ.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Chừa một nửa số luồng (máy 16 luồng) cho người đang dùng máy.
+[build]
+jobs = 8

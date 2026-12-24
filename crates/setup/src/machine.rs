@@ -1,0 +1,297 @@
+//! Phần của máy (cần quyền Admin): file trong Program Files, đăng ký DLL, mục gỡ cài đặt.
+
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::core::{GUID, PCWSTR};
+
+use phimmoc_tsf::DISPLAY_NAME;
+
+use crate::{Result, VERSION, shortcut, wide};
+use phimmoc_config::registry::{delete_tree, get_string, set_dword, set_string};
+
+const DLL: &str = "phimmoc_tsf.dll";
+const SETUP: &str = "phimmoc-setup.exe";
+/// Cửa sổ cài đặt: nằm ở thư mục cha của hai DLL, bộ gõ tìm nó ở đó.
+const SETTINGS: &str = "phimmoc-settings.exe";
+const SETTINGS_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/settings.exe"));
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc";
+/// (thư mục con, nội dung DLL, thư mục hệ thống có regsvr32 cùng kiến trúc)
+const DLLS: [(&str, &[u8], &str); 2] = [
+    (
+        "x64",
+        include_bytes!(concat!(env!("OUT_DIR"), "/X64.dll")),
+        "System32",
+    ),
+    (
+        "x86",
+        include_bytes!(concat!(env!("OUT_DIR"), "/X86.dll")),
+        "SysWOW64",
+    ),
+];
+
+pub(crate) fn known_folder(id: &GUID) -> Result<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(|e| e.to_string())?;
+        let dir = p.to_string().map_err(|e| e.to_string());
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0.cast()));
+        Ok(PathBuf::from(dir?))
+    }
+}
+
+fn install_dir() -> Result<PathBuf> {
+    Ok(known_folder(&FOLDERID_ProgramFiles)?.join("PhimMoc"))
+}
+
+pub(crate) fn settings_path() -> Result<PathBuf> {
+    Ok(install_dir()?.join(SETTINGS))
+}
+
+/// Bản đang cài trên máy, theo mục gỡ cài đặt.
+pub(crate) fn installed_version() -> Option<String> {
+    get_string(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, "DisplayVersion")
+}
+
+/// Bản đang cài so với bộ cài này.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Age {
+    Older,
+    Same,
+    Newer,
+}
+
+pub(crate) fn compare(installed: &str, ours: &str) -> Age {
+    let numbers = |v: &str| -> Vec<u32> {
+        let core = v.split(['-', '+']).next().unwrap_or_default();
+        core.split('.').map(|p| p.parse().unwrap_or(0)).collect()
+    };
+    match numbers(installed).cmp(&numbers(ours)) {
+        std::cmp::Ordering::Less => Age::Older,
+        std::cmp::Ordering::Equal => Age::Same,
+        std::cmp::Ordering::Greater => Age::Newer,
+    }
+}
+
+fn windows_dir() -> PathBuf {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    PathBuf::from(String::from_utf16_lossy(buf.get(..n).unwrap_or_default()))
+}
+
+fn delete_at_reboot(path: &Path) {
+    let path = wide(path);
+    // Không hẹn được thì chỉ còn sót một file không ai dùng, không ảnh hưởng gì.
+    let _ = unsafe {
+        MoveFileExW(
+            PCWSTR(path.as_ptr()),
+            PCWSTR::null(),
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        )
+    };
+}
+
+fn stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// Phần mềm diệt virus hay mở file vừa ghi trong chốc lát, làm việc đổi tên bị từ chối: thử lại
+/// vài lần (tối đa khoảng 2 giây) rồi mới coi là lỗi.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut result = fs::rename(from, to);
+    for _ in 0..20 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        result = fs::rename(from, to);
+    }
+    result
+}
+
+/// Lấy file ra khỏi tên chính. Đang bị giữ thì đổi sang tên riêng và hẹn xoá.
+fn retire(path: &Path) -> Result<()> {
+    if !path.exists() || fs::remove_file(path).is_ok() {
+        return Ok(());
+    }
+    let aside = path.with_extension(format!("old-{}", stamp()));
+    rename(path, &aside).map_err(|e| format!("Không thay được file {}: {e}", path.display()))?;
+    delete_at_reboot(&aside);
+    Ok(())
+}
+
+/// Dọn các file `*.old-*` từ những lần trước mà giờ không còn ứng dụng nào giữ.
+fn sweep(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|e| e.to_string_lossy().starts_with("old-"))
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Ghi file mới với tên tạm rồi mới đổi sang tên chính: không bao giờ có file dở dang.
+fn place(path: &Path, bytes: &[u8]) -> Result<()> {
+    let fail = |e: std::io::Error| format!("Không ghi được file {}: {e}", path.display());
+    let fresh = path.with_extension("new");
+    fs::write(&fresh, bytes).map_err(fail)?;
+    retire(path)?;
+    rename(&fresh, path).map_err(fail)
+}
+
+fn regsvr32(system: &str, dll: &Path, remove: bool) -> Result<()> {
+    let mut cmd = Command::new(windows_dir().join(system).join("regsvr32.exe"));
+    cmd.arg("/s");
+    if remove {
+        cmd.arg("/u");
+    }
+    let status = cmd
+        .arg(dll)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status()
+        .map_err(|e| format!("Không chạy được regsvr32: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows không đăng ký được {} (mã {}).",
+            dll.display(),
+            status.code().unwrap_or(-1)
+        ))
+    }
+}
+
+pub(crate) fn install() -> Result<()> {
+    if SETTINGS_BYTES.is_empty() || DLLS.iter().any(|(_, bytes, _)| bytes.is_empty()) {
+        return Err("Bộ cài này được build thiếu file (dùng scripts\\build-setup.ps1).".into());
+    }
+    let dir = install_dir()?;
+    for (arch, bytes, _) in DLLS {
+        let sub = dir.join(arch);
+        fs::create_dir_all(&sub)
+            .map_err(|e| format!("Không tạo được thư mục {}: {e}", sub.display()))?;
+        sweep(&sub);
+        place(&sub.join(DLL), bytes)?;
+    }
+    for (arch, _, system) in DLLS {
+        regsvr32(system, &dir.join(arch).join(DLL), false)?;
+    }
+
+    let setup = dir.join(SETUP);
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me_bytes = fs::read(&me).map_err(|e| e.to_string())?;
+    sweep(&dir);
+    place(&dir.join(SETTINGS), SETTINGS_BYTES)?;
+    if !same_file(&me, &setup) {
+        place(&setup, &me_bytes)?;
+    }
+    shortcut::add(&dir.join(SETTINGS))?;
+    let root = HKEY_LOCAL_MACHINE;
+    let quoted = format!("\"{}\"", setup.display());
+    set_string(root, UNINSTALL_KEY, "DisplayName", DISPLAY_NAME)?;
+    set_string(root, UNINSTALL_KEY, "DisplayVersion", VERSION)?;
+    set_string(
+        root,
+        UNINSTALL_KEY,
+        "DisplayIcon",
+        &format!("{},0", setup.display()),
+    )?;
+    set_string(root, UNINSTALL_KEY, "Publisher", "Mai Mỹ Toàn")?;
+    set_string(
+        root,
+        UNINSTALL_KEY,
+        "InstallLocation",
+        &dir.to_string_lossy(),
+    )?;
+    set_string(
+        root,
+        UNINSTALL_KEY,
+        "UninstallString",
+        &format!("{quoted} --uninstall"),
+    )?;
+    set_string(
+        root,
+        UNINSTALL_KEY,
+        "QuietUninstallString",
+        &format!("{quoted} --uninstall --silent"),
+    )?;
+    set_dword(root, UNINSTALL_KEY, "NoModify", 1)?;
+    set_dword(root, UNINSTALL_KEY, "NoRepair", 1)?;
+    let dlls: usize = DLLS.iter().map(|(_, b, _)| b.len()).sum();
+    let size = dlls + SETTINGS_BYTES.len() + me_bytes.len();
+    set_dword(root, UNINSTALL_KEY, "EstimatedSize", (size / 1024) as u32)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Gỡ từng phần, phần nào lỗi thì vẫn làm tiếp phần sau; báo lỗi đầu tiên.
+pub(crate) fn uninstall() -> Result<()> {
+    let dir = install_dir()?;
+    let mut result = Ok(());
+    for (arch, _, system) in DLLS {
+        let sub = dir.join(arch);
+        let dll = sub.join(DLL);
+        if dll.exists() {
+            result = result.and(regsvr32(system, &dll, true));
+        }
+        result = result.and(retire(&dll));
+        sweep(&sub);
+        if fs::remove_dir(&sub).is_err() && sub.exists() {
+            delete_at_reboot(&sub);
+        }
+    }
+    result = result.and(shortcut::remove());
+    result = result.and(retire(&dir.join(SETTINGS)));
+    // Chính chương trình này thường đang chạy từ đây: đổi tên và hẹn xoá.
+    result = result.and(retire(&dir.join(SETUP)));
+    if fs::remove_dir(&dir).is_err() && dir.exists() {
+        delete_at_reboot(&dir);
+    }
+    result.and(delete_tree(HKEY_LOCAL_MACHINE, UNINSTALL_KEY))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_held_for_a_moment_is_still_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("phimmoc-test-{}", std::process::id()));
+        assert!(fs::create_dir_all(&dir).is_ok());
+        let path = dir.join("a.dll");
+        assert!(fs::write(&path, b"cu").is_ok());
+        // Không cho ai đổi tên hay xoá, như phần mềm diệt virus đang quét.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&path);
+        assert!(held.is_ok());
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(place(&path, b"moi"), Ok(()));
+        assert!(scan.join().is_ok());
+        assert_eq!(fs::read(&path).ok().as_deref(), Some(&b"moi"[..]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn versions_compare_by_number_not_by_text() {
+        assert_eq!(compare("0.2.0", "0.10.0"), Age::Older);
+        assert_eq!(compare("0.2.0", "0.2.0"), Age::Same);
+        assert_eq!(compare("1.0.0", "0.9.9"), Age::Newer);
+    }
+}

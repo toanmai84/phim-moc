@@ -1,0 +1,242 @@
+﻿# Chạy BÊN TRONG Windows Sandbox (do sandbox.ps1 gọi): cài, gõ thử, nâng cấp, gỡ trên Windows
+# sạch. Không chạy trên máy thật.
+$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+if ($env:USERNAME -ne 'WDAGUtilityAccount') { Write-Host 'Chỉ chạy trong Windows Sandbox.'; exit 2 }
+$out = 'C:\phimmoc-out'; $in = 'C:\phimmoc-in'
+$failed = 0
+function Log([string]$s) { Add-Content -Path "$out\log.txt" -Value $s -Encoding utf8 }
+function Check([string]$name, [bool]$ok, [string]$more = '') {
+    if ($ok) { Log "  đúng: $name $more" } else { Log "  SAI : $name $more"; $script:failed++ }
+}
+Add-Type -Namespace P -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowW(string c, string t); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, System.IntPtr e); [DllImport("user32.dll")] public static extern System.IntPtr GetKeyboardLayout(uint t); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);'
+[void][P.U]::SetProcessDPIAware()
+$clsid = '{470C6CE7-9E50-4E89-95AB-87CB722CA34A}'
+$dir = 'C:\Program Files\PhimMoc'
+$un = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc'
+function Hotkey { (Get-ItemProperty 'HKCU:\Keyboard Layout\Toggle' -ErrorAction SilentlyContinue).'Layout Hotkey' }
+function ViDefault { "$((Get-ItemProperty 'HKCU:\Software\Microsoft\CTF\Assemblies\0x0000042a\{34745C63-B2F0-4784-8B67-5E12C8701A31}' -ErrorAction SilentlyContinue).Default)" }
+function Langs { (Get-WinUserLanguageList | ForEach-Object { "$($_.LanguageTag)=$($_.InputMethodTips -join ',')" }) -join '; ' }
+function Setup([string]$a) { $p = Start-Process $script:setup -ArgumentList "$a --silent" -PassThru -Wait; $p.ExitCode }
+# File .old-*: DLL cũ còn bị ứng dụng giữ. Tên chính không bao giờ được hẹn xoá.
+function Pending { @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ -match 'PhimMoc' }) }
+function Typing([string]$name, [string]$arch = 'x64', [int]$cases = 5) {
+    # Windows vừa khởi động hay mở cửa sổ của nó giữa chừng: chỉ khi đó mới thử lại, một lần.
+    foreach ($try in 1, 2) {
+        $r = @(& "$in\e2e-$arch.exe" $cases 2>&1 | ForEach-Object { "$_" })
+        $ok = $LASTEXITCODE -eq 0
+        $thief = @($r -match 'cướp tiền cảnh')
+        if ($ok -or -not $thief) { break }
+        Log "  ($name lần $try`: $($thief[0].Trim()))"
+    }
+    Check $name $ok $r[-1]
+    if (-not $ok) { $r | Select-Object -First 20 | ForEach-Object { Log "      $_" } }
+}
+function Lang([IntPtr]$h) { $id = 0; $t = [P.U]::GetWindowThreadProcessId($h, [ref]$id); '{0:x8}' -f ([P.U]::GetKeyboardLayout($t).ToInt64() -band 0xffffffffL) }
+# Bấm rồi thả một tổ hợp hai phím (mã phím, mã quét), như tay người.
+function Chord($a, $b) {
+    foreach ($k in @($a, 0), @($b, 0), @($b, 2), @($a, 2)) { [P.U]::keybd_event($k[0][0], $k[0][1], $k[1], [IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
+    Start-Sleep -Milliseconds 700
+}
+# Rỗng nếu cửa sổ đang ở tiền cảnh, không thì tên cửa sổ đang chiếm chỗ.
+function Front([IntPtr]$h) {
+    $f = [P.U]::GetForegroundWindow(); if ($f -eq $h) { return '' }
+    $c = New-Object Text.StringBuilder 100; $t = New-Object Text.StringBuilder 100
+    [void][P.U]::GetClassNameW($f, $c, 100); [void][P.U]::GetWindowTextW($f, $t, 100); "(tiền cảnh: $c '$t')"
+}
+function Shot([string]$name) {
+    # Ảnh màn hình Sandbox (không phải máy thật) để xem khi có lỗi.
+    Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+    $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+    [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$out\$name.png")
+}
+# Bấm nút $id của bộ cài khi trang có tiêu đề $head đã hiện (thông điệp TDM_* của TaskDialog).
+function Press([Diagnostics.Process]$p, [string]$head, [int]$id) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    if (-not ('P.T' -as [type])) { Add-Type -Namespace P -Name T -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);' }
+    for ($i = 0; $i -lt 160; $i++) {
+        Start-Sleep -Milliseconds 250; $p.Refresh()
+        if ($p.HasExited) { return $false }; if ($p.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        $w = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+        $names = @($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+        if (-not ($names -like "$head*")) { continue }
+        Start-Sleep -Milliseconds 300
+        return [P.T]::PostMessageW($p.MainWindowHandle, 0x466, [IntPtr]$id, [IntPtr]::Zero)
+    }
+    $false
+}
+function StartMenu { @(Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs' -Filter '*Phím Mộc.lnk').Count }
+function AltShift { Chord @(0xA4, 0x38) @(0xA0, 0x2A) }
+
+try {
+    $script:setup = "$in\phimmoc-setup.exe"
+    Log "Windows $([Environment]::OSVersion.Version); vcruntime140 có sẵn: $(Test-Path C:\Windows\System32\vcruntime140.dll)"
+    $langs0 = Langs; $hot0 = Hotkey
+    Log "Trước: $langs0 | phím nóng '$hot0'"
+
+    # Thêm ngôn ngữ mới thì Windows hiện thông báo và thông báo đó giành tiền cảnh: tắt đi.
+    $push = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+    New-Item $push -Force | Out-Null; Set-ItemProperty $push ToastEnabled 0 -Type DWord
+    Log '== Cài'
+    # Lần đầu cài bằng giao diện như người dùng; các lần sau cài lặng lẽ (--silent).
+    $gui = Start-Process $setup -PassThru; Start-Sleep 2; Shot 'cai-1'
+    if (-not (Press $gui 'Phím Mộc 0' 101)) { throw 'không bấm được nút Cài đặt' }
+    Check 'tới trang cài xong' (Press $gui 'Đã cài xong' 104); Shot 'cai-2'
+    [void]$gui.WaitForExit(10000); Check 'bộ cài thoát mã 0' ($gui.HasExited -and $gui.ExitCode -eq 0)
+    for ($i = 0; $i -lt 20 -and -not ($s = Get-Process phimmoc-settings -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+    Check 'nút Mở cài đặt mở đúng cửa sổ' ([bool]$s); Start-Sleep 1; $s | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(3000) }
+    foreach ($f in "$in\phimmoc-setup.exe", "$dir\phimmoc-setup.exe", "$dir\phimmoc-settings.exe", "$dir\x64\phimmoc_tsf.dll", "$dir\x86\phimmoc_tsf.dll") {
+        $sig = Get-AuthenticodeSignature $f; Check "chữ ký số $(Split-Path $f -Leaf)" ($sig.SignerCertificate -and $sig.Status -notin 'NotSigned', 'HashMismatch') "$($sig.Status) $($sig.SignerCertificate.Subject)"
+    }
+    Check 'hai mục trong menu Start' ((StartMenu) -eq 2)
+    Chord @(0x5B, 0x5B) @(0x5B, 0x5B); Start-Sleep 2; Shot 'menu-start'; Chord @(0x5B, 0x5B) @(0x5B, 0x5B)
+    foreach ($a in 'x64', 'x86') { Check "DLL $a" (Test-Path "$dir\$a\phimmoc_tsf.dll") }
+    Check 'cửa sổ cài đặt' (Test-Path "$dir\phimmoc-settings.exe")
+    Check 'mục gỡ cài đặt' ((Get-ItemProperty $un -ErrorAction SilentlyContinue).DisplayName -eq 'Phím Mộc')
+    Check 'ứng dụng Store đọc được DLL' ((icacls "$dir\x64\phimmoc_tsf.dll" | Out-String) -match 'APPLICATION PACKAGES')
+    Check 'phím nóng Ctrl+Shift đã tắt' ((Hotkey) -eq '3')
+    $l = Langs; Check 'có Phím Mộc trong danh sách bàn phím' ($l -match $clsid) $l
+
+    Check 'không khai biểu tượng bộ gõ (tránh hai chữ V cạnh nhau trên khay)' (-not (Get-ChildItem "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile" -Recurse | Get-ItemProperty).IconFile)
+
+    Log '== Gõ qua TSF'
+    if (-not (Test-Path "$in\nhanh.txt")) { foreach ($a in 'x64', 'x86') { Typing "e2e $a" $a 100 } }
+
+    Log '== Cửa sổ cài đặt, kèm sửa bàn phím bị gỡ và phím nóng bị bật lại'
+    $list = Get-WinUserLanguageList; foreach ($x in $list) { [void]$x.InputMethodTips.RemoveAll([Predicate[string]] { param($t) $t -match $clsid }) }
+    Set-WinUserLanguageList $list -Force; Remove-ItemProperty 'HKCU:\Keyboard Layout\Toggle' 'Layout Hotkey' -ErrorAction SilentlyContinue
+    Check 'đã gỡ khỏi danh sách để thử' ((Langs) -notmatch $clsid) (Langs)
+    $r = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$in\settings-ui.ps1" -Exe "$dir\phimmoc-settings.exe" -Clipboard -Repair 2>&1 | ForEach-Object { "$_" })
+    Check 'thêm, sửa, xoá, lưu' ($LASTEXITCODE -eq 0) $r[-1]
+    Check 'nút Kiểm tra bộ gõ đã sửa được' ((Langs) -match $clsid -and (Hotkey) -eq '3') "$(Langs) | phím nóng '$(Hotkey)'"
+    if ($r[-1] -notmatch 'ĐỀU ĐÚNG') { $r | ForEach-Object { Log "      $_" } }
+    New-Item 'HKCU:\Software\PhimMoc\Macros' -Force | Out-Null
+    Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' vn 'Việt Nam'
+
+    Log '== Ô gõ nhanh, mở bằng phím nóng Ctrl+Alt+G'
+    $r = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$in\quick-ui.ps1" -Exe "$dir\phimmoc-settings.exe" -E2e "$in\e2e-x64.exe" -Hotkey 2>&1 | ForEach-Object { "$_" })
+    Check 'gõ, gửi, trả lại bàn phím' ($LASTEXITCODE -eq 0) $r[-1]
+    if ($r[-1] -notmatch 'ĐỀU ĐÚNG') { $r | ForEach-Object { Log "      $_" }; Shot 'go-nhanh' }
+
+    # Sandbox không có Notepad: dùng ô nhập Win32 cổ điển (EDIT) trong một tiến trình riêng.
+    Log '== Gõ phím thật vào ô nhập cổ điển'
+    # Mở ô sau trong khi ô trước còn đó: đóng ô trước thì màn hình nền giành tiền cảnh.
+    $edits = @(); $h = [IntPtr]::Zero
+    foreach ($a in 'x86', 'x64') {
+    $before = $h
+    $si = New-Object Diagnostics.ProcessStartInfo "$in\e2e-$a.exe", "host-edit `"$env:TEMP\edit.txt`""
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $edits += [Diagnostics.Process]::Start($si)
+    for ($i = 0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 500
+        $h = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEdit')
+        if ($h -ne [IntPtr]::Zero -and $h -ne $before) { break }
+    }
+    if ($h -ne [IntPtr]::Zero) {
+        & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 40 keep | Out-Null
+        # Cài xong, Alt+Shift phải qua lại được giữa tiếng Anh và Phím Mộc.
+        if ($a -eq 'x86') {
+            $seen = @(Lang $h); foreach ($i in 1..6) { AltShift; $seen += (Lang $h) + (Front $h) }
+            $bad = @(1..6 | Where-Object { $seen[$_] -eq $seen[$_ - 1] })
+            Check 'Alt+Shift đổi ngôn ngữ qua lại' ($bad.Count -eq 0) ($seen -join ' -> ')
+            if ($bad) { Shot 'alt-shift' }
+        }
+        for ($i = 0; $i -lt 6 -and (Lang $h) -ne '0409042a'; $i++) {
+            & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null; AltShift
+        }
+        Check "$a`: ô nhập đang dùng Phím Mộc" ((Lang $h) -eq '0409042a'); Shot "khay-$a"
+        foreach ($gap in $(if ($a -eq 'x86') { 40, 8 } else { 8 })) { foreach ($c in @('Vieejt Nam ', 'Việt Nam '), @('chaof ⇄hello⇄ banj ', 'chào hello bạn '), @('dduwowngf, ', 'đường, '), @('mootj⏎hai ', "một`r`nhai "), @('quas←ddi ', 'quđi á'), @('chaofⒶbajn ', 'bạn '), @('xin chaof⇦bajn ', 'xin bạn '), @('nawm 2026 ', 'năm 2026 '), @('VN vn, vn⏎a.vn ', "VIỆT NAM Việt Nam, Việt Nam`r`na.vn "), @('Ddi ddaau? ', 'Đi đâu? ')) {
+            & "$in\e2e-x64.exe" type-window "hwnd:$h" ('⌦' + $c[0]) $gap keep | Out-Null
+            Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText("$env:TEMP\edit.txt")
+            Check "$a $gap ms: $($c[0])" ($got -ceq $c[1]) "-> '$got' $(Front $h)"
+            if ($got -cne $c[1]) { Log "      $((Get-Content "$env:TEMP\edit.txt.log" -Raw) -replace '^.*KEYDOWN\(2e,1\)', '')" }
+        } }
+    } else { Check 'mở được ô nhập' $false }
+    }
+
+    Log '== Ô mật khẩu: giữ nguyên phím gõ'
+    foreach ($kind in 'password', 'scope') {
+        $file = "$env:TEMP\$kind.txt"
+        $si = New-Object Diagnostics.ProcessStartInfo "$in\e2e-x64.exe", "host-edit `"$file`" $kind"
+        $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+        $edits += [Diagnostics.Process]::Start($si); Start-Sleep 2
+        $h = [P.U]::FindWindowW('PhimMocEditHost', "PhimMocEdit$kind")
+        & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null
+        for ($i = 0; $i -lt 3 -and (Lang $h) -ne '0409042a'; $i++) { AltShift }
+        $said = & "$in\e2e-x64.exe" type-window "hwnd:$h" 'Vieejtddaaus1 ' 20 keep
+        Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText($file)
+        Check "ô $kind" ($got -ceq 'Vieejtddaaus1 ' -and (Lang $h) -eq '0409042a') "-> '$got' $(Lang $h) $(Front $h) hwnd=$h $said"
+    }
+    Log '== Cài đè lúc ứng dụng đang giữ DLL'
+    Check 'cài đè thoát mã 0' ((Setup '--install') -eq 0)
+    foreach ($a in 'x64', 'x86') { Check "DLL $a còn nguyên" (Test-Path "$dir\$a\phimmoc_tsf.dll") }
+    $p = Pending; Check 'không hẹn xoá nhầm file chính' (-not ($p -match 'phimmoc_tsf\.dll$|phimmoc-setup\.exe$')) "(hẹn: $($p.Count))"
+    # Ô nhập đang giữ tiền cảnh: đóng nó thì TSF mới đưa phím cho chương trình thử.
+    foreach ($e in $edits) { [void]$e.CloseMainWindow(); [void]$e.WaitForExit(5000) }; Start-Sleep 1
+    Typing 'gõ sau khi cài đè'
+
+    Log '== Bấm Gỡ sạch nhưng không xin được quyền quản trị: mọi thứ phải còn nguyên'
+    # Chạy với quyền thường, rồi giấu file để bước xin quyền chắc chắn hỏng (như bấm No ở UAC).
+    Set-Content C:\go.cmd "@start `"`" `"$dir\phimmoc-setup.exe`" --uninstall" -Encoding ascii
+    $r = @(runas.exe /trustlevel:0x20000 C:\go.cmd 2>&1) -join ' '
+    for ($i = 0; $i -lt 40 -and -not ($gui = Get-Process phimmoc-setup -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not $gui) { throw "không mở được bộ gỡ bằng quyền thường: $r" }
+    Rename-Item "$dir\phimmoc-setup.exe" 'giau.exe'
+    Check 'bấm Gỡ sạch' (Press $gui 'Gỡ Phím Mộc khỏi máy' 103)
+    Start-Sleep 5; Shot 'khong-quyen'
+    Check 'bộ gỡ chưa thoát, đang báo lỗi' (-not $gui.HasExited)
+    $gui | Stop-Process -Force; Start-Sleep 1; Rename-Item "$dir\giau.exe" 'phimmoc-setup.exe'
+    Check 'còn nguyên gõ tắt' ((Get-ItemProperty 'HKCU:\Software\PhimMoc\Macros' -ErrorAction SilentlyContinue).vn -eq 'Việt Nam')
+    Check 'còn nguyên bàn phím, phím nóng, đăng ký' ((Langs) -match $clsid -and (Hotkey) -eq '3' -and (Test-Path $un)) "$(Langs) | '$(Hotkey)'"
+
+    Log '== Gỡ bằng giao diện, giữ lại gõ tắt, rồi cài lại'
+    $script:setup = "$dir\phimmoc-setup.exe"
+    $gui = Start-Process $setup '--uninstall' -PassThru
+    Check 'bấm Gỡ, giữ lại gõ tắt' (Press $gui 'Gỡ Phím Mộc khỏi máy' 105)
+    Check 'gỡ xong thì đóng được' (Press $gui 'Đã gỡ' 8); [void]$gui.WaitForExit(5000)
+    Check 'gỡ rồi vẫn còn gõ tắt' ((Get-ItemProperty 'HKCU:\Software\PhimMoc\Macros' -ErrorAction SilentlyContinue).vn -eq 'Việt Nam')
+    Check 'gỡ rồi hết đăng ký, phím nóng như cũ' (-not (Test-Path $un) -and (Hotkey) -eq $hot0)
+    $script:setup = "$in\phimmoc-setup.exe"; Check 'cài lại' ((Setup '--install') -eq 0)
+
+    Log '== Gỡ bằng chương trình trong Program Files'
+    $script:setup = "$dir\phimmoc-setup.exe"
+    Check 'mục trong menu Start không bị nhân đôi' ((StartMenu) -eq 2)
+    Check 'gỡ thoát mã 0' ((Setup '--uninstall') -eq 0)
+    Check 'hết mục gỡ cài đặt' (-not (Test-Path $un))
+    Check 'hết đăng ký COM' (-not ((Test-Path "Registry::HKLM\SOFTWARE\Classes\CLSID\$clsid") -or (Test-Path "Registry::HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\$clsid")))
+    Check 'hết đăng ký TSF' (-not (Test-Path "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid")) ((Get-ChildItem "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid" -Recurse -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join ', ')
+    Check 'hết mục trong menu Start' ((StartMenu) -eq 0)
+    Check 'hết cài đặt' (-not (Test-Path 'HKCU:\Software\PhimMoc'))
+    Check 'phím nóng trả lại như cũ' ((Hotkey) -eq $hot0) "'$(Hotkey)'"
+    $l = Langs; Check 'hết Phím Mộc trong danh sách bàn phím' ($l -notmatch $clsid) $l
+    Check 'Tiếng Việt không còn mặc định là Phím Mộc' ((ViDefault) -ne $clsid) (ViDefault)
+    $left = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    Check 'chỉ còn file cũ chờ xoá' (-not ($left -notmatch '\.old-')) ($left -join ', ')
+
+    Log '== Cài lại ngay sau khi gỡ (chưa khởi động lại), máy đã có sẵn Tiếng Việt với bàn phím khác'
+    $list = Get-WinUserLanguageList; $list.Add('vi'); Set-WinUserLanguageList $list -Force; Start-Sleep 1
+    Log "      $(Langs) | mặc định của Tiếng Việt: '$(ViDefault)'"
+    $script:setup = "$in\phimmoc-setup.exe"
+    Check 'cài lại thoát mã 0' ((Setup '--install') -eq 0)
+    Check 'không hẹn xoá nhầm file chính' (-not ((Pending) -match 'phimmoc_tsf\.dll$|phimmoc-setup\.exe$'))
+    Check 'Phím Mộc là mặc định của Tiếng Việt' ((ViDefault) -eq $clsid) "$(ViDefault) | $(Langs)"
+    New-Item 'HKCU:\Software\PhimMoc\Macros' -Force | Out-Null
+    Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' vn 'Việt Nam'
+    $file = "$env:TEMP\cai-lai.txt"
+    $si = New-Object Diagnostics.ProcessStartInfo "$in\e2e-x64.exe", "host-edit `"$file`" lai"
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $last = [Diagnostics.Process]::Start($si); Start-Sleep 2
+    $h = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEditlai')
+    & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null
+    for ($i = 0; $i -lt 3 -and (Lang $h) -notlike '*042a'; $i++) { AltShift }
+    & "$in\e2e-x64.exe" type-window "hwnd:$h" 'vn Vieejt ' 20 keep | Out-Null
+    Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText($file)
+    # Gõ tắt chỉ Phím Mộc mới có: Telex sẵn của Windows cũng gõ ra được "Việt".
+    Check 'gõ phím thật sau khi cài lại' ($got -ceq 'Việt Nam Việt ') "-> '$got' $(Lang $h) $(Front $h)"
+    [void]$last.CloseMainWindow(); [void]$last.WaitForExit(5000); Start-Sleep 1
+    Typing 'gõ sau khi cài lại'
+} catch { Log "LỖI: $_ $($_.ScriptStackTrace)"; $failed++ }
+if ($failed) { Log "THẤT BẠI: $failed mục sai" } else { Log 'SANDBOX ĐỀU ĐÚNG ✔' }
+Set-Content "$out\done.txt" $failed
+Start-Sleep 2
+if (-not (Test-Path "$in\giu-mo.txt")) { shutdown.exe /s /t 0 }

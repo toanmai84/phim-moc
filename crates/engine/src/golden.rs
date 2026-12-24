@@ -1,0 +1,204 @@
+//! Test vàng: mọi âm tiết hợp lệ (phụ âm đầu × vần × phụ âm cuối × thanh) phải gõ ra
+//! đúng bằng Telex và VNI, với dấu thanh đặt ở cuối từ hoặc ngay sau vần, chữ thường
+//! và viết hoa chữ đầu.
+
+use crate::syllable::{self, FINALS, INITIALS, Letter, Mark, Tone, Word};
+use crate::{InputMethod, Options, ToneStyle, convert};
+
+const TONES: [Tone; 6] = [
+    Tone::None,
+    Tone::Grave,
+    Tone::Acute,
+    Tone::Hook,
+    Tone::Tilde,
+    Tone::Dot,
+];
+
+/// Giới hạn đã biết, giống các bộ gõ khác: Telex "oo" luôn thành "ô",
+/// còn "uo" + dấu móc chỉ thành "uơ" sau h, kh, th.
+fn is_typable(initial: &str, nucleus: &str) -> bool {
+    match nucleus {
+        "oo" => false,
+        "uơ" => matches!(initial, "h" | "kh" | "th"),
+        _ => true,
+    }
+}
+
+fn letters_of(s: &str) -> Vec<Letter> {
+    s.chars()
+        .map(|c| {
+            let (base, mark) = if c == 'đ' {
+                ('d', Mark::Stroke)
+            } else {
+                syllable::decompose(c)
+            };
+            Letter {
+                base,
+                upper: false,
+                mark,
+                from_w: false,
+                paired: false,
+            }
+        })
+        .collect()
+}
+
+fn mark_key(mark: Mark, base: char, method: InputMethod) -> Option<char> {
+    let vni = method == InputMethod::Vni;
+    match mark {
+        Mark::None => None,
+        Mark::Hat => Some(if vni { '6' } else { base }),
+        Mark::Breve => Some(if vni { '8' } else { 'w' }),
+        Mark::Horn => Some(if vni { '7' } else { 'w' }),
+        Mark::Stroke => Some(if vni { '9' } else { 'd' }),
+    }
+}
+
+fn tone_key(tone: Tone, method: InputMethod) -> Option<char> {
+    let vni = method == InputMethod::Vni;
+    let (telex, vni_key) = match tone {
+        Tone::None => return None,
+        Tone::Grave => ('f', '2'),
+        Tone::Acute => ('s', '1'),
+        Tone::Hook => ('r', '3'),
+        Tone::Tilde => ('x', '4'),
+        Tone::Dot => ('j', '5'),
+    };
+    Some(if vni { vni_key } else { telex })
+}
+
+fn push_letter(keys: &mut String, l: &Letter, method: InputMethod) {
+    keys.push(if l.upper {
+        l.base.to_ascii_uppercase()
+    } else {
+        l.base
+    });
+    keys.extend(mark_key(l.mark, l.base, method));
+}
+
+/// Chuỗi phím gõ ra `word`. `tone_after_nucleus`: gõ dấu thanh ngay sau vần.
+fn keys_for(
+    word: &Word,
+    nucleus_end: usize,
+    method: InputMethod,
+    tone_after_nucleus: bool,
+) -> String {
+    let mut keys = String::new();
+    for (i, l) in word.letters.iter().enumerate() {
+        if tone_after_nucleus && i == nucleus_end {
+            keys.extend(tone_key(word.tone, method));
+        }
+        push_letter(&mut keys, l, method);
+    }
+    if !tone_after_nucleus || nucleus_end == word.letters.len() {
+        keys.extend(tone_key(word.tone, method));
+    }
+    keys
+}
+
+fn all_syllables() -> Vec<(Word, usize)> {
+    let mut out = Vec::new();
+    let initials = std::iter::once("").chain(INITIALS.iter().copied());
+    for initial in initials {
+        for (nucleus, allows_final) in syllable::rimes(initial) {
+            if !is_typable(initial, nucleus) {
+                continue;
+            }
+            let finals = std::iter::once("").chain(FINALS.iter().copied().filter(|_| allows_final));
+            for fin in finals {
+                for tone in TONES {
+                    let mut letters = letters_of(initial);
+                    letters.extend(letters_of(nucleus));
+                    letters.extend(letters_of(fin));
+                    let word = Word { letters, tone };
+                    // Bỏ tổ hợp bị tách khác ý định (ví dụ "g" + "ia" thực ra là "gi" + "a").
+                    let start = initial.chars().count();
+                    let end = start + nucleus.chars().count();
+                    if syllable::split(&word.letters) != (start, end) || !syllable::is_valid(&word)
+                    {
+                        continue;
+                    }
+                    out.push((word, end));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_valid_syllable_is_typable() {
+    let syllables = all_syllables();
+    assert!(
+        syllables.len() > 10_000,
+        "chỉ sinh được {} âm tiết",
+        syllables.len()
+    );
+
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    for method in [InputMethod::Telex, InputMethod::Vni] {
+        for style in [ToneStyle::Modern, ToneStyle::Old] {
+            let options = Options {
+                input_method: method,
+                tone_style: style,
+                ..Options::default()
+            };
+            for (word, nucleus_end) in &syllables {
+                for capitalize in [false, true] {
+                    let mut word = word.clone();
+                    if let Some(first) = word.letters.first_mut() {
+                        first.upper = capitalize;
+                    }
+                    let expected = syllable::render(&word, style);
+                    for tone_after_nucleus in [false, true] {
+                        let keys = keys_for(&word, *nucleus_end, method, tone_after_nucleus);
+                        let got = convert(&keys, &options);
+                        checked += 1;
+                        if got != expected && failures.len() < 40 {
+                            failures.push(format!(
+                                "{method:?}/{style:?}: {keys} → {got} (cần {expected})"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "đã thử {checked} ca, lỗi:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Xoá lùi trong mọi âm tiết: mất đúng chữ cuối, các chữ còn lại và dấu thanh giữ nguyên
+/// (dấu thanh chỉ được đổi chỗ theo kiểu đặt dấu).
+#[test]
+fn backspace_keeps_the_rest_of_every_syllable() {
+    let mut failures = Vec::new();
+    for method in [InputMethod::Telex, InputMethod::Vni] {
+        for style in [ToneStyle::Modern, ToneStyle::Old] {
+            let mut engine = crate::Engine::new(Options {
+                input_method: method,
+                tone_style: style,
+                ..Options::default()
+            });
+            for (word, nucleus_end) in &all_syllables() {
+                engine.reset();
+                let keys = keys_for(word, *nucleus_end, method, false);
+                keys.chars().for_each(|k| drop(engine.push_key(k)));
+                let mut want = engine.current_word().to_owned();
+                want.pop();
+                engine.backspace();
+                let got = engine.current_word();
+                if syllable::fold_tone(got) != syllable::fold_tone(&want) {
+                    failures.push(format!("{method:?}/{style:?}: {keys} → {got} (cần {want})"));
+                }
+            }
+        }
+    }
+    let count = failures.len();
+    failures.truncate(40);
+    assert!(failures.is_empty(), "{count} lỗi:\n{}", failures.join("\n"));
+}

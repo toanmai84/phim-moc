@@ -1,0 +1,109 @@
+# <img src="assets/phimmoc.png" width="40" alt=""> Phím Mộc
+
+Bộ gõ tiếng Việt cho Windows, viết bằng Rust, dựa trên **Text Services Framework (TSF)**.
+
+Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "Mộc" là mộc mạc: gọn, nhẹ, không quảng cáo, không thu thập dữ liệu. Nó cũng gợi tới những phím gỗ làm cẩn thận, gõ êm.
+
+**Tác giả:** Mai Mỹ Toàn. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
+
+> Trạng thái: **bản thử 0.2.2**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+
+## Cài đặt
+
+Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Muốn tự build thì dùng `.\scripts\build-setup.ps1`, file nằm ở `dist\phimmoc-setup.exe`. Bộ cài là một file duy nhất, không cần thư viện nào khác. Nó làm các việc sau:
+
+- Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
+- Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
+- Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
+- Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
+
+Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
+
+Chạy không hỏi: `phimmoc-setup.exe --install --silent` hoặc `--uninstall --silent` (mã thoát 0 là xong); thêm `--keep-settings` khi gỡ để giữ cài đặt.
+
+Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
+
+## Cách dùng
+
+- **Ctrl+Shift** (bấm rồi thả) hoặc click nút **V/E** trên taskbar: đổi tiếng Việt / tiếng Anh. Mỗi ứng dụng nhớ chế độ của riêng nó, kể cả sau khi mở lại.
+- **Đổi phím tắt**: trong *Gõ tắt và cài đặt…*, mục *Phím tắt đổi V/E* cho chọn Ctrl+Shift, Ctrl+Space, hoặc không dùng phím tắt (chỉ bấm nút V/E) nếu nó vướng game hay phần mềm khác. Chọn Ctrl+Space thì ứng dụng không nhận tổ hợp này nữa (gợi ý mã trong trình soạn thảo, xoá định dạng trong Word…).
+- **Chuột phải vào nút V/E**: chọn Telex, Telex đơn giản hoặc VNI, và kiểu đặt dấu (oà, uý hay òa, úy). Áp dụng cho mọi ứng dụng.
+- **Xoá lùi** bỏ đúng chữ cuối đang thấy: "tiếng" thành "tiến", dấu thanh giữ nguyên.
+- **Quay lại sửa từ vừa gõ**: lỡ bấm dấu cách hay dấu câu thì xoá lùi về rồi gõ tiếp, ví dụ `Vieet`, dấu cách, xoá lùi, `j` → Việt. Windows Terminal và phần mềm cũ (Notepad++…) không cho bộ gõ đọc chữ đã gõ nên không làm được việc này.
+- **Gõ tắt**: chuột phải vào nút V/E, chọn *Gõ tắt và cài đặt…* rồi thêm chữ tắt (ví dụ `ko` → không). Khi gõ, bấm dấu cách, Enter hoặc dấu câu thì chữ tắt được thay; `Ko` ra Không, `KO` ra KHÔNG. Không thay trong địa chỉ hay đường dẫn (`vnexpress.vn`).
+- **Nhập file… / Xuất file…** (cùng cửa sổ): sao lưu bảng gõ tắt hoặc chuyển sang máy khác. File chữ UTF-8, mỗi dòng một mục `chữ tắt:nội dung`, cùng kiểu với file gõ tắt của UniKey. Chữ tắt có số hoặc dấu bị bỏ qua và được báo lại.
+- **Kiểm tra bộ gõ…** (cùng cửa sổ): dùng khi Phím Mộc không hiện hoặc Ctrl+Shift không đổi được V/E. Tìm lỗi thường gặp trong cài đặt của Windows (mất khỏi danh sách bàn phím, Tiếng Việt mặc định bàn phím khác, Windows giành Ctrl+Shift) và hỏi trước khi sửa.
+- **Ô mật khẩu**: mặc định phím được gõ thẳng, không bỏ dấu. Bỏ chọn *Không gõ tiếng Việt trong ô mật khẩu* trong cửa sổ cài đặt nếu mật khẩu của bạn có dấu. Nhiều trình duyệt và ứng dụng tự khoá bộ gõ ở ô mật khẩu, chỗ đó thì tuỳ chọn này không đổi được.
+- **Giới thiệu…** (menu của nút V/E hoặc cửa sổ cài đặt): phiên bản, tác giả, bảng cách gõ, quyền riêng tư; có nút chép thông tin để báo lỗi.
+- **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
+- Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt bắt đầu bằng đ (`ddc` → đc, `DDHQG` → ĐHQG) vẫn gõ được.
+- **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
+- **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.
+- **Chuyển mã văn bản cũ**: chép đoạn chữ lỗi font (`ViÖt`, `Vieät`), chuột phải vào nút V/E, chọn *Chuyển mã văn bản cũ…*. Cửa sổ tự nhận ra TCVN3 (.VnTime, ABC), VNI (VNI-Times) hoặc Unicode tổ hợp, cho ra Unicode, và chuyển ngược lại được. Chỉ chuyển chữ, không giữ định dạng. TCVN3 không phân biệt chữ hoa có dấu nên từ chỉ có một chữ hoa ("Hµ") được hiểu là Hà, trừ khi cả dòng viết hoa.
+- Đổi cài đặt xong, ứng dụng đang mở dùng theo khi bạn quay lại nó.
+- Cài đặt nằm ở `HKCU\Software\PhimMoc`: khoá con `Config` là lựa chọn chung, `Macros` là bảng gõ tắt. Khoá con `Modes` chỉ có tên file chạy của ứng dụng mà bạn từng đổi V/E, kèm số 0 (V) hoặc 1 (E).
+
+## Quyền riêng tư
+
+Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại.
+
+*This program will not transfer any information to other networked systems.*
+
+## Chính sách ký số (Code signing policy)
+
+Dự án đang xin tham gia chương trình ký số miễn phí cho phần mềm mã nguồn mở: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Trước khi được duyệt, bộ cài chưa có chữ ký do tổ chức cấp chứng chỉ xác nhận.
+
+- **Committers and reviewers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
+- **Approvers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
+- **Privacy policy:** xem mục [Quyền riêng tư](#quyền-riêng-tư) ở trên.
+
+Chỉ ký file build tự động từ mã nguồn trong kho này; mỗi bản phát hành đều do người duyệt xác nhận trước khi ký.
+
+## Cấu trúc
+
+```
+crates/engine   Lõi gõ tiếng Việt (Rust thuần, không phụ thuộc Windows)
+crates/config   Cài đặt trong registry, dùng chung cho bộ gõ, cửa sổ cài đặt và bộ cài
+crates/settings Cửa sổ cài đặt (phimmoc-settings.exe): kiểu gõ, chính tả, gõ tắt, V/E từng ứng dụng; cửa sổ chuyển mã; ô gõ nhanh; giới thiệu
+crates/tsf      DLL bộ gõ TSF (phimmoc_tsf.dll)
+crates/keyboard Danh sách bàn phím và phím nóng của Windows: thêm, gỡ, kiểm tra, sửa
+crates/setup    Bộ cài một file (phimmoc-setup.exe): cài, nâng cấp, gỡ
+crates/resource Dùng khi build: nhúng biểu tượng, thông tin phiên bản, manifest
+assets/         Biểu tượng (vẽ bằng scripts\ve-bieu-tuong.ps1) và manifest
+crates/e2e      Kiểm thử đầu-cuối qua TSF thật: .\scripts\e2e.ps1 (cần DLL đã đăng ký)
+```
+
+## Build
+
+Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development with C++* + Windows SDK).
+
+```powershell
+.\scripts\check.ps1          # fmt + clippy + test + build x64/x86 + cargo-deny
+.\scripts\check.ps1 -Quick   # nhanh: fmt + clippy + test
+.\scripts\e2e.ps1            # thay DLL trong dist\ rồi gõ qua TSF vào ô RichEdit của bộ kiểm thử
+.\target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe stress  # tải nặng: độ trễ mỗi phím, rò bộ nhớ và handle (khoảng 1 phút, sau khi chạy e2e.ps1)
+.\scripts\real-apps.ps1      # gõ phím thật vào Notepad, Edge, Chrome, Word, Windows Terminal (tự mở, tự đóng); -Apps Word để thử riêng, -Only để lọc ca
+.\scripts\settings-ui.ps1    # thử cửa sổ cài đặt trên khoá registry riêng (vài giây)
+.\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
+.\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại
+.\scripts\quick-ui.ps1       # thử ô gõ nhanh
+.\scripts\tao-chung-chi.ps1  # một lần: tạo chứng chỉ tự ký để ký bộ cài
+.\scripts\build-setup.ps1    # đóng gói và ký bộ cài dist\phimmoc-setup.exe
+.\scripts\dong-goi-nguon.ps1 # nén mã nguồn vào dist\
+.\scripts\sandbox.ps1        # thử bộ cài trên Windows sạch trong Windows Sandbox: cài, gõ, cài đè, gỡ, cài lại (~4 phút)
+.\scripts\them-ban-phim.ps1     # khi phát triển: thêm Phím Mộc vào danh sách bàn phím (bộ cài tự làm việc này); -Undo để bỏ
+.\scripts\tat-phim-nong-windows.ps1  # tắt phím nóng Ctrl+Shift của Windows (trùng với phím đổi V/E); -Undo để hoàn tác
+```
+
+Bộ cài phát hành được build tự động trên GitHub Actions (`.github/workflows/build.yml`). Các bài gõ thử (`e2e`, `real-apps`, `sandbox`…) chạy trên máy của người phát triển, vì cần màn hình và bàn phím thật.
+
+## Giấy phép
+
+Cấp phép kép, tuỳ bạn chọn một trong hai:
+
+- Apache License 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+Trừ khi bạn nói rõ khác đi, mọi đóng góp gửi vào dự án đều được cấp phép kép như trên, không kèm điều khoản bổ sung.
+
+Khi tham khảo các bộ gõ khác (nhiều bộ dùng GPL), chỉ đọc để hiểu hành vi, không chép mã hay bảng dữ liệu của họ.
