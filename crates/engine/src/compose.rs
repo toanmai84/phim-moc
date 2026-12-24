@@ -134,15 +134,20 @@ fn transform_word(keys: &[char], options: &Options) -> String {
 
 /// Từ vừa gõ xong mà phải trả lại nguyên phím thì trả về các phím đó (xem
 /// [`syllable::is_unfinished`]).
-pub(crate) fn raw_if_unfinished(keys: &[char], options: &Options) -> Option<String> {
+pub(crate) fn raw_if_unfinished(
+    keys: &[char],
+    next: Option<char>,
+    options: &Options,
+) -> Option<String> {
     let (bracket, word) =
         after_bracket(keys, options).map_or((None, keys), |(b, rest)| (Some(b), rest));
+    let telex = options.input_method != InputMethod::Vni;
     let unfinished = options.spell_check
-        && compose(word, options).is_ok_and(|w| {
-            syllable::is_unfinished(&w)
-                || options.input_method != InputMethod::Vni && syllable::is_camel_case(&w)
-                || options.input_method != InputMethod::Vni && english::is_common_word(word)
-        });
+        && (telex && next.is_some_and(|c| c.is_ascii_digit()) && english::is_numbered_name(word)
+            || compose(word, options).is_ok_and(|w| {
+                syllable::is_unfinished(&w)
+                    || telex && (syllable::is_camel_case(&w) || english::is_common_word(word))
+            }));
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
 }
 
@@ -416,6 +421,15 @@ pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<ch
     if options.input_method == InputMethod::Telex {
         // Sau "q" chỉ phím "w" đứng riêng mới ra "ư" ("quw" thì "u" thuộc phụ âm "qu").
         candidates.push(spell_out(target, options.input_method, true, false));
+        // "ư" gõ bằng "w" thì viết lại cũng bằng "w": trả lại nguyên phím ("worr", xoá lùi, "ld")
+        // không được có chữ "u" chưa ai gõ.
+        let first = keys
+            .iter()
+            .find(|k| matches!(k.to_ascii_lowercase(), 'u' | 'w'));
+        if first.is_some_and(|k| k.eq_ignore_ascii_case(&'w')) {
+            let last = candidates.len() - 1;
+            candidates.swap(last - 1, last);
+        }
     }
     // Hai vần liền nhau (tắt kiểm tra chính tả): thanh nằm ở vần đầu ("ảbee" là "arbee").
     candidates.push(spell_out(target, options.input_method, false, true));

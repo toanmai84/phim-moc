@@ -40,15 +40,30 @@ const NOT_VIETNAMESE: &[&str] = &[
     "past", "pasta", "peer", "peers", "per", "perf", "pest", "piece", "pieces", "poor", "pops",
     "pos", "posix", "post", "puts", "queue", "queues", "raw", "refer", "refers", "reset", "resets",
     "reuse", "reuses", "rose", "seems", "sees", "soon", "taxi", "term", "things", "thirst",
-    "those", "town", "trees", "virus", "war", "wax", "worst", "wow", "wrong", "zara", "zens",
+    "those", "town", "trees", "virus", "war", "wax", "wi", "worst", "wow", "wrong", "zara", "zens",
     "zero", "zeros", "zips", "zoo", "zoom", "zooms", "zoos",
 ];
 
-/// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
-pub(crate) fn is_common_word(keys: &[char]) -> bool {
-    NOT_VIETNAMESE.iter().any(|w| {
+/// Tên hay đánh số ("test1", "list2", "ver3"): chữ số dính liền thì là tên, không phải "tét", "lít",
+/// "vẻ". Từ Việt hay đi kèm số ("lớp12", "có2") không nằm ở đây.
+const NUMBERED: &[&str] = &[
+    "box", "bus", "host", "list", "post", "row", "test", "tests", "var", "ver",
+];
+
+/// Các phím là một tên trong [`NUMBERED`], để hỏi khi phím kế tiếp là chữ số.
+pub(crate) fn is_numbered_name(keys: &[char]) -> bool {
+    is_one_of(NUMBERED, keys)
+}
+
+fn is_one_of(words: &[&str], keys: &[char]) -> bool {
+    words.iter().any(|w| {
         w.len() == keys.len() && w.chars().zip(keys).all(|(w, k)| k.eq_ignore_ascii_case(&w))
     })
+}
+
+/// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
+pub(crate) fn is_common_word(keys: &[char]) -> bool {
+    is_one_of(NOT_VIETNAMESE, keys)
 }
 
 /// Các phím đã gõ là một trong những từ trên có chữ đúp (không kể hoa thường).
@@ -82,7 +97,7 @@ mod tests {
             "ẫ asus ây ái boé buý cheese choén coẻ coé dêm dể dế dến dề dế đin doé doén dổ dơn ễ geese goé ín \
              mể moẻ nè noé pải pái pẩm pấm pát pất pể pế pẻ pè pét piêc piếc pổ póp pó põi pót pút quêu \
              quếu ră rể rế rết resets rếu reuses roé sếm sế sôn tãi tẻm thíng thít thoé tơn trế víu ửa \
-             ữa ướt ươ ưởng zẩ zén zẻo zéo zíp zô zôm zốm zố"
+             ữa ưi ướt ươ ưởng zẩ zén zẻo zéo zíp zô zôm zốm zố"
         );
     }
 }

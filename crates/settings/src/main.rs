@@ -135,23 +135,24 @@ fn saved(window: HWND, result: config::Result<()>) -> bool {
 
 /// Tuỳ chọn dấu ngoặc chỉ có nghĩa với Telex.
 fn allow_bracket(window: HWND) {
-    let telex = config::input_method() != InputMethod::Vni;
+    let telex = config::Config::open().input_method() != InputMethod::Vni;
     let _ = unsafe { EnableWindow(item(window, ID_BRACKET), telex) };
 }
 
 /// Hiện lại các lựa chọn theo registry (có thể vừa đổi bằng menu của nút V/E).
 fn load_options(window: HWND) {
-    let current = config::input_method();
+    let saved = config::Config::open();
+    let current = saved.input_method();
     for (id, (method, _)) in (ID_METHOD..).zip(METHODS) {
         set_check(window, id, method == current);
     }
-    set_check(window, ID_OLD_TONE, config::tone_style() == ToneStyle::Old);
-    set_check(window, ID_SPELL, config::spell_check());
-    set_check(window, ID_BRACKET, config::bracket_vowels());
+    set_check(window, ID_OLD_TONE, saved.tone_style() == ToneStyle::Old);
+    set_check(window, ID_SPELL, saved.spell_check());
+    set_check(window, ID_BRACKET, saved.bracket_vowels());
     allow_bracket(window);
-    set_check(window, ID_QUICK, config::quick_consonants());
-    set_check(window, ID_PASSWORD, !config::vietnamese_in_password());
-    let (_, row) = config::toggle_setting(config::toggle_key());
+    set_check(window, ID_QUICK, saved.quick_consonants());
+    set_check(window, ID_PASSWORD, !saved.vietnamese_in_password());
+    let (_, row) = config::toggle_setting(saved.toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
 }
 

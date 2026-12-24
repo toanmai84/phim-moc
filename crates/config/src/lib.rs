@@ -75,6 +75,16 @@ fn root() -> String {
         .unwrap_or_else(|| DEFAULT_KEY.to_string())
 }
 
+/// Có bật ghi vết chẩn đoán không. Luôn đọc ở chỗ thật, kể cả khi bộ thử dùng cài đặt riêng.
+pub fn trace_enabled() -> bool {
+    get_dword(
+        HKEY_CURRENT_USER,
+        &format!(r"{DEFAULT_KEY}\Config"),
+        "Trace",
+    )
+    .is_some_and(|v| v != 0)
+}
+
 fn config_key() -> String {
     format!(r"{}\Config", root())
 }
@@ -144,55 +154,64 @@ pub fn save((name, value): Setting) -> Result<()> {
 
 /// Cài đặt này đã nằm trong registry chưa.
 pub fn is_saved((name, value): Setting) -> bool {
-    read(name) == Some(value)
+    get_dword(HKEY_CURRENT_USER, &config_key(), name) == Some(value)
 }
 
-fn read(name: &str) -> Option<u32> {
-    get_dword(HKEY_CURRENT_USER, &config_key(), name)
-}
+/// Các cài đặt chung, đọc từ một lần mở khoá. Chưa lưu gì hay không đọc được thì là mặc định.
+pub struct Config(Option<registry::Key>);
 
-/// Kiểu gõ đã lưu; chưa lưu, không đọc được hoặc giá trị lạ thì là Telex.
-pub fn input_method() -> InputMethod {
-    match read(INPUT_METHOD) {
-        Some(1) => InputMethod::SimpleTelex,
-        Some(2) => InputMethod::Vni,
-        _ => InputMethod::default(),
+impl Config {
+    pub fn open() -> Self {
+        Self(registry::Key::open(HKEY_CURRENT_USER, &config_key()))
     }
-}
 
-/// Kiểu đặt dấu thanh đã lưu; chưa lưu thì là kiểu mới (oà, uý).
-pub fn tone_style() -> ToneStyle {
-    match read(OLD_TONE_STYLE) {
-        Some(1) => ToneStyle::Old,
-        _ => ToneStyle::default(),
+    fn read(&self, name: &str) -> Option<u32> {
+        self.0.as_ref()?.dword(name)
     }
-}
 
-/// Kiểm tra chính tả; chưa lưu thì bật.
-pub fn spell_check() -> bool {
-    read(SPELL_CHECK) != Some(0)
-}
+    /// Kiểu gõ đã lưu; chưa lưu, không đọc được hoặc giá trị lạ thì là Telex.
+    pub fn input_method(&self) -> InputMethod {
+        match self.read(INPUT_METHOD) {
+            Some(1) => InputMethod::SimpleTelex,
+            Some(2) => InputMethod::Vni,
+            _ => InputMethod::default(),
+        }
+    }
 
-/// Telex: phím `[` `]` ra ơ, ư; chưa lưu thì không, vì `[ ]` cần khi viết mã.
-pub fn bracket_vowels() -> bool {
-    read(BRACKET_VOWELS) == Some(1)
-}
+    /// Kiểu đặt dấu thanh đã lưu; chưa lưu thì là kiểu mới (oà, uý).
+    pub fn tone_style(&self) -> ToneStyle {
+        match self.read(OLD_TONE_STYLE) {
+            Some(1) => ToneStyle::Old,
+            _ => ToneStyle::default(),
+        }
+    }
 
-/// Gõ nhanh phụ âm; chưa lưu thì không, vì "tag", "fan" cũng thành chữ Việt.
-pub fn quick_consonants() -> bool {
-    read(QUICK_CONSONANTS) == Some(1)
-}
+    /// Kiểm tra chính tả; chưa lưu thì bật.
+    pub fn spell_check(&self) -> bool {
+        self.read(SPELL_CHECK) != Some(0)
+    }
 
-/// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).
-pub fn vietnamese_in_password() -> bool {
-    read(VIETNAMESE_IN_PASSWORD) == Some(1)
-}
+    /// Telex: phím `[` `]` ra ơ, ư; chưa lưu thì không, vì `[ ]` cần khi viết mã.
+    pub fn bracket_vowels(&self) -> bool {
+        self.read(BRACKET_VOWELS) == Some(1)
+    }
 
-/// Phím tắt đổi V/E; chưa lưu hoặc giá trị lạ thì là Ctrl+Shift.
-pub fn toggle_key() -> ToggleKey {
-    read(TOGGLE_KEY)
-        .and_then(|code| ToggleKey::ALL.get(code as usize).copied())
-        .unwrap_or_default()
+    /// Gõ nhanh phụ âm; chưa lưu thì không, vì "tag", "fan" cũng thành chữ Việt.
+    pub fn quick_consonants(&self) -> bool {
+        self.read(QUICK_CONSONANTS) == Some(1)
+    }
+
+    /// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).
+    pub fn vietnamese_in_password(&self) -> bool {
+        self.read(VIETNAMESE_IN_PASSWORD) == Some(1)
+    }
+
+    /// Phím tắt đổi V/E; chưa lưu hoặc giá trị lạ thì là Ctrl+Shift.
+    pub fn toggle_key(&self) -> ToggleKey {
+        self.read(TOGGLE_KEY)
+            .and_then(|code| ToggleKey::ALL.get(code as usize).copied())
+            .unwrap_or_default()
+    }
 }
 
 fn macros_key() -> String {

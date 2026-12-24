@@ -3,11 +3,14 @@
 //!
 //! Tự tô từng điểm ảnh theo hình học, không cần phông chữ, mịn ở mọi cỡ.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
+    CreateIconIndirect, FindWindowW, GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
 };
-use windows::core::Result;
+use windows::core::{PCWSTR, Result, w};
 
 type Rgb = [u8; 3];
 type Point = (f32, f32);
@@ -110,11 +113,41 @@ fn draw(english: bool, size: usize) -> Vec<u32> {
     pixels
 }
 
-/// Biểu tượng cỡ nhỏ của hệ thống (theo DPI). Người gọi (TSF) giải phóng bằng `DestroyIcon`.
+/// Như [`draw`], nhớ lại hình đã tô: taskbar hỏi lại mỗi lần đổi cửa sổ, mà tô mất vài phần mười mili giây.
+fn drawn(english: bool, size: usize) -> Arc<Vec<u32>> {
+    type Drawing = (usize, Arc<Vec<u32>>);
+    static LAST: Mutex<[Option<Drawing>; 2]> = Mutex::new([None, None]);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let [v, e] = &mut *last;
+    let slot = if english { e } else { v };
+    match slot {
+        Some((known, pixels)) if *known == size => pixels.clone(),
+        _ => {
+            let pixels = Arc::new(draw(english, size));
+            *slot = Some((size, pixels.clone()));
+            pixels
+        }
+    }
+}
+
+/// Cỡ biểu tượng nhỏ trên taskbar. Hỏi theo DPI của taskbar chứ không của ứng dụng đang gõ: ứng dụng cũ
+/// không biết phóng to màn hình luôn được trả lời là 16, đem lên taskbar phóng to thì mờ.
+fn icon_side() -> i32 {
+    let dpi = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }
+        .map_or(0, |taskbar| unsafe { GetDpiForWindow(taskbar) });
+    let side = match dpi {
+        // Không thấy taskbar (Explorer đang khởi động lại, ứng dụng bị cách ly).
+        0 => unsafe { GetSystemMetrics(SM_CXSMICON) },
+        dpi => unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) },
+    };
+    side.clamp(16, 64)
+}
+
+/// Biểu tượng cỡ nhỏ của hệ thống. Người gọi (TSF) giải phóng bằng `DestroyIcon`.
 pub(crate) fn make_icon(english: bool) -> Result<HICON> {
-    let side = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
+    let side = icon_side();
     let size = side as usize;
-    let pixels = draw(english, size);
+    let pixels = drawn(english, size);
     // Độ trong suốt nằm ở kênh alpha; mặt nạ cũ chỉ cần có, để toàn số 0.
     let mask = vec![0u8; size.div_ceil(16) * 2 * size];
     unsafe {

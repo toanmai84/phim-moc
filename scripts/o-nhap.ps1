@@ -113,13 +113,17 @@ $page = @'
 <!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:8px}</style>
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
-<div id=ce contenteditable aria-label="ce"></div><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
+<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
-const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',log=[];
+const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[];
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,ce:$('ce').innerText,ec:ect})};
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),phim:keys.join('')})};
 setInterval(show,50);
-const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
+const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
+// Khung chat: Enter gửi tin, nhưng Enter lúc đang ghép chữ thì thuộc về bộ gõ (cách Teams, Messenger… làm).
+for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
+// Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
+addEventListener('keydown',e=>{if(document.activeElement==document.body)keys.push(e.keyCode==229?'?':e.key)});
 addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
 window.go=go;addEventListener('hashchange',go);go();
 </script>
@@ -136,7 +140,8 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('pw', 'vieejt', 'pw', 'vieejt'),
         @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
-        @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
+        @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
+        @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.

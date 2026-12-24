@@ -172,13 +172,13 @@ impl Model {
                         // Từ quá dài (`composed` dài hơn từ của engine): để nguyên.
                         if self.composed == self.engine.current_word() {
                             self.composed = self.engine.current_keys();
-                            if self.engine.restored().is_none()
+                            if self.engine.restored(Some(c)).is_none()
                                 && self.composed != self.engine.current_word()
                             {
                                 self.recent = None;
                             }
                         }
-                    } else if let Some(raw) = self.engine.restored() {
+                    } else if let Some(raw) = self.engine.restored(Some(c)) {
                         self.composed = raw;
                     }
                 }

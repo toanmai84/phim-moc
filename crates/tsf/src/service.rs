@@ -857,7 +857,7 @@ fn restore_word(state: &Shared, vk: u32, lparam: LPARAM) {
     let function = s.function_place && key_char(vk, lparam) == Some('(');
     if function {
         s.composed = s.engine.current_keys();
-    } else if let Some(keys) = s.engine.restored() {
+    } else if let Some(keys) = s.engine.restored(key_char(vk, lparam)) {
         s.composed = keys;
     }
 }
@@ -870,7 +870,10 @@ fn remember_word(state: &Shared, vk: u32, lparam: LPARAM) {
         && key_char(vk, lparam).is_some_and(|c| !c.is_control());
     let mut s = state.borrow_mut();
     let keys = s.engine.current_keys();
-    let restored = s.engine.restored().is_some_and(|k| k == s.composed);
+    let restored = s
+        .engine
+        .restored(key_char(vk, lparam))
+        .is_some_and(|k| k == s.composed);
     let whole = !keys.is_empty() && (restored || s.composed == s.engine.current_word());
     s.recent = (printable && whole).then_some(keys);
 }
@@ -1306,15 +1309,16 @@ pub(crate) fn tone_style(state: &Shared) -> ToneStyle {
 
 /// Đọc lại cài đặt đã lưu và áp dụng nếu khác (chốt từ đang gõ trước khi đổi).
 fn apply_settings(state: &Shared) {
+    let saved = settings::Config::open();
     use_options(state, |o| {
-        o.input_method = settings::input_method();
-        o.tone_style = settings::tone_style();
-        o.spell_check = settings::spell_check();
-        o.bracket_vowels = settings::bracket_vowels();
-        o.quick_consonants = settings::quick_consonants();
+        o.input_method = saved.input_method();
+        o.tone_style = saved.tone_style();
+        o.spell_check = saved.spell_check();
+        o.bracket_vowels = saved.bracket_vowels();
+        o.quick_consonants = saved.quick_consonants();
     });
-    state.borrow_mut().vietnamese_in_password = settings::vietnamese_in_password();
-    let key = settings::toggle_key();
+    state.borrow_mut().vietnamese_in_password = saved.vietnamese_in_password();
+    let key = saved.toggle_key();
     if state.borrow().toggle_key != key {
         stop_poll(state);
         {

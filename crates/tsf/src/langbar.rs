@@ -9,10 +9,15 @@
 //! - Click phải: menu chọn kiểu gõ (Telex, Telex đơn giản, VNI), kiểu đặt dấu thanh
 //!   (oà / òa) và bật/tắt tiếng Việt.
 
-use windows::Win32::Foundation::{E_INVALIDARG, POINT, RECT};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use std::cell::Cell;
+
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::Ole::{
     CONNECT_E_ADVISELIMIT, CONNECT_E_CANNOTCONNECT, CONNECT_E_NOCONNECTION,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl,
@@ -21,10 +26,11 @@ use windows::Win32::UI::TextServices::{
     TF_LBI_TOOLTIP, TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED, TF_LBMENUF_SEPARATOR, TfLBIClick,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow,
-    GetForegroundWindow, HICON, MF_BYCOMMAND, MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, WM_NULL, WS_EX_TOOLWINDOW, WS_POPUP,
+    AppendMenuW, CallNextHookEx, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetForegroundWindow, HHOOK, HICON, MF_BYCOMMAND, MF_CHECKED,
+    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, SetForegroundWindow, SetWindowsHookExW,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    UnhookWindowsHookEx, WH_MSGFILTER, WM_CHAR, WM_NULL, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{
     BOOL, BSTR, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement, w,
@@ -177,7 +183,8 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _area: *const RECT) -> Result<()> {
         trace!("LangBar OnClick {}", click.0);
         guard(|| {
-            let state = self.state.get()?;
+            // Giữ riêng một bản: lúc menu đang mở, nút này có thể bị gỡ khỏi khay.
+            let state = &self.state.get()?.clone();
             if click == TF_LBI_CLK_LEFT {
                 toggle_mode(state, None);
             } else if click == TF_LBI_CLK_RIGHT {
@@ -312,12 +319,75 @@ fn menu_command(state: &Shared, id: u32) {
     }
 }
 
+thread_local! {
+    /// Cửa sổ chủ của menu đang mở.
+    static MENU_OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Giao chữ của ứng dụng cho đúng ô của nó trong lúc menu đang mở.
+///
+/// Mở menu lúc đang gõ dở thì từ ấy được chốt, và ở ô kiểu cũ từng chữ thành một `WM_CHAR` nằm chờ.
+/// Vòng lặp của menu nhận mọi `WM_CHAR` của luồng làm phím chọn mục: chữ `v` của "việt" chọn luôn
+/// "VNI" rồi đóng menu.
+struct AppCharacters(Option<HHOOK>);
+
+impl AppCharacters {
+    fn new(owner: HWND) -> Self {
+        MENU_OWNER.set(owner);
+        let thread = unsafe { GetCurrentThreadId() };
+        Self(unsafe { SetWindowsHookExW(WH_MSGFILTER, Some(menu_filter), None, thread) }.ok())
+    }
+}
+
+impl Drop for AppCharacters {
+    fn drop(&mut self) {
+        if let Some(hook) = self.0 {
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+        }
+    }
+}
+
+unsafe extern "system" fn menu_filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: với mã không âm, Windows đưa vào một MSG hợp lệ; vẫn kiểm tra null.
+    if code >= 0
+        && let Some(msg) = unsafe { (l.0 as *const MSG).as_ref() }
+        && msg.message == WM_CHAR
+        && msg.hwnd != MENU_OWNER.get()
+    {
+        let msg = *msg;
+        unsafe { DispatchMessageW(&msg) };
+        return LRESULT(1);
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// Khay ngôn ngữ đưa toạ độ theo điểm ảnh thật. Ứng dụng không biết phóng to màn hình lại hiểu toạ độ
+/// theo mức 100%: menu hiện sai chỗ, có khi ngay dưới con trỏ, nên vừa nhả chuột phải đã chọn nhầm một
+/// kiểu gõ. Vì thế luồng này dùng điểm ảnh thật trong lúc mở menu.
+struct RealPixels(DPI_AWARENESS_CONTEXT);
+
+impl RealPixels {
+    fn new() -> Self {
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for RealPixels {
+    fn drop(&mut self) {
+        // Rỗng nghĩa là lúc đầu không đổi được.
+        if !self.0.0.is_null() {
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+}
+
 /// Hiện menu chuột phải tại `pt` (toạ độ màn hình) và chờ người dùng chọn; trả về mã mục
 /// đã chọn. Menu cần một cửa sổ chủ trong luồng này: dùng cửa sổ ẩn tạm thời, xong thì
 /// huỷ và trả focus về cửa sổ trước đó (ô đang gõ của ứng dụng).
 fn popup_menu(state: &Shared, pt: POINT) -> Option<u32> {
     let current = input_method(state);
     let english = state.borrow().english;
+    let _real_pixels = RealPixels::new();
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for (id, method, name) in METHODS {
@@ -375,6 +445,7 @@ fn popup_menu(state: &Shared, pt: POINT) -> Option<u32> {
             Ok(owner) => {
                 // Không có cửa sổ chủ ở tiền cảnh thì menu không tự đóng khi click ra ngoài.
                 let _ = SetForegroundWindow(owner);
+                let characters = AppCharacters::new(owner);
                 let cmd = TrackPopupMenuEx(
                     menu,
                     (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0,
@@ -383,6 +454,7 @@ fn popup_menu(state: &Shared, pt: POINT) -> Option<u32> {
                     owner,
                     None,
                 );
+                drop(characters);
                 let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
                 let _ = DestroyWindow(owner);
                 cmd.0 as u32

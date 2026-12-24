@@ -102,12 +102,13 @@ fn windows_version() -> String {
 
 /// Thông tin để kèm khi báo lỗi: chỉ phiên bản và cài đặt chung, không có gì riêng tư.
 fn report() -> String {
-    let method = match config::input_method() {
+    let saved = config::Config::open();
+    let method = match saved.input_method() {
         InputMethod::Telex => "Telex",
         InputMethod::SimpleTelex => "Telex đơn giản",
         InputMethod::Vni => "VNI",
     };
-    let tone = match config::tone_style() {
+    let tone = match saved.tone_style() {
         ToneStyle::Old => "kiểu cũ",
         ToneStyle::Modern => "kiểu mới",
     };
@@ -117,11 +118,11 @@ fn report() -> String {
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\n\
          Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
         windows_version(),
-        on(config::spell_check()),
-        on(config::bracket_vowels()),
-        on(config::quick_consonants()),
-        config::toggle_key().name().unwrap_or("không dùng"),
-        on(!config::vietnamese_in_password()),
+        on(saved.spell_check()),
+        on(saved.bracket_vowels()),
+        on(saved.quick_consonants()),
+        saved.toggle_key().name().unwrap_or("không dùng"),
+        on(!saved.vietnamese_in_password()),
         config::macros().iter().count(),
         signed_in.unwrap_or_else(|| "chưa ghi".into()),
         unlocked.unwrap_or_else(|| "chưa ghi".into()),

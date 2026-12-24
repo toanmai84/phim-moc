@@ -1,5 +1,7 @@
-//! Ghi vết chẩn đoán, chỉ bật khi tệp `C:\Users\Public\phimmoc-trace.log` đã có sẵn
-//! (tạo tệp rỗng để bật, xoá để tắt; mỗi tiến trình chỉ kiểm tra một lần lúc nạp).
+//! Ghi vết chẩn đoán vào tệp `C:\Users\Public\phimmoc-trace.log`, chỉ bật khi giá trị DWORD `Trace`
+//! trong `HKCU\Software\PhimMoc\Config` khác 0 (mỗi tiến trình chỉ kiểm tra một lần lúc nạp).
+//! Không dò xem tệp có sẵn hay không: trong ô tìm kiếm của Windows (SearchHost), hỏi một tệp không
+//! có thật có thể phải đi vòng qua dịch vụ trung gian và làm treo cả ô tìm kiếm (lỗi Mozc từng gặp).
 //! Chỉ ghi tên sự kiện và phím bổ trợ (Ctrl/Shift); phím khác chỉ ghi là "phím", để
 //! không bao giờ đoán được chữ người dùng gõ.
 
@@ -10,12 +12,16 @@ const PATH: &str = r"C:\Users\Public\phimmoc-trace.log";
 
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::path::Path::new(PATH).exists())
+    *ON.get_or_init(phimmoc_config::trace_enabled)
 }
 
 /// Ghi một dòng. Lỗi ghi bị bỏ qua: chẩn đoán không được làm hỏng gõ phím.
 pub(crate) fn log(args: std::fmt::Arguments<'_>) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(PATH) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(PATH)
+    {
         let _ = writeln!(
             f,
             "{} {} {:?} {}",

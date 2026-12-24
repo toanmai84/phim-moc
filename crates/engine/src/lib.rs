@@ -189,7 +189,7 @@ impl Engine {
             insert: key.to_string(),
         };
         if !self.accepts_key(key) {
-            let edit = match self.restored() {
+            let edit = match self.restored(Some(key)) {
                 Some(mut keys) => {
                     keys.push(key);
                     diff(&self.shown, &keys)
@@ -244,11 +244,12 @@ impl Engine {
 
     /// Từ vừa gõ xong có dấu nhưng không phải tiếng Việt ("yés", "ủe"): các phím đã gõ, để chốt
     /// thay cho chữ đang hiện. Từ bình thường thì `None`.
-    pub fn restored(&self) -> Option<String> {
+    /// `next`: ký tự của phím kết thúc từ, nếu có.
+    pub fn restored(&self, next: Option<char>) -> Option<String> {
         if self.literal {
             return None;
         }
-        compose::raw_if_unfinished(&self.keys, &self.options)
+        compose::raw_if_unfinished(&self.keys, next, &self.options)
     }
 
     /// Gõ tiếp một từ đã chốt: `keys` là phím gốc lúc chốt, `text` là chữ còn lại trong văn
@@ -391,6 +392,22 @@ mod tests {
     }
 
     /// Các chuỗi mà người dùng những bộ gõ khác từng báo là gõ ra sai.
+    /// Xoá lùi rồi gõ tiếp: không hiện chữ cái chưa ai gõ.
+    #[test]
+    fn backspacing_never_invents_a_letter() {
+        for (keys, rest) in [("worr", "ld"), ("wrr", "ap"), ("wiss", "e")] {
+            let mut engine = Engine::default();
+            keys.chars().for_each(|k| drop(engine.push_key(k)));
+            engine.backspace();
+            rest.chars().for_each(|k| drop(engine.push_key(k)));
+            assert!(
+                !engine.current_word().contains('u'),
+                "{keys}: {}",
+                engine.current_word()
+            );
+        }
+    }
+
     #[test]
     fn words_reported_against_other_input_methods() {
         check(
@@ -419,6 +436,10 @@ mod tests {
                 // Âm đầu z, dz; từ tiếng Anh thì để yên.
                 ("zoo zaayj dzungx dzoo ", "zoo zậy dzũng dzô "),
                 ("zero zoom Zalo ", "zero zoom Zalo "),
+                ("Wi-Fi uwi guwir ", "Wi-Fi ưi gửi "),
+                // Tên đánh số; từ Việt kèm số thì vẫn có dấu.
+                ("test1 List2 ver3.0 ", "test1 List2 ver3.0 "),
+                ("test lowps12 cos2 ", "tét lớp12 có2 "),
                 // Địa danh và họ Tây Nguyên.
                 ("Proong Ploong Pawh Kpaw ", "Prông Plông Păh Kpă "),
                 ("Ddrawks Hree Braau ", "Đrắk Hrê Brâu "),

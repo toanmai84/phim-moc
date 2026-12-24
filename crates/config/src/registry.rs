@@ -65,6 +65,27 @@ pub fn get_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
     err.is_ok().then_some(value)
 }
 
+/// Một khoá mở sẵn để đọc nhiều giá trị: mở khoá tốn hơn đọc nhiều, nhất là trong ứng dụng đóng gói.
+pub struct Key(HKEY);
+
+impl Key {
+    pub fn open(root: HKEY, key: &str) -> Option<Self> {
+        let mut handle = HKEY::default();
+        let err = unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut handle) };
+        err.is_ok().then_some(Self(handle))
+    }
+
+    pub fn dword(&self, name: &str) -> Option<u32> {
+        get_dword(self.0, "", name)
+    }
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
 /// Chuỗi dài bao nhiêu cũng được; không có thì `None`.
 pub fn get_string(root: HKEY, key: &str, name: &str) -> Option<String> {
     first_string(root, key, name, RRF_RT_REG_SZ)

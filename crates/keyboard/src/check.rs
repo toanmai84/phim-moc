@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use phimmoc_config::registry::{get_string, subkeys, value_names};
-use phimmoc_config::{Result, ToggleKey, toggle_key};
+use phimmoc_config::{Config, Result, ToggleKey};
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
@@ -103,7 +103,7 @@ impl State {
             layout_hotkey: toggle(LAYOUT_HOTKEY),
             // Windows cũ chỉ ghi "Hotkey".
             language_hotkey: toggle("Language Hotkey").or_else(|| toggle("Hotkey")),
-            uses_ctrl_shift: toggle_key() == ToggleKey::CtrlShift,
+            uses_ctrl_shift: Config::open().toggle_key() == ToggleKey::CtrlShift,
         }
     }
 
