@@ -332,13 +332,14 @@ $browsers = @(
     @('Edge', 'msedge', 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', '--inprivate'),
     @('Chrome', 'chrome', 'C:\Program Files\Google\Chrome\Application\chrome.exe', '--incognito')
 )
+# CalculateNativeWinOcclusion: có lúc Chrome tưởng cửa sổ thử bị che nên không vẽ trang, không có ô để gõ.
 foreach ($b in $browsers) {
     $name, $proc, $path, $private = $b
     if ($Apps -notcontains $name) { continue }
     if (-not (Test-Path $path)) { Write-Host "==> Bỏ qua ${name}: chưa cài"; continue }
     Write-Host "==> $name"
     $profileDir = Join-Path $tmp "profile-$proc"
-    Start-Process $path -ArgumentList "--user-data-dir=`"$profileDir`"", $private, '--no-first-run', '--no-default-browser-check', "--app=file:///$($page -replace '\\','/')"
+    Start-Process $path -ArgumentList "--user-data-dir=`"$profileDir`"", $private, '--no-first-run', '--no-default-browser-check', '--disable-features=CalculateNativeWinOcclusion', "--app=file:///$($page -replace '\\','/')"
     $win = $null
     for ($i = 0; $i -lt 30 -and -not $win; $i++) {
         Start-Sleep -Milliseconds 500

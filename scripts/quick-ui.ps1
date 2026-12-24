@@ -29,7 +29,14 @@ function Open-Quick {
         foreach ($k in @(0x11, 0), @(0x12, 0), @(0x47, 0), @(0x47, 2), @(0x12, 2), @(0x11, 2)) { [PQ.W]::keybd_event($k[0], 0, $k[1], $z); Start-Sleep -Milliseconds 40 }
     } else { Start-Process $Exe '--quick' }
     [void](Wait-Until { $h = [PQ.W]::FindWindowW('PhimMocQuick', [NullString]::Value); $h -ne $z -and [PQ.W]::GetForegroundWindow() -eq $h })
-    Start-Sleep -Milliseconds 300; [PQ.W]::FindWindowW('PhimMocQuick', [NullString]::Value)
+    $h = [PQ.W]::FindWindowW('PhimMocQuick', [NullString]::Value)
+    # Script chạy nền lâu thì Windows không cho cửa sổ nó mở lên trước. Người dùng mở bằng phím nóng hay
+    # menu thì luôn được, nên với -Hotkey không giúp: ô không lên là lỗi thật.
+    if (-not $Hotkey -and $h -ne $z -and [PQ.W]::GetForegroundWindow() -ne $h) {
+        Write-Host '  (Windows không cho script đưa ô lên trước, đưa lên giúp)'
+        & $E2e type-window "hwnd:$h" 'Ⓤ' 20 keep | Out-Null
+    }
+    Start-Sleep -Milliseconds 300; $h
 }
 $file = Join-Path $env:TEMP "phimmoc-quick-$PID.txt"; $file2 = "$file.2"
 $edits = foreach ($o in @($file, 'nhanh'), @($file2, 'hai')) {
