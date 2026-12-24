@@ -458,6 +458,23 @@ if ($Apps -contains 'Explorer') {
             $list = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$win.HWND).FindFirst([Windows.Automation.TreeScope]::Descendants, $cls)
             $area = $list.Current.BoundingRectangle
             & $exe click-window $title ([int]($area.Right - 60)) ([int]($area.Bottom - 40))
+            # Danh sách thư mục không phải ô nhập: gõ chữ phải nhảy tới thư mục có tên bắt đầu như vậy,
+            # không được gom chữ vào ô soạn thảo tạm ở góc màn hình.
+            $jumps = @(@('v', 'vuon'), @('nu', 'nuoc'), @('aa', 'aab'), @('ne', 'nep')) | Where-Object { $_[0] -match $Only }
+            if ($jumps) {
+                'aab', 'nep', 'nuoc', 'vuon' | ForEach-Object { New-Item -ItemType Directory "$dir\$_" | Out-Null }
+                Start-Sleep 2
+                foreach ($c in $jumps) {
+                    & $exe type-window $title $c[0] 40 keep | Out-Null
+                    # Quá một giây thì Explorer coi phím sau là lần tìm mới.
+                    Start-Sleep -Milliseconds 1500
+                    $got = @($win.Document.SelectedItems() | ForEach-Object Name) -join ', '
+                    if ($got -ceq $c[1]) { Write-Host "  [Explorer nhảy tới] đúng: $($c[0]) -> $got" }
+                    else { Write-Host "  [Explorer nhảy tới] SAI : $($c[0]) -> '$got' (mong '$($c[1])')"; $script:failed++ }
+                }
+                'aab', 'nep', 'nuoc', 'vuon' | ForEach-Object { Remove-Item "$dir\$_" }
+                Start-Sleep 1
+            }
             $file = 'goc'
             foreach ($gap in $Gaps) { foreach ($c in @(@('Vieejt Nam', 'Việt Nam'), @('tieesng Vieejt', 'tiếng Việt'), @('dduwowngf Zqvn ', 'đường Việt Nam'), @('Vieejt⌫c', 'Việc'), @('baos caos (zqvn)', 'báo cáo (Việt Nam)'), @('nguowif ⇄Vieejt⇄ Nam', 'người Vieejt Nam')) | Where-Object { $_[0] -match $Only }) {
                 & $exe type-window $title '⎋' 40 keep | Out-Null

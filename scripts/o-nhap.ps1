@@ -47,6 +47,16 @@ if ($Kind -eq 'WPF') {
     $b.Add_TextChanged({ Save $b.Text })
     $w.Add_Activated({ [void]$b.Focus() })
     [void]$w.ShowDialog()
+} elseif ($Kind -in 'ListView', 'TreeView', 'ListBox', 'ComboBox') {
+    # Không phải ô nhập: gõ chữ là để nhảy tới mục.
+    $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
+    $b = New-Object "Windows.Forms.$Kind"; $b.Dock = 'Fill'
+    $names = 'aab', 'nep', 'nuoc', 'vuon'
+    if ($Kind -eq 'ListView') { $b.View = 'List'; $names | ForEach-Object { [void]$b.Items.Add($_) }; $b.Add_ItemSelectionChanged({ if ($_.IsSelected) { Save $_.Item.Text } }) }
+    elseif ($Kind -eq 'TreeView') { $names | ForEach-Object { [void]$b.Nodes.Add($_) }; $b.Add_AfterSelect({ Save $_.Node.Text }) }
+    else { if ($Kind -eq 'ComboBox') { $b.DropDownStyle = 'DropDownList' }; $names | ForEach-Object { [void]$b.Items.Add($_) }; $b.Add_SelectedIndexChanged({ Save "$($b.SelectedItem)" }) }
+    $w.Controls.Add($b)
+    [void]$w.ShowDialog()
 } else {
     $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
     $b = if ($Kind -eq 'RichTextBox') { New-Object Windows.Forms.RichTextBox } else { New-Object Windows.Forms.TextBox }
@@ -63,6 +73,14 @@ function Test-Net([string]$kind) {
     $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$file`"", $kind, "`"$out`"" -PassThru
     try {
         Start-Sleep 4
+        if ($kind -in 'ListView', 'TreeView', 'ListBox', 'ComboBox') {
+            foreach ($c in @('v', 'vuon'), @('n', 'nep'), @('a', 'aab')) {
+                Send 'PhimMocNet' $c[0]
+                Start-Sleep -Milliseconds 1300 # gõ liền thì thành một lần tìm
+                Check $kind $c[0] ([IO.File]::ReadAllText($out)) $c[1]
+            }
+            return
+        }
         foreach ($c in $plain) {
             # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước nên không mở lại từ đã chốt được.
             if ($c[0] -match ' ⌫' -and $kind -ne 'WPF') { continue }
@@ -175,7 +193,7 @@ $lang = $null
 try {
     $lang = Set-Language '042a'
     if (-not $lang) { throw 'không chuyển được sang Phím Mộc' }
-    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; Test-Net 'TextBox'; Test-Net 'RichTextBox' }
+    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox') { Test-Net $k } }
     if ($Apps -contains 'WPF') { Write-Host '==> WPF'; Test-Net 'WPF' }
     if ($Apps -contains 'Excel') { Test-Office 'Excel' 'Excel.Application' 'EXCEL' {
         param($x)

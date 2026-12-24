@@ -23,6 +23,7 @@ use phimmoc_engine::{
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -31,7 +32,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MENU, VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::TextServices::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, KillTimer, SetTimer,
+};
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
 use crate::thread::ThreadBound;
@@ -564,7 +567,8 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
         // Chỉ hỏi ở đầu từ: đang gõ dở thì chắc chắn không phải ô mật khẩu.
         Some(c) if state.borrow().engine.accepts_key(c) => {
             let ask = !composing && !state.borrow().vietnamese_in_password;
-            if ask && is_password(state, ctx) {
+            let no_text = !composing && is_imm32(ctx) && focus_takes_no_text();
+            if no_text || (ask && is_password(state, ctx)) {
                 KeyAction::Pass
             } else {
                 KeyAction::Char(c)
@@ -958,13 +962,55 @@ fn commit_in_order(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) ->
     resend_key(vk, lparam)
 }
 
+/// Phím đang tới danh sách, cây thư mục, nút bấm… chứ không phải ô nhập: gõ chữ ở đó là để nhảy
+/// tới mục có tên bắt đầu như vậy. Windows vẫn giả lập ô nhập IMM32 cho chúng, nên nếu bộ gõ gom
+/// phím thì phím không tới nơi, còn chữ hiện trong một ô tạm ở góc trên bên trái màn hình.
+fn focus_takes_no_text() -> bool {
+    if !is_list_or_button(&focused_class()) {
+        return false;
+    }
+    // Loại cửa sổ này có thể tự vẽ ô nhập bên trong: lúc đó nó có con trỏ nhập chữ.
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) }.is_ok()
+        && info.hwndCaret.is_invalid()
+}
+
+/// Tên lớp cửa sổ là loại chỉ để chọn, bấm. WinForms, Delphi… thêm chữ quanh tên gốc
+/// (`WindowsForms10.SysListView32.app.0…`) nên chỉ cần có chứa.
+fn is_list_or_button(class: &str) -> bool {
+    const KINDS: [&str; 11] = [
+        // File Explorer, hộp Mở/Lưu file.
+        "directuihwnd",
+        "shelldll_defview",
+        "syslistview32",
+        "systreeview32",
+        "systabcontrol32",
+        "toolbarwindow32",
+        "msctls_trackbar32",
+        "listbox",
+        "combolbox",
+        // Ô sổ xuống chỉ để chọn; loại gõ được thì con trỏ nằm ở ô "Edit" bên trong.
+        "combobox",
+        "button",
+    ];
+    let class = class.to_ascii_lowercase();
+    KINDS.iter().any(|kind| class.contains(kind))
+}
+
 /// Ứng dụng viết bằng winit (egui: ArtCraft…, tên lớp cửa sổ mặc định "Window Class") có thể bỏ
 /// Enter tới cùng khung hình với chữ vừa chốt: từ được chốt nhưng không xuống dòng.
 fn drops_early_enter() -> bool {
-    let mut name = [0u16; 32];
+    focused_class() == "Window Class"
+}
+
+/// Tên lớp của cửa sổ đang nhận phím.
+fn focused_class() -> String {
+    let mut name = [0u16; 128];
     let n = unsafe { GetClassNameW(GetFocus(), &mut name) }.max(0) as usize;
-    name.get(..n)
-        .is_some_and(|n| n.iter().copied().eq("Window Class".encode_utf16()))
+    String::from_utf16_lossy(name.get(..n).unwrap_or_default())
 }
 
 /// Một phím chờ vài khung hình rồi mới phát lại.
@@ -1633,6 +1679,29 @@ mod tests {
             ctrl,
             shift,
             alt_or_win: false,
+        }
+    }
+
+    #[test]
+    fn lists_are_told_apart_from_text_boxes() {
+        for class in [
+            "DirectUIHWND",
+            "SysListView32",
+            "WindowsForms10.SysTreeView32.app.0.141b42a_r6_ad1",
+            "TListBox",
+            "Button",
+        ] {
+            assert!(is_list_or_button(class), "{class}");
+        }
+        for class in [
+            "Edit",
+            "RichEdit50W",
+            "Scintilla",
+            "Window Class",
+            "Notepad",
+            "",
+        ] {
+            assert!(!is_list_or_button(class), "{class}");
         }
     }
 
