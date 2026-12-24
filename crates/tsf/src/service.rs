@@ -18,12 +18,12 @@ use std::rc::Rc;
 
 use phimmoc_config::{self as settings, ToggleKey};
 use phimmoc_engine::{
-    Engine, InputMethod, MAX_WORD_KEYS, Macros, Options, ToneStyle, ends_macro, glues_word,
-    is_function_name,
+    Engine, InputMethod, MAX_WORD_KEYS, Macros, Options, ToneStyle, ends_macro, fill_time,
+    glues_word, is_function_name,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::Ime::{
@@ -828,7 +828,10 @@ fn expand_macro(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
     let Some(text) = s.macros.expand(&s.composed, &s.engine.current_keys()) else {
         return false;
     };
-    s.composed = text;
+    s.composed = fill_time(&text, || {
+        let t = unsafe { GetLocalTime() };
+        [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute]
+    });
     true
 }
 

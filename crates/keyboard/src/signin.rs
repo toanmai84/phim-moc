@@ -1,12 +1,13 @@
-//! Chọn Phím Mộc ngay khi vừa đăng nhập.
+//! Chọn Phím Mộc ngay khi vừa đăng nhập, và mỗi lần mở khoá màn hình.
 //!
 //! Windows tự đăng nhập sẵn rồi khoá màn hình. Các ứng dụng chạy trong lúc khoá nhận đúng bàn
 //! phím đầu danh sách, nhưng người dùng vừa mở khoá thì cả phiên bị đổi sang bàn phím kia: chỗ
-//! đang hiện "VIE" thành "ENG". Danh sách nạp (`Preload`) không ngăn được việc đó, nên phải có
-//! chương trình chờ tới lúc mở khoá rồi chọn lại. Làm xong thì thoát, không chạy ngầm.
+//! đang hiện "VIE" thành "ENG". Khoá bằng Win+L rồi mở lại cũng vậy. Danh sách nạp (`Preload`)
+//! không ngăn được, nên phải có chương trình chọn lại. Làm xong thì thoát, không chạy ngầm.
 
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
@@ -15,6 +16,7 @@ use windows::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, GetLastInputInfo, LASTINPUTINFO,
 };
@@ -26,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetForegroundWindow, GetShellWindow, GetWindowThreadProcessId, IsGUIThread,
     MSG, PM_REMOVE, PeekMessageW, SetForegroundWindow,
 };
-use windows::core::PWSTR;
+use windows::core::{PWSTR, w};
 
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC, diagnose};
 
@@ -40,38 +42,73 @@ pub const SIGN_IN_ARG: &str = "--sign-in";
 /// Nhật ký của lần đăng nhập gần nhất, để biết vì sao Phím Mộc không được chọn. Chỉ có giờ và mã bàn
 /// phím, không có chữ người dùng gõ.
 pub(crate) const LOG: &str = "LastSignIn";
+/// Như [`LOG`], cho lần mở khoá gần nhất.
+pub(crate) const UNLOCK_LOG: &str = "LastUnlock";
 const LOG_LINES: usize = 60;
 
 const TICK: Duration = Duration::from_millis(250);
 /// Máy khoá lâu (để qua đêm) thì hỏi thưa đi cho đỡ tốn điện.
 const SLOW_TICK: Duration = Duration::from_secs(1);
 const LONG_LOCK: Duration = Duration::from_secs(300);
-/// Tới nhịp này (5 giây sau khi mở khoá) mà thấy bàn phím khác thì chắc chắn là do Windows.
-const SETTLED: u32 = 20;
-/// Canh tới hết 60 giây: các chương trình tự chạy còn mở dồn dập trong lúc này.
-const LAST: u32 = 240;
+
+/// Canh thế nào sau khi mở khoá, tính bằng nhịp [`TICK`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Watch {
+    /// Trước nhịp này mà thấy bàn phím khác thì chắc chắn là do Windows.
+    settled: u32,
+    last: u32,
+    /// Sau `settled` vẫn được giành lại một lần dù người dùng đang bấm phím.
+    insist: bool,
+    /// Nhịp đưa màn hình nền ra trước nếu chưa cửa sổ nào nhận phím.
+    focus_at: u32,
+}
+
+/// Vừa bật máy: các chương trình tự chạy còn mở dồn dập trong một phút đầu.
+const SIGN_IN: Watch = Watch {
+    settled: 20,
+    last: 240,
+    insist: true,
+    focus_at: 1,
+};
+/// Mở khoá lại (Win+L): cửa sổ cũ vẫn còn, Windows sẽ tự đưa nó ra trước.
+const UNLOCK: Watch = Watch {
+    settled: 12,
+    last: 40,
+    insist: false,
+    focus_at: 8,
+};
+/// Đăng nhập chưa lâu hơn chừng này thì là vừa bật máy.
+const JUST_SIGNED_IN_SECONDS: i64 = 120;
+
 /// Cửa sổ chạy quyền quản trị không nhận lệnh đổi bàn phím từ đây: thử vài lần rồi thôi.
 const MOST_LATE: u32 = 8;
 /// Vừa bấm phím hay chuột trong khoảng này thì có thể chính người dùng đổi bàn phím.
 const RECENT_INPUT: Duration = Duration::from_millis(1500);
 
-/// Có chọn Phím Mộc ở nhịp thứ `tick` sau khi mở khoá không. `late`: số lần đã sửa sau [`SETTLED`].
-fn should_choose(tick: u32, vietnamese: bool, late: u32, recent_input: bool) -> bool {
-    match (tick, vietnamese) {
-        (0, _) => true,
-        // `ctfmon` có thể mới chạy xong: chọn lại cho nó nối bộ gõ vào ứng dụng.
-        (8 | SETTLED, true) => true,
-        (_, true) => false,
-        (..=SETTLED, false) => true,
-        // Giành lại một lần; sau đó mà người dùng vẫn đổi thì theo ý họ.
-        _ => late == 0 || (late < MOST_LATE && !recent_input),
+/// Có chọn Phím Mộc ở nhịp thứ `tick` sau khi mở khoá không. `late`: số lần đã sửa sau `settled`.
+fn should_choose(w: Watch, tick: u32, vietnamese: bool, late: u32, recent_input: bool) -> bool {
+    if vietnamese {
+        // Lúc bật máy, `ctfmon` có thể mới chạy xong: chọn lại cho nó nối bộ gõ vào ứng dụng, nhưng
+        // không chen ngang khi người dùng đang gõ.
+        let again = w.insist && (tick == 8 || tick == w.settled) && !recent_input;
+        return tick == 0 || again;
     }
+    tick <= w.settled || (w.insist && late == 0) || (late < MOST_LATE && !recent_input)
 }
 
-/// Màn hình đang khoá. Không hỏi được thì coi như đang mở.
-fn is_locked() -> bool {
+struct Session {
+    locked: bool,
+    just_signed_in: bool,
+}
+
+/// Không hỏi được thì coi như đang mở, và vừa đăng nhập.
+fn session() -> Session {
     /// `WTS_SESSIONSTATE_LOCK` theo tài liệu của Microsoft.
     const LOCKED: i32 = 0;
+    let mut found = Session {
+        locked: false,
+        just_signed_in: true,
+    };
     let mut data = PWSTR::null();
     let mut size = 0u32;
     unsafe {
@@ -83,15 +120,30 @@ fn is_locked() -> bool {
             &mut size,
         );
         if asked.is_err() || data.is_null() {
-            return false;
+            return found;
         }
-        let locked = size as usize >= size_of::<WTSINFOEXW>() && {
+        if size as usize >= size_of::<WTSINFOEXW>() {
             // SAFETY: Windows trả về một WTSINFOEXW, đã kiểm tra đủ cỡ; đọc không cần căn lề.
             let info = data.0.cast::<WTSINFOEXW>().read_unaligned();
-            info.Level == 1 && info.Data.WTSInfoExLevel1.SessionFlags == LOCKED
-        };
+            if info.Level == 1 {
+                let info = info.Data.WTSInfoExLevel1;
+                // Giờ của Windows tính bằng 100 nano giây.
+                let age = info.CurrentTime.saturating_sub(info.LogonTime) / 10_000_000;
+                found.locked = info.SessionFlags == LOCKED;
+                found.just_signed_in = info.LogonTime == 0 || age < JUST_SIGNED_IN_SECONDS;
+            }
+        }
         WTSFreeMemory(data.0.cast());
-        locked
+    }
+    found
+}
+
+/// Chỉ một tiến trình canh mỗi lúc: tác vụ đăng nhập còn đang chờ thì lượt mở khoá đầu tiên là của
+/// nó. Windows tự trả khoá này khi tiến trình thoát.
+fn is_first() -> bool {
+    unsafe {
+        let made = CreateMutexW(None, false, w!("Local\\PhimMocSignIn"));
+        made.is_err() || GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
 
@@ -129,6 +181,7 @@ fn has_recent_input() -> bool {
 }
 
 struct Log {
+    name: &'static str,
     started: Instant,
     lines: Vec<String>,
 }
@@ -142,13 +195,18 @@ impl Log {
         let seconds = self.started.elapsed().as_secs_f32();
         self.lines.push(format!("{seconds:.1}s {args}"));
         // Ghi ngay từng dòng: tắt máy giữa chừng vẫn còn.
-        let _ = set_string(HKEY_CURRENT_USER, SETTINGS, LOG, &self.lines.join("; "));
+        let _ = set_string(
+            HKEY_CURRENT_USER,
+            SETTINGS,
+            self.name,
+            &self.lines.join("; "),
+        );
     }
 }
 
-/// Nhật ký của lần đăng nhập gần nhất, nếu có.
-pub fn last_sign_in() -> Option<String> {
-    get_string(HKEY_CURRENT_USER, SETTINGS, LOG)
+/// Nhật ký của lần đăng nhập và lần mở khoá gần nhất, nếu có.
+pub fn last_sign_in() -> [Option<String>; 2] {
+    [LOG, UNLOCK_LOG].map(|name| get_string(HKEY_CURRENT_USER, SETTINGS, name))
 }
 
 /// Chờ mà vẫn nhận tin nhắn: TSF báo đổi bàn phím cho các ứng dụng qua cửa sổ của luồng này.
@@ -190,12 +248,24 @@ fn is_wanted() -> bool {
 /// Chờ mở khoá rồi chọn Phím Mộc cho cả phiên. Không làm gì nếu người dùng để bàn phím khác đứng
 /// đầu. Phải là tiến trình riêng (dùng COM của luồng này tới khi thoát).
 pub fn choose_at_sign_in() {
+    if !is_first() {
+        return;
+    }
+    let Session {
+        mut locked,
+        just_signed_in,
+    } = session();
+    let (name, mut watch) = if just_signed_in {
+        (LOG, SIGN_IN)
+    } else {
+        (UNLOCK_LOG, UNLOCK)
+    };
     let mut log = Log {
+        name,
         started: Instant::now(),
         lines: Vec::new(),
     };
     let wanted = is_wanted();
-    let mut locked = is_locked();
     log.add(format_args!("bắt đầu, cần={wanted}, khoá={locked}"));
     if !wanted {
         return;
@@ -205,11 +275,15 @@ pub fn choose_at_sign_in() {
     }
     let mut profiles: Option<ITfInputProcessorProfileMgr> = None;
     let (mut tick, mut late, mut focused, mut seen) = (0, 0, false, None);
-    while tick <= LAST {
-        let now_locked = is_locked();
+    while tick <= watch.last {
+        let now_locked = session().locked;
         if now_locked != locked {
             locked = now_locked;
             log.add(format_args!("khoá={locked}"));
+            if locked && tick > 0 {
+                // Đã dùng máy rồi mới khoá lại.
+                watch = UNLOCK;
+            }
         }
         if locked {
             (tick, late, focused) = (0, 0, false);
@@ -224,15 +298,15 @@ pub fn choose_at_sign_in() {
         }
         // Chưa cửa sổ nào nhận phím thì Windows hiện VIE mà không có biểu tượng Phím Mộc: đưa màn
         // hình nền ra trước, như khi người dùng bấm vào nó.
-        if front.is_none() && !focused && tick >= 4 {
+        if front.is_none() && !focused && tick >= watch.focus_at {
             focused = true;
             let done = unsafe { SetForegroundWindow(GetShellWindow()) }.as_bool();
             log.add(format_args!("đưa màn hình nền ra trước: {done}"));
         }
         let vietnamese =
             session == LANGID_VIETNAMESE && front.is_none_or(|l| l == LANGID_VIETNAMESE);
-        if should_choose(tick, vietnamese, late, has_recent_input()) {
-            late += u32::from(tick > SETTLED);
+        if should_choose(watch, tick, vietnamese, late, has_recent_input()) {
+            late += u32::from(tick > watch.settled);
             if profiles.is_none() {
                 profiles = unsafe {
                     CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)
@@ -258,15 +332,29 @@ mod tests {
 
     #[test]
     fn corrects_windows_but_not_the_user() {
-        // Vừa mở khoá: chọn ngay, dù đang hiện VIE (có thể chưa nối bộ gõ).
-        assert!(should_choose(0, true, 0, false) && should_choose(0, false, 0, true));
-        // Mấy giây đầu bị đổi sang ENG thì luôn đổi lại; đang đúng thì để yên.
-        assert!((1..=SETTLED).all(|t| should_choose(t, false, 0, true)));
-        assert!(!should_choose(3, true, 0, false) && !should_choose(100, true, 0, false));
-        // Sau đó giành lại một lần, rồi chỉ khi không ai đụng tới máy.
-        assert!(should_choose(100, false, 0, true));
-        assert!(!should_choose(100, false, 1, true) && should_choose(100, false, 1, false));
-        assert!(!should_choose(100, false, MOST_LATE, false));
+        for w in [SIGN_IN, UNLOCK] {
+            // Vừa mở khoá: chọn ngay, dù đang hiện VIE (có thể chưa nối bộ gõ).
+            assert!(should_choose(w, 0, true, 0, false) && should_choose(w, 0, false, 0, true));
+            // Mấy giây đầu bị đổi sang ENG thì luôn đổi lại; đang đúng thì để yên.
+            assert!((1..=w.settled).all(|t| should_choose(w, t, false, 0, true)));
+            assert!(!should_choose(w, 3, true, 0, false) && !should_choose(w, 30, true, 0, false));
+            // Sau đó chỉ khi không ai đụng tới máy, và không thử mãi.
+            assert!(!should_choose(w, 30, false, 1, true) && should_choose(w, 30, false, 1, false));
+            assert!(!should_choose(w, 30, false, MOST_LATE, false));
+        }
+        // Đang đúng mà người dùng đang gõ thì không đụng tới.
+        assert!((1..240).all(|t| !should_choose(SIGN_IN, t, true, 0, true)));
+        assert!((1..40).all(|t| !should_choose(UNLOCK, t, true, 0, false)));
+        assert!(should_choose(SIGN_IN, 8, true, 0, false));
+        // Lúc bật máy thì giành lại thêm một lần.
+        assert!(should_choose(SIGN_IN, 100, false, 0, true));
+        assert!(!should_choose(UNLOCK, 30, false, 0, true));
+    }
+
+    #[test]
+    fn only_one_watcher_at_a_time() {
+        assert!(is_first());
+        assert!(!is_first());
     }
 
     #[test]
@@ -278,7 +366,7 @@ mod tests {
     fn asking_about_the_lock_is_safe_to_repeat() {
         // Chỉ cần hỏi được mà không hỏng bộ nhớ: máy build có thể đang khoá hay không.
         for _ in 0..100 {
-            let _ = is_locked();
+            let _ = session();
         }
     }
 }

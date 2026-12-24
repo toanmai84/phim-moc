@@ -1,4 +1,4 @@
-//! Tác vụ của Windows chạy `phimmoc-settings.exe --sign-in` lúc đăng nhập (xem `signin.rs` của
+//! Tác vụ của Windows chạy `phimmoc-settings.exe --sign-in` lúc đăng nhập và mỗi lần mở khoá (xem `signin.rs` của
 //! phimmoc-keyboard).
 //!
 //! Không dùng khoá `Run`: Windows hoãn các chương trình ở đó tới 15–40 giây sau khi đăng nhập, còn
@@ -30,9 +30,12 @@ fn definition(exe: &Path) -> String {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Author>Mai Mỹ Toàn</Author>
-    <Description>Chọn bộ gõ Phím Mộc ngay khi đăng nhập Windows, rồi tự thoát.</Description>
+    <Description>Chọn bộ gõ Phím Mộc khi đăng nhập và khi mở khoá màn hình, rồi tự thoát.</Description>
   </RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    <SessionStateChangeTrigger><Enabled>true</Enabled><StateChange>SessionUnlock</StateChange></SessionStateChangeTrigger>
+  </Triggers>
   <Principals>
     <Principal id="User"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal>
   </Principals>

@@ -93,6 +93,31 @@ impl Macros {
     }
 }
 
+/// Thay `{ngày}`, `{giờ}` trong nội dung gõ tắt bằng ngày giờ lúc gõ. `now`: (năm, tháng, ngày, giờ,
+/// phút). Viết không dấu hoặc viết hoa (gõ tắt bằng chữ hoa) cũng nhận.
+pub fn fill_time(text: &str, now: impl FnOnce() -> [u16; 5]) -> String {
+    if !text.contains('{') {
+        return text.to_string();
+    }
+    let [year, month, day, hour, minute] = now();
+    let date = format!("{day:02}/{month:02}/{year}");
+    let time = format!("{hour:02}:{minute:02}");
+    [
+        ("{ngày}", &date),
+        ("{NGÀY}", &date),
+        ("{ngay}", &date),
+        ("{NGAY}", &date),
+        ("{giờ}", &time),
+        ("{GIỜ}", &time),
+        ("{gio}", &time),
+        ("{GIO}", &time),
+    ]
+    .into_iter()
+    .fold(text.to_string(), |text, (name, value)| {
+        text.replace(name, value)
+    })
+}
+
 fn match_case(typed: &str, text: &str) -> String {
     let mut chars = typed.chars();
     let first_upper = chars.next().is_some_and(char::is_uppercase);
@@ -204,6 +229,29 @@ mod tests {
         ] {
             assert_eq!(m.expand(shown, keys).as_deref(), expected, "{shown}/{keys}");
         }
+    }
+
+    #[test]
+    fn date_and_time_are_filled_in() {
+        let now = || [2026, 2, 3, 7, 5];
+        assert_eq!(
+            fill_time("Ngày {ngày}, {giờ}", now),
+            "Ngày 03/02/2026, 07:05"
+        );
+        assert_eq!(fill_time("{NGAY} {gio}", now), "03/02/2026 07:05");
+        assert_eq!(fill_time("{a} {ngày", now), "{a} {ngày");
+        let never = || unreachable!("không có ngoặc thì không hỏi giờ");
+        assert_eq!(fill_time("không", never), "không");
+    }
+
+    /// Thêm "mix" → "mix" để giữ nguyên một từ tiếng Anh.
+    #[test]
+    fn a_word_can_be_kept_as_typed() {
+        let mut m = Macros::default();
+        assert!(m.insert("mix", "mix").is_ok());
+        assert_eq!(m.expand("mĩ", "mix").as_deref(), Some("mix"));
+        assert_eq!(m.expand("Mĩ", "Mix").as_deref(), Some("Mix"));
+        assert_eq!(m.expand("mĩ", "mix").as_deref(), Some("mix"));
     }
 
     #[test]

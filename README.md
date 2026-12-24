@@ -6,14 +6,14 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.7**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.8**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
 **Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text in legacy Vietnamese encodings.
 
 - **Download:** `phimmoc-setup.exe` on the [releases page](https://github.com/toanmai84/phim-moc/releases). Uninstall from *Settings → Apps → Installed apps*.
-- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a sign-in task that selects the input method and then exits. Uninstalling restores that hotkey and removes the task.
+- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a task that selects the input method at sign-in and unlock and then exits. Uninstalling restores that hotkey and removes the task.
 - **Code signing:** see the [code signing policy](#chính-sách-ký-số-code-signing-policy).
 - **License:** MIT or Apache-2.0, at your option.
 
@@ -28,7 +28,7 @@ Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Mu�
 - Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
 - Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
 - Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
-- Thêm tác vụ *PhimMoc* vào Task Scheduler: lúc đăng nhập, khi bạn mở khoá màn hình, nó chọn Phím Mộc và canh trong một phút rồi tự thoát. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
+- Thêm tác vụ *PhimMoc* vào Task Scheduler: khi bạn đăng nhập hoặc mở khoá màn hình (kể cả sau Win+L), nó chọn Phím Mộc, canh trong giây lát (một phút lúc đăng nhập, 10 giây khi mở khoá) rồi tự thoát. (Windows hay tự đổi sang bàn phím khác đúng lúc đó.) Nó không làm gì nếu bạn để bàn phím khác đứng đầu danh sách. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
 - Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
 
 Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
@@ -44,7 +44,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Chuột phải vào nút V/E**: chọn Telex, Telex đơn giản hoặc VNI, và kiểu đặt dấu (oà, uý hay òa, úy). Áp dụng cho mọi ứng dụng.
 - **Xoá lùi** bỏ đúng chữ cuối đang thấy: "tiếng" thành "tiến", dấu thanh giữ nguyên.
 - **Quay lại sửa từ vừa gõ**: lỡ bấm dấu cách hay dấu câu thì xoá lùi về rồi gõ tiếp, ví dụ `Vieet`, dấu cách, xoá lùi, `j` → Việt. Windows Terminal và phần mềm cũ (Notepad++…) không cho bộ gõ đọc chữ đã gõ nên không làm được việc này.
-- **Gõ tắt**: chuột phải vào nút V/E, chọn *Gõ tắt và cài đặt…* rồi thêm chữ tắt (ví dụ `ko` → không). Khi gõ, bấm dấu cách, Enter hoặc dấu câu thì chữ tắt được thay; `Ko` ra Không, `KO` ra KHÔNG. Không thay trong địa chỉ hay đường dẫn (`vnexpress.vn`).
+- **Gõ tắt**: chuột phải vào nút V/E, chọn *Gõ tắt và cài đặt…* rồi thêm chữ tắt (ví dụ `ko` → không). Khi gõ, bấm dấu cách, Enter hoặc dấu câu thì chữ tắt được thay; `Ko` ra Không, `KO` ra KHÔNG. Không thay trong địa chỉ hay đường dẫn (`vnexpress.vn`). Nội dung có `{ngày}`, `{giờ}` thì ra ngày giờ lúc gõ (24/12/2026, 17:45). Muốn giữ nguyên một từ tiếng Anh hay bị bỏ dấu (`mix` → mĩ), thêm chữ tắt giống hệt nội dung: `mix` → mix.
 - **Nhập file… / Xuất file…** (cùng cửa sổ): sao lưu bảng gõ tắt hoặc chuyển sang máy khác. File chữ UTF-8, mỗi dòng một mục `chữ tắt:nội dung`, cùng kiểu với file gõ tắt của UniKey. Chữ tắt có số hoặc dấu bị bỏ qua và được báo lại.
 - **Kiểm tra bộ gõ…** (cùng cửa sổ): dùng khi Phím Mộc không hiện hoặc Ctrl+Shift không đổi được V/E. Tìm lỗi thường gặp trong cài đặt của Windows (mất khỏi danh sách bàn phím, Tiếng Việt mặc định bàn phím khác, Windows giành Ctrl+Shift) và hỏi trước khi sửa.
 - **Ô mật khẩu**: mặc định phím được gõ thẳng, không bỏ dấu. Bỏ chọn *Không gõ tiếng Việt trong ô mật khẩu* trong cửa sổ cài đặt nếu mật khẩu của bạn có dấu. Nhiều trình duyệt và ứng dụng tự khoá bộ gõ ở ô mật khẩu, chỗ đó thì tuỳ chọn này không đổi được.

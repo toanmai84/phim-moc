@@ -28,7 +28,9 @@ const STARTS: &[&str] = &[
 ];
 
 /// Từ rất thông dụng mà bản tiếng Việt đúng vần nhưng không có nghĩa ("moẻ", "thoé", "ây").
-const NOT_VIETNAMESE: &[&str] = &["away", "core", "does", "goes", "more", "rose", "those"];
+const NOT_VIETNAMESE: &[&str] = &[
+    "away", "beef", "core", "does", "goes", "more", "queue", "raw", "rose", "those", "war", "wrong",
+];
 
 /// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt.
 pub(crate) fn is_common_word(keys: &[char]) -> bool {

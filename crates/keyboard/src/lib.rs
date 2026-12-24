@@ -279,7 +279,7 @@ pub fn disable() -> Result<()> {
 /// của bộ cài.
 pub fn forget(keep: bool) -> Result<()> {
     if keep {
-        [SAVED_HOTKEY, SAVED_STARTUP, signin::LOG]
+        [SAVED_HOTKEY, SAVED_STARTUP, signin::LOG, signin::UNLOCK_LOG]
             .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
             .into_iter()
             .fold(Ok(()), Result::and)

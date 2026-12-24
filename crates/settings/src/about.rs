@@ -42,7 +42,8 @@ TÍNH NĂNG
 • Kiểu gõ Telex, Telex đơn giản và VNI; đặt dấu kiểu mới (oà, uý) hoặc kiểu cũ (òa, úy).
 • Kiểm tra chính tả: từ tiếng Anh giữ nguyên phím đã gõ (windows, email, user).
 • Quay lại sửa từ vừa gõ: Vieet, dấu cách, xoá lùi, j → Việt.
-• Gõ tắt, nhập và xuất bảng gõ tắt cùng kiểu file với UniKey.
+• Gõ tắt, nhập và xuất bảng gõ tắt cùng kiểu file với UniKey. Viết {ngày}, {giờ} trong nội dung để \
+chèn ngày giờ lúc gõ. Thêm chữ tắt giống hệt nội dung (mix, mix) để giữ nguyên từ tiếng Anh đó.
 • Mỗi ứng dụng nhớ riêng chế độ V hay E.
 • Hiểu công thức Excel: =if(, =max( giữ nguyên tên hàm.
 • Ô gõ nhanh (Ctrl+Alt+G) cho game và phần mềm không nhận bộ gõ.
@@ -110,17 +111,19 @@ fn report() -> String {
         ToneStyle::Old => "kiểu cũ",
         ToneStyle::Modern => "kiểu mới",
     };
+    let [signed_in, unlocked] = phimmoc_keyboard::last_sign_in();
     let on = |on: bool| if on { "bật" } else { "tắt" };
     format!(
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\n\
-         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nLần đăng nhập gần nhất: {}\r\n",
+         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
         windows_version(),
         on(config::spell_check()),
         on(config::bracket_vowels()),
         config::toggle_key().name().unwrap_or("không dùng"),
         on(!config::vietnamese_in_password()),
         config::macros().iter().count(),
-        phimmoc_keyboard::last_sign_in().unwrap_or_else(|| "chưa ghi".into()),
+        signed_in.unwrap_or_else(|| "chưa ghi".into()),
+        unlocked.unwrap_or_else(|| "chưa ghi".into()),
     )
 }
 

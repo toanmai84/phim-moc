@@ -37,6 +37,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_SHIFT};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::EM_POSFROMCHAR;
@@ -1486,6 +1487,8 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
         ("ko", "không"),
         ("đc", "được"),
         ("os", "hệ điều hành"),
+        ("nay", "ngày {ngày}"),
+        ("mix", "mix"),
     ];
     for (name, text) in entries {
         let saved = phimmoc_config::save_macro(name, text);
@@ -1510,6 +1513,7 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
             // Phần đuôi của địa chỉ, đường dẫn, số: không phải gõ tắt.
             ("vnexpress.vn a@vn 2vn ", "vnexpress.vn a@vn 2vn "),
             ("vna Vieejt vn2", "vna Việt vn2"),
+            ("mix nayf ", "mix này "),
             ("vn\r", "Việt Nam\r"),
         ] {
             host.reset();
@@ -1519,6 +1523,13 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
             let got = host.text(0).replace("\r\n", "\r");
             report.check("gõ tắt", &keys_of(typed), expected, &got);
         }
+        host.reset();
+        for k in keys_of("nay ") {
+            host.press(k);
+        }
+        let t = unsafe { GetLocalTime() };
+        let today = format!("ngày {:02}/{:02}/{} ", t.wDay, t.wMonth, t.wYear);
+        report.check("gõ tắt: ngày", &keys_of("nay "), &today, &host.text(0));
         // Xoá bớt rồi mới kết thúc từ, và chuyển V/E thì không bung.
         host.reset();
         let mut keys = keys_of("vnn");

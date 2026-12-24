@@ -26,7 +26,8 @@ mod syllable;
 
 pub use charset::{Charset, convert_charset, detect_charset};
 pub use macros::{
-    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, glues_word, is_function_name,
+    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, fill_time, glues_word,
+    is_function_name,
 };
 
 /// Số phím tối đa của một từ. Quá số này engine ngừng xử lý từ đó
@@ -543,6 +544,7 @@ mod tests {
             &[
                 ("data keep MEET root ", "data keep MEET root "),
                 ("does more those Away ", "does more those Away "),
+                ("beef queue raw war Wrong ", "beef queue raw war Wrong "),
                 // Đủ dấu thanh, hoặc chỉ quên dấu thanh: vẫn là tiếng Việt.
                 ("mootj datas keeps ddeets ", "một dất kếp đết "),
                 ("vieet chawc nuwowc ddoocj ", "viêt chăc nươc độc "),
