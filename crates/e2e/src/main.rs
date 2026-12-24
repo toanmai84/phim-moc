@@ -2361,6 +2361,8 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             }
             '⎋' => Some(tap(0x1B)),
             '⇥' => Some(tap(0x09)),
+            // F12: bắt đầu ca mới trong cửa sổ của `run_host_keys`.
+            '⌂' => Some(tap(0x7B)),
             // Ctrl+Backspace: xoá cả từ.
             '⊠' => Some(vec![
                 (VK_LCONTROL.0, false),
@@ -2677,6 +2679,144 @@ fn run_host_edit(path: &str, kind: &str) -> ExitCode {
     }
 }
 
+/// Cửa sổ tự vẽ, không có ô nhập nào của Windows, ghi mọi phím và chữ nhận được ra `path`.
+/// `kind`: `game` = chỉ dùng phím (game, trình phát video, phím tắt một chữ cái); `ve-chu` = tự
+/// vẽ chữ, đặt chỗ hiện chữ khi bộ gõ bắt đầu ghép, không có con trỏ của Windows; `con-tro` = tự vẽ
+/// chữ, có con trỏ của Windows; `tu-lo` = tự hiện chữ đang ghép mà không cho biết chỗ; `menu` = chuột phải (hay phím M) mở menu có phím chọn nhanh.
+fn run_host_keys(path: &str, kind: &str) -> ExitCode {
+    use windows::Win32::UI::Input::Ime::{
+        CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreateCaret, CreatePopupMenu, DestroyCaret, DestroyMenu, MF_STRING,
+        PostMessageW, SetCaretPos, ShowCaret, TPM_LEFTALIGN, TrackPopupMenu, WM_APP, WM_COMMAND,
+        WM_KILLFOCUS, WM_SETFOCUS,
+    };
+    static LOG: Mutex<String> = Mutex::new(String::new());
+    static KIND: Mutex<String> = Mutex::new(String::new());
+    fn note(text: &str) {
+        if let Ok(mut log) = LOG.lock() {
+            log.push_str(text);
+        }
+    }
+    extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let kind = KIND.lock().map(|k| k.clone()).unwrap_or_default();
+        match msg {
+            WM_DESTROY => unsafe { PostQuitMessage(0) },
+            WM_KEYDOWN => note(&format!("+{:X} ", wparam.0)),
+            WM_KEYUP => note(&format!("-{:X} ", wparam.0)),
+            WM_CHAR => note(&format!(
+                "'{}' ",
+                char::from_u32(wparam.0 as u32)
+                    .unwrap_or('?')
+                    .escape_default()
+            )),
+            WM_COMMAND => note(&format!("#{} ", wparam.0)),
+            WM_SETFOCUS if kind == "con-tro" => unsafe {
+                let _ = CreateCaret(hwnd, None, 2, 20);
+                let _ = SetCaretPos(30, 30);
+                let _ = ShowCaret(Some(hwnd));
+            },
+            WM_KILLFOCUS if kind == "con-tro" => unsafe {
+                let _ = DestroyCaret();
+            },
+            WM_IME_STARTCOMPOSITION => {
+                note("[ghép] ");
+                // Nhận việc tự hiện chữ nhưng không cho biết chỗ.
+                if kind == "tu-lo" {
+                    return LRESULT(0);
+                }
+                if kind == "ve-chu" {
+                    unsafe {
+                        let imc = ImmGetContext(hwnd);
+                        let form = COMPOSITIONFORM {
+                            dwStyle: CFS_POINT,
+                            ptCurrentPos: POINT { x: 30, y: 30 },
+                            ..Default::default()
+                        };
+                        let _ = ImmSetCompositionWindow(imc, &form);
+                        let _ = ImmReleaseContext(hwnd, imc);
+                    }
+                }
+            }
+            WM_APP => unsafe {
+                if let Ok(menu) = CreatePopupMenu() {
+                    let _ = AppendMenuW(menu, MF_STRING, 1, w!("&Dán"));
+                    let _ = AppendMenuW(menu, MF_STRING, 2, w!("&Sao chép"));
+                    let _ = AppendMenuW(menu, MF_STRING, 3, w!("&Abc"));
+                    let _ = AppendMenuW(menu, MF_STRING, 4, w!("&Open"));
+                    let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, 200, 200, None, hwnd, None);
+                    let _ = DestroyMenu(menu);
+                }
+            },
+            _ => {}
+        }
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+    if let Ok(mut k) = KIND.lock() {
+        *k = kind.into();
+    }
+    let run = || -> Result<()> {
+        unsafe {
+            let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance,
+                lpszClassName: w!("PhimMocKeysHost"),
+                ..Default::default()
+            });
+            let main = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("PhimMocKeysHost"),
+                &HSTRING::from(format!("PhimMocKeys-{kind}")),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                60,
+                60,
+                640,
+                240,
+                None,
+                None,
+                Some(instance),
+                None,
+            )?;
+            let started = std::time::Instant::now();
+            SetTimer(Some(main), 1, 50, None);
+            let mut last = String::from("\0");
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x7B {
+                    // F12: xoá nhật ký để bắt đầu ca mới; menu thì mở menu.
+                    if let Ok(mut log) = LOG.lock() {
+                        log.clear();
+                    }
+                    if kind == "menu" {
+                        let _ = PostMessageW(Some(main), WM_APP, WPARAM(0), LPARAM(0));
+                    }
+                    continue;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                if started.elapsed().as_secs() > 300 {
+                    let _ = DestroyWindow(main);
+                }
+                let log = LOG.lock().map(|l| l.clone()).unwrap_or_default();
+                if log != last {
+                    let _ = std::fs::write(path, &log);
+                    last = log;
+                }
+            }
+        }
+        Ok(())
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 const LIFETIMES: [&str; 3] = ["luồng thoát", "luồng TSF thoát", "gỡ COM"];
 
 /// Ứng dụng dọn dẹp ẩu không được sập vì bộ gõ. Mỗi ca chạy trong một tiến trình riêng
@@ -2746,6 +2886,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("host-edit") {
         let arg = |n| std::env::args().nth(n).unwrap_or_default();
         return run_host_edit(&arg(2), &arg(3));
+    }
+    if std::env::args().nth(1).as_deref() == Some("host-keys") {
+        let arg = |n| std::env::args().nth(n).unwrap_or_default();
+        return run_host_keys(&arg(2), &arg(3));
     }
     if std::env::args().nth(1).as_deref() == Some("tray-menu") {
         let path = std::env::args()

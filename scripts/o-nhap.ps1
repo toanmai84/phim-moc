@@ -147,7 +147,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         for ($i = 0; $i -lt 40 -and -not $mine; $i++) {
             Start-Sleep -Milliseconds 250
             $ids = @(Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object ProcessId)
-            $mine = Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+            $mine = Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
         }
         if (-not $mine) { $script:failed++; Write-Host "  [$name] SAI : không mở được cửa sổ thử"; return }
         Start-Sleep -Milliseconds 1200
@@ -173,7 +173,11 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
             }
         } finally {
             Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Milliseconds 300
+            # Chờ thoát hẳn: không thì ca sau có thể lấy nhầm cửa sổ sắp đóng của ca này.
+            for ($i = 0; $i -lt 25; $i++) {
+                Start-Sleep -Milliseconds 200
+                if (-not (Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*")) { break }
+            }
         }
     }
 }

@@ -277,7 +277,7 @@ function Test-Menu([IntPtr]$hwnd) {
     if (Get-Process phimmoc-settings -ErrorAction SilentlyContinue) { Write-Host '  [Notepad menu] bỏ qua mở cài đặt: cửa sổ đang mở sẵn'; return }
     & $exe tray-menu $shot "hwnd:$hwnd" '↑↑⏎' | Out-Null
     $p = $null
-    for ($i = 0; $i -lt 30 -and -not $p; $i++) { Start-Sleep -Milliseconds 100; $p = Get-Process phimmoc-settings -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 }
+    for ($i = 0; $i -lt 30 -and -not $p; $i++) { Start-Sleep -Milliseconds 100; $p = Get-Process phimmoc-settings -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } }
     if (-not $p) { Write-Host "  [Notepad menu] SAI : không mở được cửa sổ cài đặt (ảnh: $shot)"; $script:failed++; return }
     $front = [PM.Screen]::GetForegroundWindow() -eq $p.MainWindowHandle
     $len = [uint32]0; $packaged = [PM.Screen]::GetPackageFullName($p.Handle, [ref]$len, [IntPtr]::Zero) -ne 15700
@@ -298,7 +298,7 @@ function Test-Menu([IntPtr]$hwnd) {
     foreach ($m in @('↑↑↑⏎', 'Chuyển mã'), @('↑⏎', 'Giới thiệu')) {
         & $exe tray-menu $shot "hwnd:$hwnd" $m[0] | Out-Null
         $p = $null
-        for ($i = 0; $i -lt 30 -and -not $p; $i++) { Start-Sleep -Milliseconds 100; $p = Get-Process phimmoc-settings -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 }
+        for ($i = 0; $i -lt 30 -and -not $p; $i++) { Start-Sleep -Milliseconds 100; $p = Get-Process phimmoc-settings -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } }
         if ($p -and $p.MainWindowTitle -like "$($m[1])*" -and [PM.Screen]::GetForegroundWindow() -eq $p.MainWindowHandle) { Write-Host "  [Notepad menu] đúng: cửa sổ $($m[1]) ở tiền cảnh" }
         else { Write-Host "  [Notepad menu] SAI : cửa sổ $($m[1]) -> '$($p.MainWindowTitle)' (ảnh: $shot)"; $script:failed++ }
         if ($p) { [void]$p.CloseMainWindow(); [void]$p.WaitForExit(3000) }
@@ -314,7 +314,7 @@ if ($Apps -notcontains 'Notepad') {
     Write-Host '==> Notepad'
     Start-Process notepad.exe
     Start-Sleep 4
-    $np = Get-Process notepad | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+    $np = Get-Process notepad | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
     Test-App 'Notepad' $np.MainWindowHandle
     Test-Menu $np.MainWindowHandle
     Stop-Process -Id $np.Id -Force

@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.3**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản thử 0.2.4**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -98,6 +98,7 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\scripts\real-apps.ps1      # gõ phím thật vào Notepad, Edge, Chrome, Word, Windows Terminal (tự mở, tự đóng); -Apps Word để thử riêng, -Only để lọc ca
 .\scripts\settings-ui.ps1    # thử cửa sổ cài đặt trên khoá registry riêng (vài giây)
 .\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
+.\scripts\noi-khac.ps1       # gõ phím thật vào nơi không phải ô nhập: cửa sổ kiểu game, menu, ô tự vẽ, cửa sổ lệnh cổ điển
 .\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại
 .\scripts\quick-ui.ps1       # thử ô gõ nhanh
 .\scripts\tao-chung-chi.ps1  # một lần: tạo chứng chỉ tự ký để ký bộ cài

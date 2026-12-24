@@ -202,3 +202,74 @@ fn backspace_keeps_the_rest_of_every_syllable() {
     failures.truncate(40);
     assert!(failures.is_empty(), "{count} lỗi:\n{}", failures.join("\n"));
 }
+
+/// Các phím dấu phụ của `word`: (chữ nhận dấu, phím). Một phím `w`/`7` lo cả "ươ".
+fn mark_keys(word: &Word, method: InputMethod) -> Vec<(usize, char)> {
+    let mut marks: Vec<(usize, char)> = Vec::new();
+    for (i, l) in word.letters.iter().enumerate() {
+        let Some(key) = mark_key(l.mark, l.base, method) else {
+            continue;
+        };
+        if l.mark == Mark::Horn && marks.last().is_some_and(|&last| last == (i - 1, key)) {
+            marks.pop();
+        }
+        marks.push((i, key));
+    }
+    marks
+}
+
+/// Mọi thứ tự gõ hay gặp: phím thanh ở bất kỳ đâu từ cuối vần trở đi, phím dấu phụ ngay sau chữ
+/// của nó hoặc dồn ra cuối từ ("ddungwf", "duwngdf"…).
+#[test]
+fn marks_and_tones_may_come_at_any_later_point() {
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    for method in [InputMethod::Telex, InputMethod::Vni] {
+        let options = Options {
+            input_method: method,
+            ..Options::default()
+        };
+        for (word, nucleus_end) in &all_syllables() {
+            let expected = syllable::render(word, options.tone_style);
+            // Cố ý: "thuow", "huow", "khuow" ra "uơ" để gõ được "thuở", "huơ", "khuơ".
+            let toneless = Word {
+                tone: Tone::None,
+                ..word.clone()
+            };
+            let toneless = syllable::render(&toneless, options.tone_style);
+            if ["thươ", "hươ", "khươ"].contains(&toneless.as_str()) {
+                continue;
+            }
+            let marks = mark_keys(word, method);
+            let tone = tone_key(word.tone, method);
+            let end = word.letters.len();
+            // `late`: số dấu phụ đầu tiên bị dồn ra cuối từ.
+            for late in 0..=marks.len() {
+                for tone_at in nucleus_end - 1..=end {
+                    let mut keys = String::new();
+                    for (i, l) in word.letters.iter().enumerate() {
+                        keys.push(l.base);
+                        let now = marks.iter().skip(late).filter(|&&(at, _)| at == i);
+                        keys.extend(now.map(|&(_, key)| key));
+                        if i == tone_at {
+                            keys.extend(tone);
+                        }
+                    }
+                    keys.extend(marks.iter().take(late).map(|&(_, key)| key));
+                    if tone_at == end {
+                        keys.extend(tone);
+                    }
+                    checked += 1;
+                    let got = convert(&keys, &options);
+                    if got != expected {
+                        failures.push(format!("{method:?}: {keys} → {got} (cần {expected})"));
+                    }
+                }
+            }
+        }
+    }
+    let count = failures.len();
+    failures.truncate(40);
+    assert!(checked > 100_000, "chỉ thử {checked} ca");
+    assert!(failures.is_empty(), "{count} lỗi:\n{}", failures.join("\n"));
+}

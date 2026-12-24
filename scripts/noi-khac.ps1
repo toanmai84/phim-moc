@@ -1,0 +1,81 @@
+﻿# Gõ phím thật vào những nơi KHÔNG phải ô nhập của Windows: cửa sổ tự vẽ (game, trình phát video,
+# phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
+# đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
+# Cách chạy: .\scripts\noi-khac.ps1 (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
+param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'lenh'), [int]$Gap = 30)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$Kinds = @($Kinds -split ',' | ForEach-Object { $_.Trim() })
+$exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
+$tmp = Join-Path $env:TEMP "phimmoc-noi-khac-$PID"; New-Item -ItemType Directory $tmp | Out-Null
+$script:failed = 0; $script:passed = 0
+function Check([string]$name, [string]$got, [string]$want) {
+    if ($got -ceq $want) { $script:passed++; Write-Host "  đúng: $name -> $got" }
+    else { $script:failed++; Write-Host "  SAI : $name -> '$got'`n        mong '$want'" }
+}
+# Dấu [ghép] ở đầu là câu bộ gõ hỏi xem cửa sổ có nhập chữ không (`places_composition`).
+# Cửa sổ thật sự nhận phím "abc": mỗi phím là nhấn, chữ, nhả.
+function Plain([string]$keys) { (@($keys.ToCharArray() | ForEach-Object { $v = '{0:X}' -f [int][char]([string]$_).ToUpper(); "+$v '$_' -$v" }) -join ' ') }
+function Chars([string]$log) { -join ([regex]::Matches($log, "'((?:\\u\{[0-9a-f]+\}|\\.|[^'])+)'") | ForEach-Object { $c = $_.Groups[1].Value; if ($c -match '^\\u\{(.+)\}$') { [char][Convert]::ToInt32($Matches[1], 16) } else { $c } }) }
+# Ô tạm mà Windows hiện chữ đang ghép cho cửa sổ không biết tự hiện.
+Add-Type -Namespace PN -Name W -MemberDefinition @'
+delegate bool Each(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+public static string Boxes() { var found = ""; EnumWindows((h, l) => { var s = new System.Text.StringBuilder(99); GetClassNameW(h, s, 99); if (IsWindowVisible(h) && s.ToString().Contains("MSCTFIME")) found += s + ";"; return true; }, IntPtr.Zero); return found; }
+'@
+function Get-Boxes { [PN.W]::Boxes() }
+$running = @()
+function Open-Host([string]$verb, [string]$kind) {
+    $file = "$tmp\$kind.txt"
+    $si = New-Object Diagnostics.ProcessStartInfo (Resolve-Path $exe).Path, "$verb `"$file`" $kind"
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $script:running += [Diagnostics.Process]::Start($si); Start-Sleep -Milliseconds 1200
+    $file
+}
+function Send([string]$kind, [string]$keys) { & $exe type-window "PhimMocKeys-$kind" $keys $Gap keep | Out-Null; if ($LASTEXITCODE) { throw "không gõ được vào $kind" }; Start-Sleep -Milliseconds 500 }
+function Read-Log([string]$f) { ([IO.File]::ReadAllText($f) -replace '\+7B |-7B ', '').Trim() }
+# Cửa sổ lệnh cổ điển (conhost, không phải Windows Terminal). `rem` là ghi chú, không chạy gì.
+function Test-Console {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $script:running += Start-Process conhost.exe 'cmd.exe /k title PhimMocConsole' -PassThru
+    Start-Sleep 2
+    $name = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'PhimMocConsole'
+    $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $name)
+    if (-not $win) { Check 'cửa sổ lệnh' 'không thấy' 'thấy'; return }
+    & $exe type-window "hwnd:$($win.Current.NativeWindowHandle)" 'rem Vieejt Nam dduwowngf.' $Gap keep | Out-Null
+    Start-Sleep -Milliseconds 700
+    $has = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty), $true
+    $text = $win.FindFirst('Subtree', $has).GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+    Check 'cửa sổ lệnh cổ điển' ([regex]::Match($text, 'rem .*').Value.Trim()) 'rem Việt Nam đường.'
+}
+& "$PSScriptRoot\dll-thu.ps1"
+try {
+    [void](Open-Host 'host-edit' 'ngonngu')
+    $saved = & $exe language PhimMocEditngonngu 042a
+    foreach ($kind in $Kinds) {
+        Write-Host "==> $kind"
+        if ($kind -eq 'lenh') { Test-Console; continue }
+        $f = Open-Host 'host-keys' $kind
+        switch ($kind) {
+            'game' {
+                foreach ($k in 'wasd', 'ddaa', 'ssff', 'f', 'uw') { Send $kind "⌂$k"; Check "phím $k" ((Read-Log $f) -replace '^\[ghép\] ', '') (Plain $k); Check "không hiện ô chữ ở góc màn hình" (Get-Boxes) '' }
+            }
+            'menu' {
+                foreach ($m in @('s', 2), @('d', 1), @('a', 3), @('o', 4)) { Send $kind '⌂'; Send $kind $m[0]; Check "menu, phím $($m[0])" ([regex]::Match((Read-Log $f), '#\d+').Value) "#$($m[1])"; Send $kind '⎋' }
+            }
+            default {
+                foreach ($k in @('Vieejt Nam ', 'Việt Nam '), @('dduwowngf ', 'đường ')) { Send $kind "⌂$($k[0])"; Check "gõ $($k[0])" (Chars (Read-Log $f)) $k[1] }
+            }
+        }
+    }
+} finally {
+    if ($saved -and $saved -ne '042a') { & $exe language PhimMocEditngonngu $saved | Out-Null }
+    $running | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    & "$PSScriptRoot\dll-thu.ps1" -Off
+    Start-Sleep -Milliseconds 300; Remove-Item $tmp -Recurse -ErrorAction SilentlyContinue
+}
+Write-Host "`n$script:passed ca đúng, $script:failed ca sai"
+if ($script:failed) { exit 1 }

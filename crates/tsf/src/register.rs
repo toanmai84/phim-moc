@@ -25,6 +25,8 @@ use windows::Win32::UI::TextServices::{
 };
 use windows::core::{Error, GUID, HSTRING, Result};
 
+use phimmoc_config::registry::{get_string, subkeys};
+
 use crate::{CLSID_PHIMMOC, DISPLAY_NAME, DLL_MODULE, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 
 const CATEGORIES: [GUID; 4] = [
@@ -102,6 +104,12 @@ pub(crate) fn register() -> Result<()> {
     set_string(&inproc, None, &path)?;
     set_string(&inproc, Some("ThreadingModel"), "Apartment")?;
 
+    // Nâng cấp chỉ thay file DLL. Đăng ký lại một bộ gõ đang dùng có thể làm Windows bỏ nó khỏi
+    // phiên làm việc: ứng dụng mở sau đó báo "VIE" mà gõ không ra dấu.
+    if already_registered() {
+        return Ok(());
+    }
+
     let _com = ComGuard::new()?;
     let desc: Vec<u16> = DISPLAY_NAME.encode_utf16().collect();
     unsafe {
@@ -128,6 +136,24 @@ pub(crate) fn register() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Windows đã ghi đúng những gì [`register`] sắp ghi (tên, không biểu tượng, đủ category).
+fn already_registered() -> bool {
+    let tip = format!(r"SOFTWARE\Microsoft\CTF\TIP\{{{CLSID_PHIMMOC:?}}}");
+    let profile =
+        format!(r"{tip}\LanguageProfile\0x{LANGID_VIETNAMESE:08x}\{{{PROFILE_PHIMMOC:?}}}");
+    let read = |name| get_string(HKEY_LOCAL_MACHINE, &profile, name);
+    let categories = subkeys(
+        HKEY_LOCAL_MACHINE,
+        &format!(r"{tip}\Category\Item\{{{CLSID_PHIMMOC:?}}}"),
+    );
+    read("Description").as_deref() == Some(DISPLAY_NAME)
+        && read("IconFile").is_none_or(|icon| icon.is_empty())
+        && CATEGORIES.iter().all(|cat| {
+            let cat = format!("{{{cat:?}}}");
+            categories.iter().any(|c| c.eq_ignore_ascii_case(&cat))
+        })
 }
 
 fn tsf_key_exists() -> bool {
@@ -208,5 +234,15 @@ pub(crate) fn unregister() -> Result<()> {
     match first_error {
         Some(e) => Err(e),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Cách đọc phải khớp đúng những gì Windows ghi khi đăng ký.
+    #[test]
+    #[ignore = "cần máy đã cài Phím Mộc"]
+    fn an_installed_copy_is_seen_as_registered() {
+        assert!(super::already_registered());
     }
 }

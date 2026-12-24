@@ -21,19 +21,27 @@ use phimmoc_engine::{
     Engine, InputMethod, MAX_WORD_KEYS, Macros, Options, ToneStyle, ends_macro, glues_word,
     is_function_name,
 };
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::VT_I4;
+use windows::Win32::UI::Input::Ime::{
+    CFS_DEFAULT, COMPOSITIONFORM, ImmGetCompositionWindow, ImmGetContext, ImmGetDefaultIMEWnd,
+    ImmReleaseContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicode,
     VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_MENU, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT,
+    VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, KillTimer, SetTimer,
+    CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, KillTimer,
+    SendMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROC,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
@@ -563,11 +571,15 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
     if vk == u32::from(VK_PACKET.0) {
         return pass;
     }
+    // Bàn phím số là để gõ số: kiểu VNI chỉ bỏ dấu bằng hàng số phía trên.
+    if (u32::from(VK_NUMPAD0.0)..=u32::from(VK_NUMPAD9.0)).contains(&vk) {
+        return pass;
+    }
     match key_char(vk, lparam) {
         // Chỉ hỏi ở đầu từ: đang gõ dở thì chắc chắn không phải ô mật khẩu.
         Some(c) if state.borrow().engine.accepts_key(c) => {
             let ask = !composing && !state.borrow().vietnamese_in_password;
-            let no_text = !composing && is_imm32(ctx) && focus_takes_no_text();
+            let no_text = !composing && is_imm32(ctx) && focus_takes_no_text(ctx);
             if no_text || (ask && is_password(state, ctx)) {
                 KeyAction::Pass
             } else {
@@ -778,6 +790,14 @@ fn is_imm32(ctx: &ITfContext) -> bool {
     })
 }
 
+/// Context do chính Windows dựng lên cho cửa sổ không biết TSF. Windows Terminal tự khai context
+/// thật của nó là "tạm thời" y như vậy, chỉ khác ở hai bit cao này (đo trên Windows 11, không có
+/// trong tài liệu). Không thấy bit nào thì coi là ô nhập thật: gõ được tiếng Việt như thường.
+fn is_emulated(ctx: &ITfContext) -> bool {
+    const BY_WINDOWS: u32 = 0xC000_0000;
+    unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & BY_WINDOWS != 0)
+}
+
 /// Việc phải làm trước khi chốt từ vì phím `vk`, ở mọi chỗ chốt.
 fn finish_word(state: &Shared, vk: u32, lparam: LPARAM) {
     if !expand_macro(state, vk, lparam) {
@@ -962,20 +982,99 @@ fn commit_in_order(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) ->
     resend_key(vk, lparam)
 }
 
-/// Phím đang tới danh sách, cây thư mục, nút bấm… chứ không phải ô nhập: gõ chữ ở đó là để nhảy
-/// tới mục có tên bắt đầu như vậy. Windows vẫn giả lập ô nhập IMM32 cho chúng, nên nếu bộ gõ gom
-/// phím thì phím không tới nơi, còn chữ hiện trong một ô tạm ở góc trên bên trái màn hình.
-fn focus_takes_no_text() -> bool {
-    if !is_list_or_button(&focused_class()) {
-        return false;
-    }
-    // Loại cửa sổ này có thể tự vẽ ô nhập bên trong: lúc đó nó có con trỏ nhập chữ.
+/// Phím đang tới chỗ không nhập chữ: danh sách (gõ chữ là để nhảy tới mục), nút bấm, game, trình
+/// phát video, phần mềm có phím tắt một chữ cái… Windows giả lập ô nhập IMM32 cho mọi cửa sổ, nên
+/// nếu bộ gõ gom phím ở đó thì phím không tới nơi, còn chữ hiện trong một ô tạm ở góc trên bên trái
+/// màn hình.
+fn focus_takes_no_text(ctx: &ITfContext) -> bool {
     let mut info = GUITHREADINFO {
         cbSize: size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
     };
-    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) }.is_ok()
-        && info.hwndCaret.is_invalid()
+    let asked = unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) };
+    // Có con trỏ nhập chữ của Windows: chắc chắn là ô nhập.
+    if asked.is_err() || !info.hwndCaret.is_invalid() {
+        return false;
+    }
+    is_list_or_button(&focused_class())
+        || (is_emulated(ctx) && !places_composition(unsafe { GetFocus() }))
+}
+
+/// Cửa sổ tự vẽ có biết hiện chữ đang ghép không. Phần mềm tự vẽ ô nhập phải cho bộ gõ biết chỗ
+/// hiện chữ, hoặc nhận việc tự hiện chữ, muộn nhất là lúc bộ gõ bắt đầu ghép; game, trình phát
+/// video… thì để mặc Windows lo.
+fn places_composition(window: HWND) -> bool {
+    /// Trong khoảng này thì dùng lại câu trả lời trước: Windows hỏi mỗi phím hai lần, và giữ lì
+    /// phím trong game thì phím lặp 30 lần mỗi giây.
+    const KEEP_MS: u64 = 300;
+    thread_local! {
+        static LAST: Cell<(isize, u64, bool)> = const { Cell::new((0, 0, false)) };
+    }
+    if window.is_invalid() || composition_place(window) != Some(CFS_DEFAULT) {
+        return true;
+    }
+    let now = unsafe { GetTickCount64() };
+    let (asked, at, answer) = LAST.get();
+    if asked == window.0 as isize && now.saturating_sub(at) < KEEP_MS {
+        return answer;
+    }
+    let draws = draws_composition(window);
+    let answer = draws || composition_place(window) != Some(CFS_DEFAULT);
+    trace!(
+        "cửa sổ tự vẽ {}: tự hiện chữ {draws}, nhập chữ {answer}",
+        focused_class()
+    );
+    LAST.set((window.0 as isize, now, answer));
+    answer
+}
+
+thread_local! {
+    /// Windows đã nhận việc hiện chữ thay cho cửa sổ đang được hỏi.
+    static LEFT_TO_WINDOWS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Báo cho cửa sổ một lần ghép chữ bị bỏ ngang (chuyện mà phần mềm nào cũng gặp), xem nó tự hiện
+/// chữ hay để mặc: để mặc thì Windows chuyển thông điệp tới cửa sổ bộ gõ mặc định của luồng.
+fn draws_composition(window: HWND) -> bool {
+    unsafe extern "system" fn watch(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 && lparam.0 != 0 {
+            let sent = unsafe { &*(lparam.0 as *const CWPSTRUCT) };
+            if sent.message == WM_IME_STARTCOMPOSITION
+                && sent.hwnd == unsafe { ImmGetDefaultIMEWnd(sent.hwnd) }
+            {
+                LEFT_TO_WINDOWS.set(true);
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+    LEFT_TO_WINDOWS.set(false);
+    unsafe {
+        let hook = SetWindowsHookExW(WH_CALLWNDPROC, Some(watch), None, GetCurrentThreadId());
+        SendMessageW(window, WM_IME_STARTCOMPOSITION, None, None);
+        SendMessageW(window, WM_IME_ENDCOMPOSITION, None, None);
+        match hook {
+            Ok(hook) => {
+                let _ = UnhookWindowsHookEx(hook);
+                !LEFT_TO_WINDOWS.get()
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// Kiểu đặt chỗ hiện chữ đang ghép. `None` nếu cửa sổ không có bộ gõ kiểu IMM32.
+fn composition_place(window: HWND) -> Option<u32> {
+    unsafe {
+        let imc = ImmGetContext(window);
+        if imc.is_invalid() {
+            return None;
+        }
+        let mut form = COMPOSITIONFORM::default();
+        // Chưa ai đặt thì Windows trả lời "không có": cũng là chưa đặt.
+        let set = ImmGetCompositionWindow(imc, &mut form).as_bool();
+        let _ = ImmReleaseContext(window, imc);
+        Some(if set { form.dwStyle } else { CFS_DEFAULT })
+    }
 }
 
 /// Tên lớp cửa sổ là loại chỉ để chọn, bấm. WinForms, Delphi… thêm chữ quanh tên gốc
