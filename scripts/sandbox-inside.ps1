@@ -74,9 +74,17 @@ function Press([Diagnostics.Process]$p, [string]$head, [int]$id) {
 # Chương trình nhớ bàn phím, do tác vụ của Windows chạy.
 function Keeper { @(Get-CimInstance Win32_Process -Filter "Name='phimmoc-settings.exe'" | Where-Object CommandLine -match '--(sign-in|keep-choice)') }
 function Start-Keeper {
+    foreach ($n in $logs) { Remove-ItemProperty 'HKCU:\Software\PhimMoc' $n -ErrorAction SilentlyContinue }
     Start-ScheduledTask PhimMoc -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 40 -and -not (Keeper); $i++) { Start-Sleep -Milliseconds 250 }
     Check 'tác vụ của Windows chạy được chương trình nhớ bàn phím' (@(Keeper).Count -eq 1) "$((Keeper).CommandLine)"
+}
+# Lúc đầu nó còn canh: bàn phím đổi mà không ai bấm phím nào thì nó đổi lại. e2e đổi bàn phím đúng kiểu đó.
+$logs = 'LastSignIn', 'LastUnlock'
+function KeeperLog { $k = Get-ItemProperty 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue; ($logs | ForEach-Object { $k.$_ }) -join ' | ' }
+function Wait-Keeper {
+    for ($i = 0; $i -lt 300 -and (KeeperLog) -notmatch 's xong'; $i++) { Start-Sleep -Milliseconds 250 }
+    Check 'chương trình nhớ bàn phím canh xong' ((KeeperLog) -match 's xong') (KeeperLog)
 }
 # Mở một ô nhập trong tiến trình mới, chọn Phím Mộc rồi gõ phím thật. Gõ tắt chỉ Phím Mộc mới có: Telex sẵn
 # của Windows cũng gõ ra được "Việt".
@@ -144,6 +152,7 @@ try {
     Start-Keeper
 
     Log '== Gõ qua TSF'
+    Wait-Keeper
     if (-not (Test-Path "$in\nhanh.txt")) { foreach ($a in 'x64', 'x86') { Typing "e2e $a" $a 100 } }
 
     Log '== Cửa sổ cài đặt, kèm sửa bàn phím bị gỡ và phím nóng bị bật lại'
@@ -219,6 +228,7 @@ try {
     $p = Pending; Check 'không hẹn xoá nhầm file chính' (-not ($p -match 'phimmoc_tsf\.dll$|phimmoc-setup\.exe$')) "(hẹn: $($p.Count))"
     # Ô nhập đang giữ tiền cảnh: đóng nó thì TSF mới đưa phím cho chương trình thử.
     foreach ($e in $edits) { [void]$e.CloseMainWindow(); [void]$e.WaitForExit(5000) }; Start-Sleep 1
+    Wait-Keeper
     Typing 'gõ sau khi cài đè'
 
     Log '== Bấm Gỡ sạch nhưng không xin được quyền quản trị: mọi thứ phải còn nguyên'

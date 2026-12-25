@@ -174,6 +174,16 @@ fn regsvr32(system: &str, dll: &Path, remove: bool) -> Result<()> {
 }
 
 pub(crate) fn install() -> Result<()> {
+    // Cài bằng tài khoản quản trị khác thì bàn phím nền của người dùng không nằm ở tài khoản này.
+    let prepared = phimmoc_keyboard::prepare().unwrap_or(false);
+    let result = install_files();
+    if prepared {
+        let _ = phimmoc_keyboard::undo_prepare();
+    }
+    result
+}
+
+fn install_files() -> Result<()> {
     if SETTINGS_BYTES.is_empty() || DLLS.iter().any(|(_, bytes, _)| bytes.is_empty()) {
         return Err("Bộ cài này được build thiếu file (dùng scripts\\build-setup.ps1).".into());
     }

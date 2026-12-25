@@ -130,27 +130,29 @@ fn layout_or_tip(flags: u32) -> Result<()> {
             input.install(PCWSTR(HSTRING::from(layout).as_ptr()), 0);
         }
     }
-    let prepared = flags != ILOT_UNINSTALL && needs_us_layout();
-    if prepared {
-        set_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE, US)?;
-    }
+    let prepared = flags != ILOT_UNINSTALL && prepare()?;
     if input.install(PCWSTR(id.as_ptr()), flags) {
         return Ok(());
     }
     if prepared {
-        delete_value(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE)?;
+        undo_prepare()?;
     }
     Err("Windows không cập nhật được danh sách bàn phím.".into())
 }
 
-/// Người dùng chưa có bàn phím Tiếng Việt nào, và Windows chưa ghi bàn phím nền cho Tiếng Việt.
+/// Ghi sẵn bàn phím nền (Mỹ) cho Tiếng Việt nếu người dùng chưa có. Phải gọi **trước khi đăng ký** bộ gõ
+/// với Windows. Trả về: có ghi không, để [`undo_prepare`] khi việc cài dừng giữa chừng.
 ///
-/// Thêm Phím Mộc thì Windows tự ghi bàn phím Mỹ (kể cả ở máy dùng bàn phím Đức), nhưng Windows 10 có
-/// lúc nạp bàn phím Tiếng Việt gốc vào phiên trước khi ghi xong: tới khi đăng xuất, hàng số ra "ăâê".
-/// Ghi sẵn thì không còn lúc nào để nạp nhầm (đo trên Windows Server 2022: 10 trên 21 máy bị, ghi sẵn
-/// thì 0 trên 8).
-fn needs_us_layout() -> bool {
-    get_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE).is_none() && !loads_vietnamese()
+/// Thêm Phím Mộc thì Windows cũng tự ghi đúng như vậy (kể cả ở máy dùng bàn phím Đức). Nhưng vừa đăng
+/// ký xong, có lúc nó đã nạp bàn phím Tiếng Việt vào phiên, mà chưa có dòng này thì đó là bàn phím gốc:
+/// tới khi đăng xuất, hàng số gõ ra "ăâê". Lúc bị lúc không, trên cả Windows 10 lẫn 11.
+pub fn prepare() -> Result<bool> {
+    let known = get_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE).is_some();
+    if known || loads_vietnamese() {
+        return Ok(false);
+    }
+    set_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE, US)?;
+    Ok(true)
 }
 
 /// Danh sách nạp khi đăng nhập có bàn phím Tiếng Việt, kể cả bộ gõ nằm trên bàn phím khác.
@@ -161,8 +163,8 @@ fn loads_vietnamese() -> bool {
         .any(|layout| layout.eq_ignore_ascii_case(PLAIN_VIETNAMESE))
 }
 
-/// Gỡ xong mà không còn bàn phím Tiếng Việt nào thì bàn phím nền cũng không để lại. Windows không tự xoá.
-fn forget_us_layout() -> Result<()> {
+/// Bỏ bàn phím nền do [`prepare`] ghi, nếu không còn bàn phím Tiếng Việt nào cần. Windows không tự xoá.
+pub fn undo_prepare() -> Result<()> {
     let ours = get_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE).as_deref() == Some(US);
     if ours && !loads_vietnamese() {
         return delete_value(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE);
@@ -301,7 +303,7 @@ pub fn disable() -> Result<()> {
     };
     reload_hotkeys();
     let startup = restore_startup();
-    let base = forget_us_layout();
+    let base = undo_prepare();
     tip.and(hotkey).and(startup).and(base)
 }
 

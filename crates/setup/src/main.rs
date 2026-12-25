@@ -110,7 +110,14 @@ fn install(silent: bool, parent: HWND) -> Result<()> {
         return Err(NOT_X64.into());
     }
     let was_keeping = user::stop_keeping();
-    if let Err(e) = machine_step(false, silent, parent) {
+    let prepared = user::prepare();
+    if let Err(e) = prepared
+        .clone()
+        .and_then(|_| machine_step(false, silent, parent))
+    {
+        if prepared == Ok(true) {
+            let _ = user::undo_prepare();
+        }
         // Không cấp quyền quản trị thì bản cũ còn nguyên: chạy lại chương trình vừa tắt.
         if was_keeping {
             keep_choice(silent);
