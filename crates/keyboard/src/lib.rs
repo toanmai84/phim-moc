@@ -342,6 +342,7 @@ pub fn forget(keep: bool) -> Result<()> {
             signin::LOG,
             signin::UNLOCK_LOG,
             signin::CHOICE,
+            phimmoc_config::FAULTS,
         ]
         .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
         .into_iter()

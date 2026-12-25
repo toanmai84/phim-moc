@@ -22,7 +22,10 @@
 //! Bộ kiểm thử đặt biến môi trường `PHIMMOC_SETTINGS_KEY` để dùng khoá riêng, không đụng
 //! cài đặt thật của người dùng.
 
+mod faults;
 pub mod registry;
+
+pub use faults::{NAME as FAULTS, faults, now, record_faults};
 
 use std::sync::OnceLock;
 

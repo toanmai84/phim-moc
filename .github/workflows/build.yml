@@ -8,6 +8,9 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  # Mỗi tháng một lần, dù mã không đổi: Windows hay Rust cập nhật có thể làm hỏng bộ gõ.
+  schedule:
+    - cron: '17 3 1 * *'
 permissions:
   contents: read
 defaults:
@@ -17,8 +20,12 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Rust
@@ -30,18 +37,25 @@ jobs:
         run: .\scripts\check.ps1 -Quick
       - name: Đóng gói bộ cài
         run: .\scripts\build-setup.ps1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: phimmoc-setup
           path: dist/phimmoc-setup.exe
           if-no-files-found: error
+      # Ai cũng kiểm được file tải về đúng là file build ở đây:
+      #   gh attestation verify phimmoc-setup.exe -R toanmai84/phim-moc
+      - name: Chứng thực nguồn gốc
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: dist/phimmoc-setup.exe
       - name: Chương trình gõ thử cho bước cài thử
         run: |
           New-Item -ItemType Directory thu | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x64.exe
           Copy-Item target\i686-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x86.exe
           Copy-Item scripts\sandbox-inside.ps1, scripts\settings-ui.ps1, scripts\quick-ui.ps1 thu
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: thu
           path: thu
@@ -59,7 +73,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: C:\phimmoc-in
           merge-multiple: true
@@ -75,7 +89,7 @@ jobs:
         run: |
           New-Item -ItemType Directory C:\phimmoc-out | Out-Null
           & C:\phimmoc-in\sandbox-inside.ps1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: ket-qua-${{ matrix.os }}
@@ -88,7 +102,7 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: phimmoc-setup
           path: C:\phimmoc-in

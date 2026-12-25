@@ -44,6 +44,7 @@ use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC, diagnose};
 
+use phimmoc_config::now;
 use phimmoc_config::registry::{get_string, set_string};
 
 use crate::{Problem, SETTINGS, find_problems, is_vietnamese, session_layouts, startup_layout};
@@ -294,6 +295,8 @@ fn is_recent(input: Option<u32>) -> bool {
 
 struct Log {
     name: &'static str,
+    /// Ngày giờ bắt đầu: nhật ký cũ nằm lại tới lần sau, không có ngày thì dễ đọc nhầm.
+    date: String,
     started: Instant,
     lines: Vec<String>,
 }
@@ -311,7 +314,7 @@ impl Log {
             HKEY_CURRENT_USER,
             SETTINGS,
             self.name,
-            &self.lines.join("; "),
+            &format!("{}: {}", self.date, self.lines.join("; ")),
         );
     }
 }
@@ -601,6 +604,7 @@ pub fn keep_choice(restore: bool) {
     while !STOPPED.get() {
         let mut log = Log {
             name,
+            date: now(),
             started: Instant::now(),
             lines: Vec::new(),
         };

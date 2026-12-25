@@ -17,8 +17,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN,
+    VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr,
@@ -34,6 +35,11 @@ const ID_LINE: i32 = 300;
 const ID_NOTE: i32 = 301;
 /// Bộ đếm giờ xem người dùng đang ở cửa sổ nào.
 const LOOK: usize = 1;
+/// Bộ đếm giờ xem lại bàn phím ngay sau khi ô lên trước (xem [`hold`]).
+const HOLD: usize = 2;
+/// Hỏi lại mấy lần, cách nhau bao nhiêu mili giây. Ngắn hơn thời gian người dùng kịp tự đổi bàn phím.
+const HOLD_TIMES: u32 = 4;
+const HOLD_EVERY: u32 = 30;
 /// Ô chat của game thường ngắn hơn nhiều; đây chỉ là mức chặn.
 const MAX_LINE: usize = 2000;
 /// Số chữ gửi mỗi lần.
@@ -56,6 +62,10 @@ thread_local! {
     static TARGET: Cell<HWND> = Cell::default();
     /// Cửa sổ ở tiền cảnh lúc nhìn lần trước.
     static SEEN: Cell<HWND> = Cell::default();
+    /// Lần nhìn trước, ô này có ở tiền cảnh không.
+    static FRONT: Cell<bool> = const { Cell::new(false) };
+    /// Còn hỏi lại bàn phím mấy lần nữa.
+    static HOLDING: Cell<u32> = const { Cell::new(0) };
     /// Bàn phím trước khi mở ô, để trả lại.
     static KEYBOARD: RefCell<Option<Keyboard>> = const { RefCell::new(None) };
 }
@@ -74,16 +84,7 @@ impl Keyboard {
                 CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
             let mut before = TF_INPUTPROCESSORPROFILE::default();
             profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut before)?;
-            // Chỉ kích hoạt bộ gõ thì ô nhập nhận tiêu điểm là Windows trả lại ngôn ngữ cũ.
-            phimmoc_keyboard::switch_thread_to(LANGID_VIETNAMESE)?;
-            profiles.ActivateProfile(
-                TF_PROFILETYPE_INPUTPROCESSOR,
-                LANGID_VIETNAMESE,
-                &CLSID_PHIMMOC,
-                &PROFILE_PHIMMOC,
-                Default::default(),
-                TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
-            )?;
+            select(&profiles)?;
             Ok(Self { profiles, before })
         }
     }
@@ -111,6 +112,48 @@ impl Keyboard {
                 TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
             )
         };
+    }
+}
+
+/// Chọn Phím Mộc cho luồng này.
+fn select(profiles: &ITfInputProcessorProfileMgr) -> Result<()> {
+    // Chỉ kích hoạt bộ gõ thì ô nhập nhận tiêu điểm là Windows trả lại ngôn ngữ cũ.
+    phimmoc_keyboard::switch_thread_to(LANGID_VIETNAMESE)?;
+    unsafe {
+        profiles.ActivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            LANGID_VIETNAMESE,
+            &CLSID_PHIMMOC,
+            &PROFILE_PHIMMOC,
+            Default::default(),
+            TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+        )
+    }
+}
+
+/// Ô vừa lên trước: Windows đưa bàn phím của phiên vào ô, có khi chậm vài nhịp, nên hỏi lại mấy lần.
+///
+/// Chỉ chờ `WM_ACTIVATE` là chưa đủ. Ô mở lúc còn nằm sau cửa sổ khác thì nhận thông điệp đó ngay khi mở;
+/// tới lúc thật sự lên trước, Windows 10 đổi bàn phím mà không báo gì (đo trên Windows Server 2022).
+fn start_holding(window: HWND) {
+    hold();
+    HOLDING.set(HOLD_TIMES);
+    unsafe { SetTimer(Some(window), HOLD, HOLD_EVERY, None) };
+}
+
+/// Không còn là Phím Mộc thì chọn lại.
+fn hold() {
+    let Some((profiles, active)) =
+        KEYBOARD.with_borrow(|k| k.as_ref().map(|k| (k.profiles.clone(), k.is_phimmoc())))
+    else {
+        return;
+    };
+    let language = unsafe { GetKeyboardLayout(0) }.0 as usize as u16;
+    if !active {
+        KEYBOARD.set(Keyboard::switch().ok());
+    } else if language != LANGID_VIETNAMESE {
+        // Giữ nguyên bàn phím phải trả lại lúc đóng ô.
+        let _ = select(&profiles);
     }
 }
 
@@ -414,15 +457,29 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
             LRESULT(0)
         }
         WM_TIMER if w.0 == LOOK => {
+            let front = unsafe { GetForegroundWindow() } == window;
+            if front && !FRONT.replace(front) {
+                start_holding(window);
+            }
+            FRONT.set(front);
             follow_foreground(window);
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == HOLD => {
+            let left = HOLDING.get().saturating_sub(1);
+            HOLDING.set(left);
+            if left == 0 {
+                let _ = unsafe { KillTimer(Some(window), HOLD) };
+            }
+            if unsafe { GetForegroundWindow() } == window {
+                hold();
+            }
             LRESULT(0)
         }
         WM_ACTIVATE => {
             let done = common_proc(window, msg, w, l);
-            // Người dùng có thể đã đổi ngôn ngữ ở cửa sổ kia.
-            let lost = KEYBOARD.with_borrow(|k| k.as_ref().is_some_and(|k| !k.is_phimmoc()));
-            if w.0 & 0xffff != WA_INACTIVE as usize && lost {
-                KEYBOARD.set(Keyboard::switch().ok());
+            if w.0 & 0xffff != WA_INACTIVE as usize {
+                start_holding(window);
             }
             done
         }

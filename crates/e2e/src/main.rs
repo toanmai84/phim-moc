@@ -3353,6 +3353,9 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
             run_case(&mut host, &mut report, "ngẫu nhiên", &keys);
         }
     }
+    // Bộ gõ chặn được mọi panic, nên gõ ra đúng chưa chắc là không có lỗi bên trong.
+    let faults = phimmoc_config::faults().join("; ");
+    report.check("lỗi nội bộ", &[], "", &faults);
 
     let arch = if cfg!(target_pointer_width = "64") {
         "x64"

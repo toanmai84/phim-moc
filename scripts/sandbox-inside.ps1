@@ -81,6 +81,8 @@ function Start-Keeper {
 }
 # Lúc đầu nó còn canh: bàn phím đổi mà không ai bấm phím nào thì nó đổi lại. e2e đổi bàn phím đúng kiểu đó.
 $logs = 'LastSignIn', 'LastUnlock'
+# Bộ gõ chặn mọi panic để ứng dụng không chết theo, nên phải hỏi riêng xem có lỗi bên trong không.
+function No-Faults { $f = (Get-ItemProperty 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue).Faults; Check 'không có lỗi nội bộ nào' (-not $f) $f }
 function KeeperLog { $k = Get-ItemProperty 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue; ($logs | ForEach-Object { $k.$_ }) -join ' | ' }
 function Wait-Keeper {
     for ($i = 0; $i -lt 300 -and (KeeperLog) -notmatch 's xong'; $i++) { Start-Sleep -Milliseconds 250 }
@@ -171,6 +173,18 @@ try {
     Check 'gõ, gửi, trả lại bàn phím' ($LASTEXITCODE -eq 0) $r[-1]
     if ($r[-1] -notmatch 'ĐỀU ĐÚNG') { $r | ForEach-Object { Log "      $_" }; Shot 'go-nhanh' }
 
+    # Đang để ENG, và ô mở lên lúc còn nằm sau cửa sổ khác (không dùng phím nóng): Windows 10 từng trả ô về ENG.
+    $si = New-Object Diagnostics.ProcessStartInfo "$in\e2e-x64.exe", "host-edit `"$env:TEMP\eng.txt`" eng"
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $eng = [Diagnostics.Process]::Start($si); Start-Sleep 2
+    $was = @(& "$in\e2e-x64.exe" language PhimMocEditeng 0409); Check 'chuyển được sang ENG' ($LASTEXITCODE -eq 0)
+    foreach ($way in @(), @('-Hotkey')) {
+        $r = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$in\quick-ui.ps1" -Exe "$dir\phimmoc-settings.exe" -E2e "$in\e2e-x64.exe" @way 2>&1 | ForEach-Object { "$_" })
+        Check "ô gõ nhanh khi đang để ENG $way" ($LASTEXITCODE -eq 0) $r[-1]
+        if ($r[-1] -notmatch 'ĐỀU ĐÚNG') { $r | ForEach-Object { Log "      $_" } }
+    }
+    if ("$was" -match '042a') { & "$in\e2e-x64.exe" language PhimMocEditeng 042a | Out-Null }
+    [void]$eng.CloseMainWindow(); [void]$eng.WaitForExit(5000)
+
     # Sandbox không có Notepad: dùng ô nhập Win32 cổ điển (EDIT) trong một tiến trình riêng.
     Log '== Gõ phím thật vào ô nhập cổ điển'
     # Mở ô sau trong khi ô trước còn đó: đóng ô trước thì màn hình nền giành tiền cảnh.
@@ -230,6 +244,8 @@ try {
     foreach ($e in $edits) { [void]$e.CloseMainWindow(); [void]$e.WaitForExit(5000) }; Start-Sleep 1
     Wait-Keeper
     Typing 'gõ sau khi cài đè'
+    No-Faults
+    Check 'nhật ký nhớ bàn phím có ngày' ((KeeperLog) -match '20\d\d-\d\d-\d\d \d\d:\d\d:\d\d: ') (KeeperLog)
 
     Log '== Bấm Gỡ sạch nhưng không xin được quyền quản trị: mọi thứ phải còn nguyên'
     # Chạy với quyền thường, rồi giấu file để bước xin quyền chắc chắn hỏng (như bấm No ở UAC).
@@ -299,6 +315,7 @@ try {
         & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦chaof ' 20 keep | Out-Null; Start-Sleep -Milliseconds 400
         $got = [IO.File]::ReadAllText($file); Check 'ứng dụng mở từ trước: vẫn gõ được' ($got -clike '*chào ') "-> '$got' $(Lang $h) $(Front $h)"
         foreach ($b in $first, $second) { [void]$b.CloseMainWindow(); [void]$b.WaitForExit(5000) }
+        No-Faults
     }
 } catch { Log "LỖI: $_ $($_.ScriptStackTrace)"; $failed++ }
 if ($failed) { Log "THẤT BẠI: $failed mục sai" } else { Log 'SANDBOX ĐỀU ĐÚNG ✔' }

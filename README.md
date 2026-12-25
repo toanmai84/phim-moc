@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản 1.0.0**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản 1.0.1**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -19,7 +19,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 ### Privacy
 
-This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored. The *Xem bản mới…* (see new versions) button in the About window only opens the releases page in your web browser.
+This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored. If the input method hits an internal error, it writes the time, its version, the application name and the place in the source code to your own registry (the last 5 at most); this leaves your PC only if you copy the text from the About window and send it yourself. The *Xem bản mới…* (see new versions) button in the About window only opens the releases page in your web browser.
 
 ## Cài đặt
 
@@ -39,7 +39,7 @@ Phím Mộc không tự cập nhật. Muốn xem có bản mới không, bấm *
 
 Chạy không hỏi: `phimmoc-setup.exe --install --silent` hoặc `--uninstall --silent` (mã thoát 0 là xong); thêm `--keep-settings` khi gỡ để giữ cài đặt.
 
-Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
+Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Máy bật **Smart App Control** (Windows 11, trong *Windows Security → App & browser control*) thì không chỉ báo: Windows chặn luôn bộ cài, và nếu bật sau khi đã cài thì ứng dụng mở mới không nạp được bộ gõ. Trên máy đó hãy chờ bản có chữ ký. Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
 
 ## Cách dùng
 
@@ -52,7 +52,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - **Nhập file… / Xuất file…** (cùng cửa sổ): sao lưu bảng gõ tắt hoặc chuyển sang máy khác. File chữ UTF-8, mỗi dòng một mục `chữ tắt:nội dung`, cùng kiểu với file gõ tắt của UniKey. Chữ tắt có số hoặc dấu bị bỏ qua và được báo lại.
 - **Kiểm tra bộ gõ…** (cùng cửa sổ): dùng khi Phím Mộc không hiện hoặc Ctrl+Shift không đổi được V/E. Tìm lỗi thường gặp trong cài đặt của Windows (mất khỏi danh sách bàn phím, Tiếng Việt mặc định bàn phím khác, Windows giành Ctrl+Shift) và hỏi trước khi sửa.
 - **Ô mật khẩu**: mặc định phím được gõ thẳng, không bỏ dấu. Bỏ chọn *Không gõ tiếng Việt trong ô mật khẩu* trong cửa sổ cài đặt nếu mật khẩu của bạn có dấu. Nhiều trình duyệt và ứng dụng tự khoá bộ gõ ở ô mật khẩu, chỗ đó thì tuỳ chọn này không đổi được.
-- **Giới thiệu…** (menu của nút V/E hoặc cửa sổ cài đặt): phiên bản, tác giả, bảng cách gõ, quyền riêng tư; có nút chép thông tin để báo lỗi.
+- **Giới thiệu…** (menu của nút V/E hoặc cửa sổ cài đặt): phiên bản, tác giả, bảng cách gõ, quyền riêng tư; có nút chép thông tin để [báo lỗi](https://github.com/toanmai84/phim-moc/issues/new/choose).
 - **Công thức Excel**: `=if(`, `=max(` giữ nguyên tên hàm, không bị bỏ dấu.
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt có đ (`ddc` → đc, `DDHQG` → ĐHQG, `SDDT` → SĐT, `QDD` → QĐ) vẫn gõ được; cần viết HDD thì gõ `HDDD`. Cũng gõ được zô, zậy, dzô, ôtô, kilôgam và địa danh Tây Nguyên (Plông, Prông, Păh, Đrắk).
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
@@ -67,7 +67,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 
 ## Quyền riêng tư
 
-Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. Nút *Xem bản mới…* chỉ mở trang tải bằng trình duyệt của bạn. ([English](#privacy))
+Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. Nếu bộ gõ gặp lỗi bên trong, nó ghi vào registry trên máy bạn ngày giờ, phiên bản, tên ứng dụng và vị trí lỗi trong mã nguồn (tối đa 5 lỗi gần nhất); phần này chỉ rời máy khi chính bạn chép thông tin trong cửa sổ *Giới thiệu* rồi gửi đi. Nút *Xem bản mới…* chỉ mở trang tải bằng trình duyệt của bạn. ([English](#privacy))
 
 ## Chính sách ký số (Code signing policy)
 

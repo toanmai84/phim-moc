@@ -79,7 +79,8 @@ trong cài đặt.
 
 QUYỀN RIÊNG TƯ
 Phím Mộc không kết nối mạng và không lưu chữ bạn gõ. Trên máy chỉ có cài đặt, bảng gõ tắt và tên \
-các ứng dụng bạn từng đổi V/E, nằm trong registry của tài khoản bạn (HKCU\\Software\\PhimMoc). Gỡ \
+các ứng dụng bạn từng đổi V/E, nằm trong registry của tài khoản bạn (HKCU\\Software\\PhimMoc). Nếu \
+bộ gõ gặp lỗi bên trong, nó cũng ghi ở đó ngày giờ, tên ứng dụng và vị trí lỗi trong mã nguồn. Gỡ \
 Phím Mộc thì phần này cũng được xoá, trừ khi bạn chọn giữ lại.
 
 Một chương trình nhỏ chạy cùng Windows để nhớ bàn phím bạn đang chọn (VIE hay ENG) qua mỗi lần khoá \
@@ -110,7 +111,8 @@ fn windows_version() -> String {
     format!("{name} {release} ({build}.{patch})")
 }
 
-/// Thông tin để kèm khi báo lỗi: chỉ phiên bản và cài đặt chung, không có gì riêng tư.
+/// Thông tin để kèm khi báo lỗi: phiên bản, cài đặt chung, và tên ứng dụng từng gặp lỗi nội bộ. Không có
+/// chữ người dùng gõ.
 fn report() -> String {
     let saved = config::Config::open();
     let method = match saved.input_method() {
@@ -128,6 +130,10 @@ fn report() -> String {
         .iter()
         .map(|p| p.text())
         .collect();
+    let faults = match config::faults() {
+        lines if lines.is_empty() => "không có".into(),
+        lines => lines.join("; "),
+    };
     let windows = if problems.is_empty() {
         "ổn".into()
     } else {
@@ -135,7 +141,7 @@ fn report() -> String {
     };
     format!(
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
+         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
         windows_version(),
         on(saved.spell_check()),
         on(saved.bracket_vowels()),

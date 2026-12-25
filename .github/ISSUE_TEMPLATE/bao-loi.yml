@@ -1,0 +1,37 @@
+name: Báo lỗi
+description: Gõ ra sai chữ, mất chữ, không gõ được dấu, không cài được…
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cảm ơn bạn đã báo lỗi. Trang này ai cũng xem được, nên đừng ghi mật khẩu hay chuyện riêng tư.
+  - type: input
+    id: ung-dung
+    attributes:
+      label: Ứng dụng nào?
+      placeholder: Word 2021, Chrome (trang nào), Zalo…
+    validations:
+      required: true
+  - type: textarea
+    id: da-go
+    attributes:
+      label: Bạn bấm phím gì, và chữ ra thế nào?
+      placeholder: |
+        Bấm: tieengs vieetj
+        Ra: tiếng viêtj
+        Muốn: tiếng việt
+    validations:
+      required: true
+  - type: dropdown
+    id: hay-bi
+    attributes:
+      label: Có hay bị không?
+      options: [Lần nào cũng bị, Thỉnh thoảng, Mới bị một lần]
+  - type: textarea
+    id: gioi-thieu
+    attributes:
+      label: Thông tin trong cửa sổ Giới thiệu
+      description: Chuột phải vào nút V/E, chọn *Giới thiệu…*, bấm nút chép thông tin rồi dán vào đây. Trong đó có cài đặt và tên ứng dụng từng gặp lỗi, không có chữ bạn gõ. Không cài được thì ghi bản Windows.
+    validations:
+      required: true

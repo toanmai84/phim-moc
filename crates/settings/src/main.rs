@@ -938,6 +938,7 @@ fn run(view: &View) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    config::record_faults(true);
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())

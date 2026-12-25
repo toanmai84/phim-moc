@@ -75,6 +75,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     riid: *const GUID,
     ppv: *mut *mut c_void,
 ) -> HRESULT {
+    phimmoc_config::record_faults(!launch::is_packaged());
     to_hresult(|| unsafe {
         if rclsid.is_null() || riid.is_null() || ppv.is_null() {
             return Err(E_POINTER.into());
@@ -173,6 +174,43 @@ mod tests {
     fn unknown_clsid_is_refused() {
         let other = GUID::from_u128(0x1);
         assert_eq!(class_object(&other).err(), Some(CLASS_E_CLASSNOTAVAILABLE));
+    }
+
+    /// Chạy lại chính bài thử này trong tiến trình khác, vì cài đặt riêng nằm trong biến môi trường.
+    #[test]
+    fn a_caught_panic_leaves_its_place_but_not_its_text() {
+        const KEY: &str = "PHIMMOC_SETTINGS_KEY";
+        const CHILD: &str = "PHIMMOC_TEST_PANIC";
+        if std::env::var_os(CHILD).is_some() {
+            let hr = unsafe { DllGetClassObject(&CLSID_PHIMMOC, &IClassFactory::IID, null_mut()) };
+            assert_eq!(hr, E_POINTER);
+            for _ in 0..10 {
+                assert_eq!(to_hresult(|| panic!("chữ đang gõ")), E_UNEXPECTED);
+            }
+            let faults = phimmoc_config::faults();
+            assert_eq!(faults.len(), 3, "{faults:?}");
+            for line in faults {
+                assert!(line.contains(" tsf/src/lib.rs:"), "{line}");
+                assert!(!line.contains("chữ"), "{line}");
+            }
+            return;
+        }
+        let key = format!(r"Software\PhimMoc-test-loi-{}", std::process::id());
+        let run = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args([
+                    "--exact",
+                    "tests::a_caught_panic_leaves_its_place_but_not_its_text",
+                ])
+                .env(KEY, &key)
+                .env(CHILD, "1")
+                .output()
+        });
+        let root = windows::Win32::System::Registry::HKEY_CURRENT_USER;
+        let written = phimmoc_config::registry::get_string(root, &key, "Faults");
+        assert_eq!(phimmoc_config::registry::delete_tree(root, &key), Ok(()));
+        assert!(run.is_ok_and(|r| r.status.success()));
+        assert!(written.is_some());
     }
 
     #[test]
