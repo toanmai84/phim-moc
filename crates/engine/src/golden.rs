@@ -275,6 +275,52 @@ fn marks_and_tones_may_come_at_any_later_point() {
     assert!(failures.is_empty(), "{count} lỗi:\n{}", failures.join("\n"));
 }
 
+/// Kéo dài chữ cuối kiểu trò chuyện ("trờiii", "quáaaa", "đẹppp"): từ có dấu, có chữ cuối không dấu thì
+/// gõ thêm bao nhiêu lần cũng giữ nguyên dấu, không bật về phím thô.
+#[test]
+fn drawn_out_words_keep_their_marks() {
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    for method in [InputMethod::Telex, InputMethod::Vni] {
+        let options = Options {
+            input_method: method,
+            ..Options::default()
+        };
+        for (word, nucleus_end) in &all_syllables() {
+            let marked =
+                word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
+            let Some(last) = word.letters.last() else {
+                continue;
+            };
+            if !marked || last.mark != Mark::None || syllable::is_unfinished(word) {
+                continue;
+            }
+            let text = syllable::render(word, options.tone_style);
+            let keys = keys_for(word, *nucleus_end, method, false);
+            for more in 3..=6 {
+                let run = last.base.to_string().repeat(more);
+                let got = convert(&format!("{keys}{run}"), &options);
+                checked += 1;
+                // Telex: phím a, e, o đầu tiên là dấu mũ, phím thứ hai huỷ nó.
+                let stretched = got.strip_prefix(&text).is_some_and(|tail| {
+                    [more, more - 1].contains(&tail.len()) && run.starts_with(tail)
+                });
+                if !stretched {
+                    failures.push(format!("{method:?}: {keys}{run} → {got}"));
+                }
+            }
+        }
+    }
+    let count = failures.len();
+    failures.truncate(60);
+    assert!(checked > 10_000, "chỉ thử {checked} ca");
+    assert!(
+        failures.is_empty(),
+        "{count}/{checked} lỗi:\n{}",
+        failures.join("\n")
+    );
+}
+
 /// Gõ xong từ rồi bấm dấu cách thì chữ phải ở nguyên: thêm một từ tiếng Anh vào `english.rs` từng làm
 /// mất chữ "bề" (gõ `beef`). Bật gõ nhanh phụ âm cũng không được đổi từ gõ đủ chính tả.
 #[test]

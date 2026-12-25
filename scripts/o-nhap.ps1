@@ -32,7 +32,8 @@ function Set-Language([string]$Id) {
 $plain = @(
     @('Vieejt Nam', 'Việt Nam'), @('Quynhf cuuws thuowr', 'Quỳnh cứu thuở'), @('yes, user ddejppp', 'yes, user đẹppp'),
     @('Vieejt⌫c', 'Việc'), @('Vieet ⌫j Nam', 'Việt Nam'), @('xin chaof⊠Vieejt', 'xin Việt'), @('xin chaofⒶTooi', 'Tôi'),
-    @('Vieejt←←a', 'Viaệt'), @('xin chaof⇦Vieejt', 'xin Việt'), @('ANH em DDi', 'ANH em Đi')
+    @('Vieejt←←a', 'Viaệt'), @('xin chaof⇦Vieejt', 'xin Việt'), @('ANH em DDi', 'ANH em Đi'),
+    @('This option is ', 'This option is ')
 )
 
 # Cửa sổ .NET: chạy trong tiến trình riêng, ghi chữ của ô đang có con trỏ ra file.
@@ -82,8 +83,8 @@ function Test-Net([string]$kind) {
             return
         }
         foreach ($c in $plain) {
-            # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước nên không mở lại từ đã chốt được.
-            if ($c[0] -match ' ⌫' -and $kind -ne 'WPF') { continue }
+            # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước nên không mở lại hay sửa lại từ đã chốt được.
+            if ($c[0] -match ' ⌫|^This' -and $kind -ne 'WPF') { continue }
             # TextBox đời cũ cũng không có Ctrl+Backspace.
             if ($c[0] -match '⊠' -and $kind -eq 'TextBox') { continue }
             Send 'PhimMocNet' ('⌦' + $c[0] + '→')
@@ -151,6 +152,8 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em', 'ce', 'with this list of tests, bên em'),
+        @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. This sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
+        @('text', "There's a way. how to do ", 'text', "There's a way. how to do abc"), @('chat', 'This works⏎this nghieemj⏎', 'chat', 'This works|thí nghiệm'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
@@ -175,7 +178,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 $got = '(không đọc được)'
                 for ($i = 0; $i -lt 40; $i++) {
                     $el = [Windows.Automation.AutomationElement]::FocusedElement; $p = $null
-                    if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $got = $p.Current.Value; break }
+                    if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $got = $p.Current.Value; if ($got -ceq $t[3]) { break } }
                     Start-Sleep -Milliseconds 100
                 }
                 Check "$name thanh địa chỉ" $t[1] $got $t[3]
@@ -185,7 +188,18 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 Send "hwnd:$h" $t[1]
                 $el = $win.FindFirst('Descendants', $lbl); $p = $null
                 [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
-                $j = $p.Current.Value | ConvertFrom-Json
+                # Edge vừa mở trên máy chậm có lúc khựng gần 1 giây ở phím đầu tiên (đã ghi vết), các phím sau vẫn
+                # tới đủ: chờ tới 3 giây mới kết luận.
+                for ($i = 0; $i -lt 12; $i++) {
+                    $j = $p.Current.Value | ConvertFrom-Json
+                    if ((("$($j.($t[2]))" -replace "`r`n|`r", "`n") -replace [char]0xA0, ' ') -ceq $t[3]) { break }
+                    Start-Sleep -Milliseconds 250
+                }
+                if ($i -in 1..11) { Write-Host "  [$name $($t[0])] chữ tới chậm khoảng $($i * 250) ms" }
+                if ($i -ge 12) {
+                    $at = [Windows.Automation.AutomationElement]::FocusedElement.Current
+                    Write-Host "  [$name $($t[0])] con trỏ đang ở '$($at.Name)' ($($at.ClassName)), trang báo '$($j.focus)'"
+                }
                 Check "$name $($t[0])" $t[1] $j.($t[2]) $t[3]
                 if ($t[0] -eq 'bam') {
                     # Đang gõ dở thì bấm chuột: về đầu ô (chữ mới nằm đó, từ cũ còn nguyên), rồi sang ô khác.
@@ -231,6 +245,12 @@ function Test-Settings {
         foreach ($c in $plain) {
             # Ô tìm một dòng của XAML xoá từ theo cách riêng của nó.
             if ($c[0] -match '⊠|⇦') { continue }
+            # Ứng dụng này chỉ nạp được bộ gõ đã cài, không nạp bản trong dist\.
+            if ($c[0] -match '^This') {
+                $dll = (Get-Process SystemSettings).Modules | Where-Object ModuleName -eq 'phimmoc_tsf.dll'
+                Write-Host "  [Settings] đang nạp $($dll.FileName) $($dll.FileVersionInfo.ProductVersion)"
+                if ([version]$dll.FileVersionInfo.ProductVersion -lt '1.2.0') { continue }
+            }
             & $exe type-window "hwnd:$h" '→' $Gap keep | Out-Null
             $box.SetFocus(); Start-Sleep -Milliseconds 200
             Send "hwnd:$h" ('Ⓐ⌫' + $c[0])
@@ -269,7 +289,8 @@ try {
         $row = 1; $sep = $x.International(5) # dấu ngăn tham số theo vùng của Windows
         # Cột mới cho mỗi ca, trừ nhóm gợi ý (cùng cột để Excel tự điền theo ô phía trên).
         foreach ($c in @(
-            @('Vieejt Nam⏎', 'Việt Nam', 1), @('Vieets⏎', 'Viết', 1), @('Vieetj⌫⌫⌫nh⏎', 'Vnh', 1), @('Quynhf cuuws⏎', 'Quỳnh cứu', 1), @('Quyts⏎', 'Quýt', 1),
+            # Excel không cho đọc chữ đứng trước, nên từ đầu câu tiếng Anh không sửa lại được.
+            @('Vieejt Nam⏎', 'Việt Nam', 1), @('Vieets⏎', 'Viết', 1), @('Vieetj⌫⌫⌫nh⏎', 'Vnh', 1), @('Quynhf cuuws⏎', 'Quỳnh cứu', 1), @('Quyts⏎', 'Quýt', 1), @('This option is⏎', 'Thí option is', 1),
             @('NGUWOWIF⏎', 'NGƯỜI', 2), @("=sum(1${sep}2)⏎", '3', 2), @("=if(1>0${sep}5${sep}6)⏎", '5', 2), @("=max(4${sep}9)⏎", '9', 2),
             @('user yes⏎', 'user yes', 3), @('Vieejt✎⌫c⏎', 'Việc', 3), @('Tooi⇥', 'Tôi', 4)
         )) {

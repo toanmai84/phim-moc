@@ -9,6 +9,8 @@
 //!   "lát", "ít") còn phải đứng ngay sau một từ nối, hoặc câu Anh đã dài.
 //! - Hết một vế câu thì phải chắc lại từ đầu: "Thank you for your email, bên em…".
 //! - Người dùng xoá từ vừa bị trả nguyên phím rồi gõ lại đúng từ đó: lần này là tiếng Việt.
+//! - Từ đầu câu chưa có gì để đoán nên cứ hiện chữ Việt; từ ngay sau nó chắc chắn là tiếng Anh thì quay
+//!   lại sửa nó ("Thí option" → "This option"), xem [`Earlier`].
 //! - Không chắc thì để như tiếng Việt: thà sót từ Anh còn hơn hỏng chữ Việt.
 
 use crate::Options;
@@ -71,6 +73,168 @@ const PAIRS: &[(&str, &[&str])] = &[
     ("was", &["there", "this"]),
 ];
 
+/// Từ mở đầu câu đã lỡ hiện chữ Việt thì từ ngay sau phải thế nào mới chắc đó là câu Anh.
+struct First {
+    /// Phím của từ đầu câu.
+    keys: &'static str,
+    /// Bất kỳ từ nối nào cũng đủ ("If you", "See the").
+    links: bool,
+    /// Bất kỳ từ nào chắc chắn không phải tiếng Việt cũng đủ ("This option").
+    foreign: bool,
+    /// Còn lại chỉ các từ này.
+    words: &'static [&'static str],
+}
+
+const fn first(
+    keys: &'static str,
+    links: bool,
+    foreign: bool,
+    words: &'static [&'static str],
+) -> First {
+    First {
+        keys,
+        links,
+        foreign,
+        words,
+    }
+}
+
+/// Chữ Việt càng hay mở đầu câu ("Á", "Ò", "Thế", "Đi") thì từ sau càng phải chọn kỹ.
+const FIRSTS: &[First] = &[
+    first(
+        "as",
+        false,
+        false,
+        &["an", "for", "if", "of", "soon", "such", "the", "with"],
+    ),
+    first(
+        "did",
+        false,
+        false,
+        &["he", "it", "she", "the", "they", "we", "you"],
+    ),
+    first("has", true, false, &[]),
+    first(
+        "here",
+        false,
+        false,
+        &["are", "is", "it", "the", "was", "we", "you"],
+    ),
+    first(
+        "how",
+        false,
+        false,
+        &[
+            "are", "can", "come", "could", "did", "do", "does", "has", "is", "long", "many",
+            "much", "often", "should", "the", "to", "was", "will", "would",
+        ],
+    ),
+    first("if", true, true, &["a", "he", "i", "no", "so"]),
+    first("is", true, false, &[]),
+    first("list", true, false, &[]),
+    first("most", true, true, &[]),
+    // "Mút blender", "Nơ handmade": người bán hàng hay gõ, nên không nhận từ Anh bất kỳ.
+    first("must", true, false, &["be", "have", "not"]),
+    first(
+        "now",
+        true,
+        false,
+        &["all", "everything", "i", "just", "let"],
+    ),
+    first("of", false, false, &["course", "these", "those"]),
+    first("or", true, false, &[]),
+    first("see", true, true, &[]),
+    first("test", true, false, &[]),
+    first(
+        "there",
+        false,
+        false,
+        &[
+            "are", "aren", "can", "could", "has", "have", "is", "isn", "may", "might", "must",
+            "should", "was", "were", "will", "would",
+        ],
+    ),
+    first(
+        "these",
+        false,
+        false,
+        &[
+            "are", "can", "could", "do", "have", "may", "might", "must", "should", "three", "two",
+            "were", "will", "would",
+        ],
+    ),
+    first(
+        "this",
+        true,
+        true,
+        &[
+            "a", "an", "can", "day", "in", "man", "may", "no", "on", "run", "say", "to",
+        ],
+    ),
+    first("thus", false, false, &["it", "the", "they", "we", "you"]),
+    first("too", false, false, &["many", "much"]),
+    first("turn", true, false, &["on"]),
+];
+
+impl First {
+    fn is_before(&self, keys: &[char], link: bool, foreign: bool) -> bool {
+        // Tên riêng ("Facebook", "The Coffee House") không nói lên ngôn ngữ của câu.
+        let lower = keys == ['I'] || !keys.iter().any(char::is_ascii_uppercase);
+        // "Thế options": thêm "s" số nhiều thì mới chắc.
+        let plural = self.keys == "these" && foreign && keys.len() > 4 && keys.ends_with(&['s']);
+        lower
+            && (self.links && link || self.foreign && foreign || plural || is_in(self.words, keys))
+    }
+}
+
+/// Từ ngay trước từ vừa gõ xong hoá ra là tiếng Anh: chữ đang hiện, và phím gốc để thay vào.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Earlier {
+    pub shown: String,
+    pub keys: String,
+    /// Ký tự duy nhất giữa hai từ: dấu cách hoặc dấu nháy ("There's").
+    pub gap: char,
+}
+
+impl Earlier {
+    /// Chữ thay cho đoạn cuối của `before` (chữ đứng trước từ vừa xong), kể cả ký tự ngăn giữa hai từ.
+    /// Ứng dụng có thể đã viết hoa chữ đầu, đổi dấu cách hay dấu nháy. `None`: từ ở đó không phải từ này.
+    pub fn replaces(&self, before: &str) -> Option<String> {
+        let gap = before.chars().next_back()?;
+        let same_gap = match self.gap {
+            ' ' => matches!(gap, ' ' | NO_BREAK_SPACE),
+            _ => matches!(gap, '\'' | '’'),
+        };
+        let rest = &before[..before.len() - gap.len_utf8()];
+        let at = rest
+            .char_indices()
+            .rev()
+            .nth(self.shown.chars().count() - 1)?
+            .0;
+        let word = &rest[at..];
+        let whole = !rest[..at].ends_with(char::is_alphanumeric);
+        if !same_gap || !whole || word.to_lowercase() != self.shown.to_lowercase() {
+            return None;
+        }
+        let mut keys: String = self.keys.clone();
+        if word.starts_with(char::is_uppercase) {
+            keys = keys[..1].to_uppercase() + &keys[1..];
+        }
+        keys.push(gap);
+        Some(keys)
+    }
+}
+
+/// Từ mở đầu câu hiện chữ Việt mà có thể là tiếng Anh, chờ từ tiếp theo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Doubt {
+    keys: Vec<char>,
+    shown: String,
+    gap: Option<char>,
+    /// Mức chắc chắn lúc chưa có từ này.
+    score: u8,
+}
+
 /// Từ Anh hay đứng một mình trong câu chat tiếng Việt: "ò", "ì" theo sau vẫn là tiếng Việt.
 const CHAT: &[&str] = &[
     "bye", "cute", "haha", "hehe", "hello", "hihi", "huhu", "oke", "okay", "okie", "wow", "yeah",
@@ -79,6 +243,8 @@ const CHAT: &[&str] = &[
 
 /// Đuôi sau dấu nháy: don't, we're, I've, they'll, I'm, he'd.
 const CONTRACTIONS: &[&str] = &["d", "ll", "m", "re", "t", "ve"];
+
+const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// Vế câu ngay trước là tiếng Anh, vế này thì chưa biết.
 const HINT: u8 = 1;
@@ -113,6 +279,7 @@ pub(crate) struct Sentence {
     quote: bool,
     /// Phím của từ vừa bị người dùng xoá đi.
     deleted: Vec<char>,
+    doubt: Option<Doubt>,
 }
 
 impl Default for Sentence {
@@ -124,6 +291,7 @@ impl Default for Sentence {
             clause: true,
             quote: false,
             deleted: Vec::new(),
+            doubt: None,
         }
     }
 }
@@ -148,8 +316,59 @@ impl Sentence {
         }
     }
 
-    /// Gõ xong một từ: `keys` là các phím, `text` là chữ đã chốt.
-    pub(crate) fn finish(&mut self, keys: &[char], text: &str, options: &Options) {
+    /// Gõ xong một từ: `keys` là các phím, `text` là chữ đã chốt. Trả về từ ngay trước nếu giờ mới
+    /// biết nó là tiếng Anh.
+    pub(crate) fn finish(
+        &mut self,
+        keys: &[char],
+        text: &str,
+        options: &Options,
+    ) -> Option<Earlier> {
+        let was_start = self.start;
+        let score = self.score;
+        let earlier = self.settle(keys, text, options);
+        if let Some(found) = &earlier {
+            // Hiểu lại từ đầu câu như thể nó đã hiện đúng.
+            let first: Vec<char> = found.keys.chars().collect();
+            self.score = self.doubt.take().map_or(0, |d| d.score);
+            self.start = true;
+            self.clause = true;
+            self.quote = false;
+            self.last = Last::Other;
+            self.learn(&first, &found.keys, options);
+            self.separate(found.gap);
+        }
+        self.learn(keys, text, options);
+        self.doubt = (was_start
+            && !text.is_ascii()
+            && FIRSTS.iter().any(|f| is_in(&[f.keys], keys)))
+        .then(|| Doubt {
+            keys: keys.to_vec(),
+            shown: text.to_owned(),
+            gap: None,
+            score,
+        });
+        earlier
+    }
+
+    fn settle(&self, keys: &[char], text: &str, options: &Options) -> Option<Earlier> {
+        let doubt = self.doubt.as_ref()?;
+        let gap = doubt.gap?;
+        let first = FIRSTS.iter().find(|f| is_in(&[f.keys], &doubt.keys))?;
+        let sure = if self.quote {
+            // Tiếng Việt không có dấu nháy giữa chữ.
+            is_in(CONTRACTIONS, keys) || is_in(&["s"], keys)
+        } else {
+            text.is_ascii() && first.is_before(keys, is_in(LINKS, keys), is_foreign(keys, options))
+        };
+        sure.then(|| Earlier {
+            shown: doubt.shown.clone(),
+            keys: doubt.keys.iter().collect(),
+            gap,
+        })
+    }
+
+    fn learn(&mut self, keys: &[char], text: &str, options: &Options) {
         let was_start = std::mem::replace(&mut self.start, false);
         self.clause = false;
         let after_quote = std::mem::replace(&mut self.quote, false);
@@ -181,7 +400,7 @@ impl Sentence {
         if plain {
             self.score = 0;
         }
-        let foreign = !neutral && !plain && keys.len() > 2 && !is_in(CHAT, keys);
+        let foreign = is_foreign(keys, options);
         if self.score >= STARTED {
             self.score = self.score.saturating_add(1);
         } else if foreign && self.last == Last::Maybe("this") {
@@ -235,7 +454,16 @@ impl Sentence {
 
     /// Một ký tự không thuộc từ nào (dấu cách, dấu câu), hoặc phím kết thúc từ vừa [`finish`](Self::finish).
     pub(crate) fn separate(&mut self, c: char) {
+        // Khung soạn thảo của Firefox (Gmail, Messenger…) dùng dấu cách không ngắt ở cuối dòng.
+        let c = if c == NO_BREAK_SPACE { ' ' } else { c };
         self.quote = matches!(c, '\'' | '’');
+        if let Some(doubt) = &mut self.doubt {
+            if doubt.gap.is_none() && (self.quote || c == ' ') {
+                doubt.gap = Some(c);
+            } else {
+                self.doubt = None;
+            }
+        }
         match c {
             ' ' | '\'' | '’' | '-' | '/' => {}
             _ => {
@@ -253,6 +481,14 @@ fn is_typed_as(keys: &str, word: &str, options: &Options) -> bool {
     let typed: Vec<char> = keys.chars().collect();
     let same = |text: &str| text.to_lowercase() == word.to_lowercase();
     same(keys) || same(&compose::transform(&typed, options))
+}
+
+/// Chắc chắn không phải tiếng Việt ("option", "number"), cũng không phải từ hay chen vào câu chat.
+fn is_foreign(keys: &[char], options: &Options) -> bool {
+    keys.len() > 2
+        && !is_in(NEUTRAL, keys)
+        && !is_in(CHAT, keys)
+        && !compose::is_plain_syllable(keys, options)
 }
 
 fn is_in(words: &[&str], keys: &[char]) -> bool {
@@ -311,16 +547,53 @@ mod tests {
             ("a number of files ", "a number of files "),
             ("and there's more here ", "and there's more here "),
             ("What is this? ", "What is this? "),
-            // Từ đầu câu chưa có gì để đoán, nhưng câu sau đó thì hiểu.
-            ("This is the best of them ", "Thí is the best of them "),
+            // Từ đầu câu chưa có gì để đoán: gõ xong từ sau thì quay lại sửa.
+            ("This is the best of them ", "This is the best of them "),
             (
                 "If this is right, let me know ",
-                "Ì this is right, let me know ",
+                "If this is right, let me know ",
             ),
             (
                 "This option is the best of all ",
-                "Thí option is the best of all ",
+                "This option is the best of all ",
             ),
+            (
+                "There's a list. How to use it ",
+                "There's a list. How to use it ",
+            ),
+            (
+                "now you see the list\nthis can last ",
+                "now you see the list\nthis can last ",
+            ),
+            ("These values are last ", "These values are last "),
+            ("See npm for help ", "See npm for help "),
+        ]);
+    }
+
+    /// Từ mở đầu câu là tiếng Việt thật: từ sau nó không phải từ nối tiếng Anh.
+    #[test]
+    fn vietnamese_first_words_stay() {
+        check(&[
+            ("Thí sinh ", "Thí sinh "),
+            ("This nghieemj ", "Thí nghiệm "),
+            ("This cho anh ", "Thí cho anh "),
+            ("This Facebook ", "Thí Facebook "),
+            ("These thif sao ", "Thế thì sao "),
+            ("These option nafo ", "Thế option nào "),
+            ("There loaij ", "Thể loại "),
+            ("As em ", "Á em "),
+            ("As you ", "Á you "),
+            ("Of you ", "Ò you "),
+            ("Of ok ", "Ò ok "),
+            ("Did the coffee ", "Did the coffee "),
+            ("Did coffee ", "Đi coffee "),
+            ("Did The Coffee House ", "Đi The Coffee House "),
+            ("If achj ", "Ì ạch "),
+            ("Now ddor ", "Nơ đỏ "),
+            ("Now handmade ", "Nơ handmade "),
+            ("Must blender ", "Mút blender "),
+            ("Here, you ", "Hể, you "),
+            ("If  you ", "Ì  you "),
         ]);
     }
 
@@ -396,6 +669,37 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(convert("the last i1 ", &vni), "the last í ");
+    }
+
+    #[test]
+    fn an_earlier_word_is_replaced_only_where_it_stands() {
+        let of = |shown: &str, keys: &str, gap| super::Earlier {
+            shown: shown.into(),
+            keys: keys.into(),
+            gap,
+        };
+        let this = of("thí", "this", ' ');
+        assert_eq!(this.replaces("À. Thí ").as_deref(), Some("This "));
+        assert_eq!(this.replaces("thí\u{a0}").as_deref(), Some("this\u{a0}"));
+        assert_eq!(this.replaces("bố thị "), None);
+        assert_eq!(this.replaces("athí "), None);
+        assert_eq!(this.replaces("thí"), None);
+        assert_eq!(this.replaces("í "), None);
+        assert_eq!(this.replaces(""), None);
+        let there = of("Thể", "There", '\'');
+        assert_eq!(there.replaces("Thể’").as_deref(), Some("There’"));
+        assert_eq!(there.replaces("Thể "), None);
+    }
+
+    #[test]
+    fn a_no_break_space_is_a_space() {
+        let mut engine = Engine::new(Options::default());
+        for (before, keys) in [("the\u{a0}", "list"), ("with this\u{a0}", "is")] {
+            engine.reset();
+            engine.read_before(before, false, None);
+            keys.chars().for_each(|c| drop(engine.push_key(c)));
+            assert_eq!(engine.restored(Some(' ')).as_deref(), Some(keys));
+        }
     }
 
     /// Chữ trước con trỏ là của chỗ khác thì phím gốc của từ vừa gõ không nói lên điều gì.

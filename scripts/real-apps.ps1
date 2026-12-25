@@ -70,6 +70,9 @@ $cases = @(
     @('yes, user ddejppp', 'yes, user đẹppp'),
     # Cả câu tiếng Anh mà quên đổi sang E; rồi câu Việt ngay sau nó.
     @('the list is on the last page of this book.', 'the list is on the last page of this book.'),
+    # Gõ xong từ sau mới biết từ đầu câu là tiếng Anh: quay lại sửa. "Thí sinh" thì không.
+    @('This option is new. If you see it.', 'This option is new. If you see it.'),
+    @('This sinh ddoox.', 'Thí sinh đỗ.'),
     @('thank you for your email, been em last nuwax goij', 'thank you for your email, bên em lát nữa gọi'),
     # Phím di chuyển giữa lúc gõ dở: chốt từ rồi mới di chuyển (Ⓐ = Ctrl+A, ⏎ = Enter).
     @('Vieej←s', 'Visệ'),
@@ -156,16 +159,20 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     for ($i = 0; $i -lt 25 -and $null -eq (Read-EditText $hwnd); $i++) { Start-Sleep -Milliseconds 200 }
     # Chromium tự chèn ký tự bơm lúc đang gõ dở, không đưa tới bộ gõ (đã ghi vết): bỏ ca đó.
     $mine = @($cases | Where-Object { $name -notin 'Edge', 'Chrome' -or $_[0] -notmatch '\SⓊ' })
-    # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại từ đã chốt được.
-    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' }) }
+    # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại hay sửa lại từ đã chốt được.
+    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option' }) }
     foreach ($gap in $Gaps) {
     foreach ($c in $mine) {
         # Notepad++ hiện từ đang gõ trong ô riêng, chỉ đưa vào văn bản khi chốt: bấm → để chốt.
         $end = if ($script:scintilla) { '→' } else { '' }
         & $exe type-window $title ("⌦" + $c[0] + $end) $gap keep
         if ($LASTEXITCODE -ne 0) { Write-Host "  [$name] dừng: không gõ được"; $script:failed++; return }
-        Start-Sleep -Milliseconds 300
-        $got = Get-Normalized (Read-EditText $hwnd)
+        # Notepad có lúc khựng 300 ms rồi mới nhận nốt mấy phím cuối: chờ tới 1 giây mới kết luận.
+        for ($try = 0; $try -lt 4; $try++) {
+            Start-Sleep -Milliseconds 300
+            $got = Get-Normalized (Read-EditText $hwnd)
+            if ($got -ceq $c[1] -or ($script:word -and (Get-WordCaps $c[1]) -ceq $got)) { break }
+        }
         if ($got -ceq $c[1] -or ($script:word -and (Get-WordCaps $c[1]) -ceq $got)) {
             Write-Host "  [$name $gap ms] đúng: $($c[0]) -> $got"
         } else {
@@ -425,9 +432,9 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
     Start-Sleep 5
     # Bỏ các ca dòng lệnh không hỗ trợ: nhiều dòng, Ctrl+A, bôi đen, → ở cuối dòng (chép ký
     # tự của lệnh trước). Bơm ký tự lúc đang gõ dở: Terminal tự bỏ ký tự đó, không đưa tới
-    # bộ gõ (đã ghi vết), nên cũng không thử.
+    # bộ gõ (đã ghi vết), nên cũng không thử. Terminal không cho đọc lại chữ: không sửa được từ đầu câu.
     foreach ($gap in $Gaps) {
-    foreach ($c in ($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→]|\SⓊ| ⌫' })) {
+    foreach ($c in ($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→]|\SⓊ| ⌫|^This option' })) {
         $before = @(Get-Content $out -Encoding UTF8).Count
         & $exe type-window $title ($c[0] + '⏎') $gap keep
         if ($LASTEXITCODE -ne 0) { Write-Host '  [Terminal] dừng: không gõ được'; $script:failed++; break }

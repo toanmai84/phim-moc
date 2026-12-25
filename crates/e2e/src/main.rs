@@ -162,6 +162,24 @@ impl Model {
             .read_before(&before, cut, self.recent.as_deref());
     }
 
+    /// Từ sắp chốt vì `c` cho thấy từ ngay trước là tiếng Anh: thay luôn từ đó.
+    fn settle_earlier(&mut self, c: char) {
+        let raw = self.engine.restored(Some(c)).as_ref() == Some(&self.composed);
+        if self.engine.current_keys().is_empty()
+            || !raw && self.composed != self.engine.current_word()
+        {
+            return;
+        }
+        if let Some(earlier) = self.engine.end_word(c) {
+            if let Some(text) = earlier.replaces(&self.doc) {
+                for _ in text.chars() {
+                    self.doc.pop();
+                }
+                self.doc.push_str(&text);
+            }
+        }
+    }
+
     fn commit(&mut self) {
         let composed = std::mem::take(&mut self.composed);
         self.doc.push_str(&composed);
@@ -204,6 +222,7 @@ impl Model {
                     } else if let Some(raw) = self.engine.restored(Some(c)) {
                         self.composed = raw;
                     }
+                    self.settle_earlier(c);
                 }
                 self.commit();
                 self.doc.push(c);
@@ -3180,6 +3199,10 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         // Câu tiếng Anh quên đổi sang E, rồi câu Việt chen từ Anh.
         "What is this? The list of all tests is here, as it was. This must be last ",
         "Thank you for your email, been em last nuwax goij. App is ddepj as ",
+        // Từ đầu câu chỉ biết là tiếng Anh khi gõ xong từ sau.
+        "This option is new. If you see it, ok. This one ",
+        "There's a way. how to do ",
+        "This sinh ddoox. As em, these thif sao. now hoa ",
     ];
     for s in sentences {
         run_case(&mut host, &mut report, "câu", &keys_of(s));
@@ -3214,6 +3237,11 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         ("we go with been ⌫⌫⌫⌫⌫been ", "we go with bên "),
         ("we go with been ⌫⌫⌫en ", "we go with bên "),
         ("the end of ⌫f ", "the end off "),
+        // Từ đầu câu vừa được sửa lại, rồi xoá lùi vào hai từ đó.
+        ("This option ⌫⌫m ", "This optiom "),
+        ("This option ⌫⌫⌫⌫⌫⌫⌫sinh ", "This sinh "),
+        ("ok. If ⌫⌫if you ", "ok. if you "),
+        ("This optiom⌫n ", "This option "),
         // Từ đứng trước không phải từ vừa gõ, hoặc chưa xoá tới nó: bắt đầu từ mới.
         ("Vieet  ⌫j", "Viêt j"),
         ("a.hoa ⌫s", "a.hoas"),

@@ -217,6 +217,9 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
                 if let Some(word) = long_o(&word, key, rest, options) {
                     return Ok(word);
                 }
+                if let Some(shown) = stretched_vowel(&word, key, rest, options) {
+                    return Err(shown);
+                }
                 // Huỷ dấu là gõ đúp ("ass", "dataa"). Phím dấu lặp lại ở xa ("deeper", "misuse",
                 // "versus") là chữ của một từ tiếng Anh: huỷ thì mất một chữ. Cũng vậy khi còn dấu
                 // khác mà từ gõ tiếp thành chuỗi không phải tiếng Việt ("userEffect").
@@ -397,6 +400,37 @@ fn stretched(word: &Word, rest: &[char], options: &Options) -> Option<String> {
     }
     let mut shown = syllable::render(&word, options.tone_style);
     shown.extend(rest);
+    Some(shown)
+}
+
+/// Kéo dài chữ a, e, o, cũng là phím dấu mũ của Telex: "quasaaaa" → quáaaa, "ddeeee" → đeee. `word` là
+/// từ ngay trước khi phím thứ ba huỷ dấu mũ. Dấu thanh có thể gõ sau cùng khi đã gõ chữ đó ít nhất
+/// bốn lần: "quaaaas" → quáaa.
+fn stretched_vowel(word: &Word, key: char, rest: &[char], options: &Options) -> Option<String> {
+    if !is_vowel_key(key) {
+        return None;
+    }
+    let mut word = word.clone();
+    let last = word.letters.last_mut()?;
+    if last.mark != Mark::Hat || !key.eq_ignore_ascii_case(&last.base) {
+        return None;
+    }
+    last.mark = Mark::None;
+    let mut run = rest;
+    if let (Some((&end, head)), Tone::None) = (rest.split_last(), word.tone) {
+        if let (Action::Tone(tone), false) = (action_for(end, options), head.is_empty()) {
+            word.tone = tone;
+            run = head;
+        }
+    }
+    let same = !run.is_empty() && run.iter().all(|k| k.eq_ignore_ascii_case(&key));
+    let marked = word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
+    if !same || !marked || !syllable::is_valid(&word) || syllable::is_unfinished(&word) {
+        return None;
+    }
+    let mut shown = syllable::render(&word, options.tone_style);
+    shown.push(key);
+    shown.extend(run);
     Some(shown)
 }
 

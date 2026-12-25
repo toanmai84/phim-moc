@@ -33,6 +33,7 @@ pub use macros::{
     MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, fill_time, glues_word,
     is_function_name,
 };
+pub use sentence::Earlier;
 
 /// Số phím tối đa của một từ. Quá số này engine ngừng xử lý từ đó
 /// (cho phím đi thẳng) để không tốn thời gian với chuỗi rất dài.
@@ -202,14 +203,19 @@ impl Engine {
             insert: key.to_string(),
         };
         if !self.accepts_key(key) {
-            let edit = match self.restored(Some(key)) {
-                Some(mut keys) => {
-                    keys.push(key);
-                    diff(&self.shown, &keys)
-                }
-                None => literal,
+            let restored = self.restored(Some(key));
+            let earlier = self.end_word(key);
+            let edit = if let Some(first) = earlier {
+                let word = restored.as_deref().unwrap_or(&self.shown);
+                let before = format!("{}{}{}", first.shown, first.gap, self.shown);
+                let after = format!("{}{}{word}{key}", first.keys, first.gap);
+                diff(&before, &after)
+            } else if let Some(mut keys) = restored {
+                keys.push(key);
+                diff(&self.shown, &keys)
+            } else {
+                literal
             };
-            self.end_word(key);
             self.reset();
             self.after_digit = key.is_ascii_digit();
             return edit;
@@ -305,19 +311,23 @@ impl Engine {
 
     /// Từ hiện tại sắp được chốt vì ký tự `next`, hoặc `next` đứng ngoài mọi từ: ghi nhận để hiểu
     /// các từ sau. Đọc lại được văn bản thì [`read_before`](Self::read_before) đúng hơn.
-    pub fn end_word(&mut self, next: char) {
+    ///
+    /// Trả về từ ngay trước nếu từ vừa xong cho thấy nó là tiếng Anh: nền tảng nên thay nó bằng phím gốc.
+    pub fn end_word(&mut self, next: char) -> Option<Earlier> {
         if !self.knows_english() {
-            return;
+            return None;
         }
+        let mut earlier = None;
         if self.overflow {
             self.forget_sentence();
         } else if !self.keys.is_empty() {
             let text = self
                 .restored(Some(next))
                 .unwrap_or_else(|| self.shown.clone());
-            self.sentence.finish(&self.keys, &text, &self.options);
+            earlier = self.sentence.finish(&self.keys, &text, &self.options);
         }
         self.sentence.separate(next);
+        earlier
     }
 
     /// Không biết chữ đứng trước là gì.
@@ -585,6 +595,9 @@ mod tests {
                 ("texts nexts sorts ", "texts nexts sorts "),
                 // Kéo dài chữ rồi mới bỏ dấu.
                 ("vaoooof tuuuus hoaiiiif", "vàoooo túuuu hoàiiii"),
+                ("quasaaaa nhesee dajaaa ", "quáaaa nhée dạaa "),
+                ("ddeeee quaaaas DAJAAA ", "đeee quáaa DẠAA "),
+                ("yeeees freeee cooool ", "yeees freeee coool "),
                 ("gifii gifiii giaf", "gìii gìiii già"),
                 ("heyyy hmmms okkk", "heyyy hmmms okkk"),
                 // Âm đầu z, dz; từ tiếng Anh thì để yên.
