@@ -42,8 +42,8 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_SHIFT};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::EM_POSFROMCHAR;
-use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Controls::RichEdit::{EM_SETEDITSTYLE, SES_CTFALLOWEMBED, SES_USECTF};
+use windows::Win32::UI::Controls::{EM_SETREADONLY, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState};
@@ -173,7 +173,8 @@ impl Model {
         }
         if let Some(earlier) = self.engine.end_word(c) {
             if let Some(text) = earlier.replaces(&self.doc) {
-                for _ in text.chars() {
+                // Từ đang hiện và ký tự ngăn; "í" ngắn hơn "is".
+                for _ in 0..=earlier.shown.chars().count() {
                     self.doc.pop();
                 }
                 self.doc.push_str(&text);
@@ -256,9 +257,12 @@ impl Model {
                         return;
                     }
                 }
-                if let Some(raw) = self.engine.restored(None) {
+                // Esc cũng kết thúc từ như dấu câu: từ ngay trước có thể được sửa lại.
+                const ESC: char = '\u{1b}';
+                if let Some(raw) = self.engine.restored(Some(ESC)) {
                     self.composed = raw;
                 }
+                self.settle_earlier(ESC);
                 self.commit();
                 (self.went_back, self.cut_short) = (false, false);
                 (self.last, self.recent) = (None, None);
@@ -307,6 +311,8 @@ struct Host {
     /// Mô phỏng ứng dụng tin TestKeyDown (Word…): text service báo nhận phím thì ứng
     /// dụng không tự xử lý phím đó nữa, dù KeyDown trả FALSE.
     trust_test: std::cell::Cell<bool>,
+    /// Bộ gõ vừa nhận một phím, không để nó tới ứng dụng.
+    eaten: std::cell::Cell<bool>,
     /// Dời con trỏ bằng lệnh của ứng dụng (tìm kiếm, tự nhảy…) thay vì bấm chuột.
     app_moves: std::cell::Cell<bool>,
 }
@@ -438,6 +444,7 @@ impl Host {
                 client,
                 last_down: std::cell::Cell::new(0),
                 trust_test: std::cell::Cell::new(false),
+                eaten: std::cell::Cell::new(false),
                 app_moves: std::cell::Cell::new(false),
             };
             host.focus_edit(0);
@@ -535,7 +542,9 @@ impl Host {
                         .is_ok_and(|b| b.as_bool())
             }
         };
-        if !eaten {
+        if eaten {
+            self.eaten.set(true);
+        } else {
             let msg = MSG {
                 hwnd: self.edits[self.focus],
                 message: if up { WM_KEYUP } else { WM_KEYDOWN },
@@ -2722,6 +2731,42 @@ fn run_password_case(host: &mut Host, report: &mut Report) {
     let _ = unsafe { set_input_scope(edit, IS_DEFAULT) };
 }
 
+/// Ô chỉ đọc: chữ cái phải tới ứng dụng (có thể là phím tắt), chữ trong ô giữ nguyên.
+fn run_read_only_case(host: &mut Host, report: &mut Report) {
+    let edit = host.edits[0];
+    host.reset();
+    let typed = keys_of("chuwx ");
+    for &k in &typed {
+        host.press(k);
+    }
+    let read_only = |on: bool| unsafe {
+        SendMessageW(edit, EM_SETREADONLY, Some(WPARAM(on.into())), None);
+    };
+    read_only(true);
+    let keys = keys_of("vieetj jk");
+    let passed = keys
+        .iter()
+        .filter(|&&k| {
+            host.eaten.set(false);
+            host.press(k);
+            !host.eaten.get()
+        })
+        .count();
+    report.check("ô chỉ đọc: chữ giữ nguyên", &keys, "chữ ", &host.text(0));
+    report.check(
+        "ô chỉ đọc: phím tới ứng dụng",
+        &keys,
+        "9",
+        &passed.to_string(),
+    );
+    read_only(false);
+    let keys = keys_of("vieetj");
+    for &k in &keys {
+        host.press(k);
+    }
+    report.check("hết chỉ đọc", &keys, "chữ việt", &host.text(0));
+}
+
 /// `SetInputScope` của msctf.dll (crate windows không có sẵn).
 unsafe fn set_input_scope(hwnd: HWND, scope: InputScope) -> Result<()> {
     type SetInputScope = unsafe extern "system" fn(HWND, InputScope) -> windows::core::HRESULT;
@@ -3208,6 +3253,10 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "This option is new. If you see it, ok. This one ",
         "There's a way. how to do ",
         "This sinh ddoox. As em, these thif sao. now hoa ",
+        "Music of the world. Tokyo is the capital, he was with them ",
+        // Gõ lỡ tay: thiếu dấu mũ, phím w tới sớm, thừa phím thanh.
+        "Vietj Nam, chwua nhieuf. looxix (benhj) ngwoif,truwownfg",
+        "won't is_valid muons Hues hoxcj",
     ];
     for s in sentences {
         run_case(&mut host, &mut report, "câu", &keys_of(s));
@@ -3227,6 +3276,8 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     let repeat = repeat.and_then(|n| n.parse().ok()).unwrap_or(1usize);
     let resumed = [
         ("xin Vieet ⌫j nam", "xin Việt nam"),
+        ("xin vietj ⌫⌫n nam", "xin viện nam"),
+        ("chwua ⌫s cos", "chứa có"),
         ("Vieetj,⌫⌫n nam", "Viện nam"),
         ("tieengs ⌫⌫⌫m", "tiếm"),
         ("ddaua ⌫⌫y", "đây"),
@@ -3398,6 +3449,7 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     run_app_memory_case(&mut host, &mut report);
     run_toggle_key_case(&mut host, &mut report);
     run_password_case(&mut host, &mut report);
+    run_read_only_case(&mut host, &mut report);
     run_packet_case(&mut host, &mut report);
     run_bracket_case(&mut host, &mut report);
     run_busy_case(&mut host, &mut report);

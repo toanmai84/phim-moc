@@ -370,18 +370,15 @@ pub(crate) fn is_valid(word: &Word) -> bool {
         return false;
     }
 
+    // Hàm này chạy ở mọi phím: phần lớn các vần khác nhau ngay từ chữ đầu, nên so chữ trước, đếm sau.
     rimes(&initial).any(|(entry, allows_final)| {
-        let len = entry.chars().count();
-        let len_ok = if fin.is_empty() {
-            nucleus.len() <= len
-        } else {
-            nucleus.len() == len && allows_final
-        };
-        len_ok
-            && nucleus.iter().zip(entry.chars()).all(|(l, e)| {
-                let (eb, em) = decompose(e);
-                l.base == eb && (l.mark == Mark::None || l.mark == em)
-            })
+        let mut wanted = entry.chars().map(decompose);
+        let same = nucleus.iter().all(|l| {
+            wanted
+                .next()
+                .is_some_and(|(b, m)| l.base == b && (l.mark == Mark::None || l.mark == m))
+        });
+        same && (fin.is_empty() || allows_final && wanted.next().is_none())
     })
 }
 

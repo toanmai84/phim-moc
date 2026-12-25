@@ -3,7 +3,7 @@
 //! và viết hoa chữ đầu.
 
 use crate::syllable::{self, FINALS, INITIALS, Letter, Mark, Tone, Word};
-use crate::{InputMethod, Options, ToneStyle, convert};
+use crate::{InputMethod, Options, ToneStyle, convert, mend, real};
 
 const TONES: [Tone; 6] = [
     Tone::None,
@@ -297,7 +297,13 @@ fn drawn_out_words_keep_their_marks() {
             }
             let text = syllable::render(word, options.tone_style);
             let keys = keys_for(word, *nucleus_end, method, false);
-            for more in 3..=6 {
+            // "nhese": một chữ `a`, `e`, `o` là dấu mũ. Chữ không có thật kéo dài ít thì giống tên nước ngoài.
+            let least = match last.base {
+                _ if !real::is_real(word) => 3,
+                'a' | 'e' | 'o' => 2,
+                _ => 1,
+            };
+            for more in least..=6 {
                 let run = last.base.to_string().repeat(more);
                 let got = convert(&format!("{keys}{run}"), &options);
                 checked += 1;
@@ -345,6 +351,11 @@ fn finished_syllables_stay_vietnamese() {
                 let keys = keys_for(word, *nucleus_end, method, tone_after_nucleus) + " ";
                 let got = convert(&keys, &options);
                 if got.trim_end() != syllable::render(word, options.tone_style) {
+                    // "bẹnh" → bệnh: không chữ nào mang vần "enh".
+                    let typed: Vec<char> = keys.trim_end().chars().collect();
+                    if mend::mend(&typed, &options).is_some() && !real::has_rime(word) {
+                        continue;
+                    }
                     changed.insert(format!(
                         "{keys}{}",
                         syllable::render(word, options.tone_style)
@@ -362,14 +373,17 @@ fn finished_syllables_stay_vietnamese() {
     // là không ai cần gõ nó.
     assert_eq!(
         changed.join(", "),
-        "aux ãu, aws ắ, boast boát, boats boát, boom bôm, booms bốm, buys buý, cheer chể, coast \
-         coát, coats coát, deem dêm, des dé, dir dỉ, disc díc, dist dít, does doé, doesn doén, \
-         doom dôm, door dổ, down dơn, ex ẽ, gems gém, ghost ghót, gist gít, goats goát, goes \
-         goé, guns gún, guys guý, harm hảm, hex hẽ, hoax hoã, imf ìm, ips íp, isn ín, isp íp, \
-         kings kíng, maps máp, noir nỏi, norm nỏm, pair pải, past pát, pax pã, pays páy, peer \
-         pể, per pẻ, perm pẻm, pest pét, pets pét, poems poém, poets poét, poor pổ, pops póp, \
-         pos pó, post pót, pots pót, puts pút, queer quể, rings ríng, risc ríc, roar roả, roast \
-         roát, seems sếm, sees sế, sims sím, soon sôn, sys sý, term tẻm, test tét, things thíng, \
-         town tơn, trees trế, ux ũ"
+        "aux ãu, aws ắ, boar boả, boast boát, boats boát, boom bôm, booms bốm, born bỏn, bosch \
+         bóch, buys buý, cheer chể, coast coát, coats coát, deem dêm, des dé, dir dỉ, disc díc, \
+         dist dít, does doé, doesn doén, doom dôm, door dổ, down dơn, ex ẽ, gangs gáng, gems gém, \
+         germ gẻm, ghost ghót, gist gít, goats goát, goes goé, gums gúm, guns gún, guys guý, harm \
+         hảm, hex hẽ, hoax hoã, imf ìm, ips íp, isn ín, isp íp, kings kíng, liar lỉa, maps máp, \
+         moons mốn, nginx ngĩn, noir nỏi, norm nỏm, nuns nún, oar oả, pair pải, past pát, pawn \
+         păn, pawns pắn, pax pã, pays páy, peer pể, pens pén, per pẻ, perm pẻm, pest pét, pets \
+         pét, poems poém, poets poét, poor pổ, pops póp, porn pỏn, pos pó, post pót, pots pót, \
+         puns pún, pups púp, puts pút, queer quể, rings ríng, risc ríc, roar roả, roast roát, \
+         seems sếm, sees sế, sims sím, sings síng, soaps soáp, soon sôn, sys sý, teens tến, term \
+         tẻm, test tét, things thíng, tongs tóng, tons tón, torn tỏn, town tơn, trees trế, trips \
+         tríp, troops trốp, ux ũ"
     );
 }

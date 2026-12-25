@@ -147,7 +147,11 @@ pub(crate) fn raw_if_unfinished(
         && (telex && next.is_some_and(|c| english::is_name_before(word, c))
             || compose(word, options).is_ok_and(|w| {
                 syllable::is_unfinished(&w)
-                    || telex && (syllable::is_camel_case(&w) || english::is_common_word(word))
+                    || telex
+                        && (syllable::is_camel_case(&w)
+                            || is_late_stroke(word, &w) && !real::has_rime(&w) && !is_known(&w)
+                            || english::is_common_word(word)
+                            || is_abbreviation(word, &w))
             }));
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
 }
@@ -158,6 +162,20 @@ pub(crate) fn is_english(keys: &[char], options: &Options) -> bool {
     options.spell_check
         && options.input_method != InputMethod::Vni
         && english::has_double_letters(keys)
+}
+
+/// "CERN", "ISC", "WPS": viết hoa cả, có dấu thanh mà không chữ Việt nào như vậy. Chữ có "đ" thì cố ý.
+fn is_abbreviation(keys: &[char], word: &Word) -> bool {
+    keys.iter().all(char::is_ascii_uppercase)
+        && word.tone != Tone::None
+        && word.letters.iter().all(|l| l.mark != Mark::Stroke)
+        && !real::is_real(word)
+}
+
+/// "died", "dyed": chữ "đ" gõ sau nguyên âm.
+fn is_late_stroke(keys: &[char], word: &Word) -> bool {
+    matches!(keys, ['d' | 'D', k, ..] if is_vowel_key(*k))
+        && word.letters.first().is_some_and(|l| l.mark == Mark::Stroke)
 }
 
 /// Các phím là một âm tiết tiếng Việt không dấu ("anh", "theo"). "that", "it" thì không: vần đóng bằng
@@ -182,27 +200,60 @@ fn after_nucleus(keys: &[char]) -> &[char] {
     &keys[start + nucleus..]
 }
 
-fn is_tone_key(key: char) -> bool {
+pub(crate) fn is_tone_key(key: char) -> bool {
     matches!(key.to_ascii_lowercase(), 's' | 'f' | 'r' | 'x' | 'j')
 }
 
 /// Thứ tự phím mà người gõ tiếng Việt ít dùng: còn nguyên âm sau phím thanh hay sau phụ âm cuối ("ghana",
 /// "moscow"), hoặc hai phím thanh khác nhau ("karst"). Chữ thật cũng gõ được như vậy ("chufa", "vietje").
-fn is_oddly_ordered(keys: &[char]) -> bool {
+pub(crate) fn is_oddly_ordered(keys: &[char]) -> bool {
     let rest = after_nucleus(keys);
-    rest.iter().any(|&k| is_vowel_key(k)) || rest.iter().filter(|&&k| is_tone_key(k)).count() > 1
+    let nucleus = &keys[..keys.len() - rest.len()];
+    // "gawa", "Paya": chữ a sau thành dấu mũ của chữ a trước.
+    let apart = matches!(nucleus, [.., 'a' | 'A', 'w' | 'W' | 'y' | 'Y', 'a' | 'A']);
+    apart
+        || rest.iter().any(|&k| is_vowel_key(k))
+        || rest.iter().filter(|&&k| is_tone_key(k)).count() > 1
+}
+
+/// Đầu của "Siri", "Miri", "Guru" (thiếu chữ cuối), tên hai âm tiết. Viết thường thì là kéo dài:
+/// "chiri" → chỉi, "thifi" → thìi.
+fn is_short_name(keys: &[char]) -> bool {
+    matches!(keys, [first, .., a, tone]
+        if first.is_ascii_uppercase()
+            && !is_vowel_key(*first)
+            && is_vowel_key(*a)
+            && is_tone_key(*tone)
+            && keys.iter().filter(|&&k| is_vowel_key(k)).count() == 1)
 }
 
 /// Nguyên âm gõ sau phụ âm cuối: "vietje".
 fn has_late_vowel(keys: &[char]) -> bool {
+    let consonant = |k: &char| !is_tone_key(*k) && !is_vowel_key(*k) && !matches!(k, 'w' | 'W');
     let mut rest = after_nucleus(keys).iter();
-    rest.any(|&k| !is_tone_key(k) && !is_vowel_key(k)) && rest.any(|&k| is_vowel_key(k))
+    rest.any(consonant) && rest.any(|&k| is_vowel_key(k))
 }
 
 /// Ghép được thành âm tiết đúng vần nhưng không có thật ("ghân", "mớc", "pỉa"), lại gõ theo thứ tự lạ:
 /// là chữ nước ngoài (Ghana, Moscow, Pisa). Gõ theo thứ tự thường thì người dùng cố ý gõ chữ đó.
 pub(crate) fn is_made_up(keys: &[char], options: &Options) -> bool {
-    is_oddly_ordered(keys) && compose(keys, options).is_ok_and(|word| !real::is_real(&word))
+    is_oddly_ordered(keys) && compose(keys, options).is_ok_and(|word| !is_known(&word))
+}
+
+/// Âm tiết có thật, hoặc âm tiết có thật kéo dài mà vẫn đúng vần: "ừu" (ừ), "đủu" (đủ).
+fn is_known(word: &Word) -> bool {
+    let shorter = || match word.letters.as_slice() {
+        [rest @ .., a, b] if a.base.eq_ignore_ascii_case(&b.base) && b.mark == Mark::None => {
+            let mut letters = rest.to_vec();
+            letters.push(*a);
+            Some(Word {
+                letters,
+                ..word.clone()
+            })
+        }
+        _ => None,
+    };
+    real::is_real(word) || shorter().is_some_and(|w| real::is_real(&w))
 }
 
 /// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
@@ -213,7 +264,7 @@ pub(crate) fn lacks_more(keys: &[char], options: &Options) -> bool {
 }
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
-fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
+pub(crate) fn compose(keys: &[char], options: &Options) -> Result<Word, String> {
     let typed = compose_keys(keys, options);
     if !options.quick_consonants || typed.as_ref().is_ok_and(syllable::is_valid) {
         return typed;
@@ -353,7 +404,7 @@ fn uoc_abbreviation(keys: &[char], options: &Options) -> Option<Result<Word, Str
     (horn && capitals && rest.len() >= 3).then(|| Err(['Ư'].iter().chain(rest).collect()))
 }
 
-fn is_vowel_key(key: char) -> bool {
+pub(crate) fn is_vowel_key(key: char) -> bool {
     syllable::is_vowel(key.to_ascii_lowercase())
 }
 
@@ -388,7 +439,7 @@ const JOINED: &[(char, &[&str])] = &[
             "ăng-ten",
         ],
     ),
-    ('b', &["ba-lê", "ba-zơ", "ban-công", "bê-tông"]),
+    ('b', &["ba-lê", "ba-zơ", "ban-công", "bê-tông", "búk"]),
     (
         'c',
         &[
@@ -405,7 +456,7 @@ const JOINED: &[(char, &[&str])] = &[
         ],
     ),
     ('d', &["đa-minh", "đề-xi-mét", "đi-ê-zen", "đô-la"]),
-    ('e', &["ê-đê", "ê-kíp", "ê-lec-tron"]),
+    ('e', &["ê-ban", "ê-đê", "ê-kíp", "ê-lec-tron"]),
     ('f', &["fruc-tô-zơ"]),
     (
         'g',
@@ -447,6 +498,9 @@ const JOINED: &[(char, &[&str])] = &[
             "mô-tô",
             "mô-tơ",
             "mô-đun",
+            "mđrắk",
+            "mlô",
+            "mnông",
         ],
     ),
     (
@@ -465,6 +519,7 @@ const JOINED: &[(char, &[&str])] = &[
         'p',
         &[
             "pa-nô",
+            "pắk",
             "pê-đê",
             "phan-xi-cô",
             "phao-lô",
@@ -594,7 +649,12 @@ fn tone_key(tone: Tone, method: InputMethod) -> Option<char> {
 fn stretched(word: &Word, keys: &[char], rest: &[char], options: &Options) -> Option<String> {
     let last = *word.letters.last()?;
     // Chỉ thừa một chữ mà dấu gõ rất muộn ("Vietjet") hay âm tiết không có thật ("Nauru"): tên nước ngoài.
-    if rest.len() == 1 && (has_late_vowel(keys) || !real::is_real(word)) {
+    // Tên thì không có chữ số, nên kiểu VNI không cần xét thứ tự phím.
+    let foreign =
+        options.input_method != InputMethod::Vni && (is_short_name(keys) || has_late_vowel(keys));
+    // "mìngg": phụ âm cuối gõ đúp thì không phải tên, dù "mìng" là chữ tự chế.
+    let open = is_vowel_key(last.base);
+    if rest.len() == 1 && (foreign || open && !is_known(word)) {
         return None;
     }
     let (word, rest) = match rest.split_last() {

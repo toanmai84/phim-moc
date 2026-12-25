@@ -211,7 +211,7 @@ try {
             $want = $c[1]
             if ($kind -like '*-dong') { $want = $want -replace "`n", '' }
             # Trừ Firefox, các khung này nhận chữ qua IMM32, không cho đọc lại chữ đã gõ: từ đầu câu Anh không sửa lại được.
-            if ($kind -notlike 'firefox-*') { $want = $want -creplace '^This option', 'Thí option' -creplace "^There's", "Thể's" }
+            if ($kind -notlike 'firefox-*') { $want = $want -creplace '^This option', 'Thí option' }
             # Writer tự đổi dấu nháy thẳng thành nháy cong.
             if ($kind -like 'writer-*' -and $want.Contains('"')) { continue }
             if ($kind -like 'writer-*') { $want = $want -replace "'", [string][char]0x2019 }

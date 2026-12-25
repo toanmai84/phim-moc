@@ -9,3 +9,4 @@ cc 1923bde4eeb0d736236e47565f2fa49d098c735a190c8f498f189693c8a236be # shrinks to
 cc 6ee3772ca7c3c475f8db857ef62eaf063de13da6cc5fb97732c7defb77cdf90c # shrinks to text = "ŉ"
 cc 6deb2dc2a9eea31fc5113c2589750bf487e55bb1afbe30c91aafeaa1a6fb70ae # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: false, bracket_vowels: false, quick_consonants: true }, keys = ['a', 'g', 'b']
 cc 8d4674aaea86d199ef54bc0b6ca3b504cb474b6322b76c2823e43efa5fbdcc95 # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: true, bracket_vowels: false, quick_consonants: false }, keys = "uR", more = "b"
+cc 9d8daa698b72c58a9f2e228eebadefc3833bcdeaa5f207c7ece7cc4a6b4736ec # shrinks to o = Options { input_method: Telex, tone_style: Modern, free_marking: false, spell_check: true, bracket_vowels: false, quick_consonants: false }, keys = "wW", more = "e"

@@ -17,7 +17,7 @@
 //! nào không phải tiếng Việt, xem [`AFTER`], [`BEFORE`], [`CAPITALS`].
 
 use crate::Options;
-use crate::compose;
+use crate::{compose, mend};
 
 /// Từ nối, đại từ, trợ động từ tiếng Anh. Không có từ mà người Việt hay chen một mình (like, all, new,
 /// next, only, need, via).
@@ -60,6 +60,26 @@ const COMMON: &[&str] = &[
     "lost", "lots", "low", "max", "mix", "moon", "nest", "own", "rest", "roots", "rust", "sets",
     "six", "tar", "tax", "theme", "thus", "too", "vary",
 ];
+
+/// Hiện chữ Việt ít gặp mà từ ngay sau là một trong [`CLEAR`] thì quay lại sửa từ này: "ứa the" → was the.
+const BEFORE_CLEAR: &[&str] = &[
+    "as", "born", "did", "has", "her", "his", "if", "is", "its", "of", "or", "this", "was", "won",
+];
+
+/// Từ nối tiếng Anh mà không câu Việt nào chen vào, kể cả câu chat ("but", "and" thì có người chen).
+const CLEAR: &[&str] = &[
+    "after", "also", "because", "before", "being", "between", "by", "for", "from", "had", "into",
+    "not", "our", "since", "such", "that", "the", "their", "them", "then", "they", "those",
+    "through", "until", "were", "what", "when", "where", "which", "while", "who", "with", "would",
+    "your",
+];
+
+/// Như trên, và từ ngay sau là bất kỳ từ nào chắc chắn không phải tiếng Việt cũng đủ: "hí career" → his
+/// career. "Í", "ò", "á" thì không: "cái app í update rồi".
+const BEFORE_FOREIGN: &[&str] = &["has", "her", "his", "or", "this", "was", "won"];
+
+/// Mở đầu câu bằng các từ này sau một câu tiếng Anh thì vẫn chưa biết gì thêm: "He was", "In his".
+const OPENERS: &[&str] = &["a", "he", "in", "my", "on"];
 
 /// Hai từ mở đầu câu chỉ có thể là tiếng Anh, dù từ đầu đã lỡ hiện chữ Việt ("Thí í" là "This is").
 const PAIRS: &[(&str, &[&str])] = &[
@@ -135,6 +155,7 @@ const AFTER: &[(&str, &[&str])] = &[
             "d", "damage", "dame", "ds", "hp", "level", "lv", "ping", "pro", "speed", "ultra",
         ],
     ),
+    ("mars", &["bruno", "sao"]),
     ("moon", &["blue", "full", "honey", "new", "sailor"]),
     ("now", &["buy", "right", "shopee"]),
     (
@@ -160,6 +181,7 @@ const AFTER: &[(&str, &[&str])] = &[
         "row",
         &["data", "delete", "each", "first", "insert", "next", "per"],
     ),
+    ("rust", &["cargo", "learn", "learning", "ngữ", "using"]),
     ("tax", &["after", "before", "duty"]),
     ("teen", &["hot", "style", "xì"]),
     ("us", &["about", "contact", "follow", "join"]),
@@ -171,6 +193,7 @@ const AFTER: &[(&str, &[&str])] = &[
             "đậu", "đỗ",
         ],
     ),
+    ("vans", &["giày"]),
 ];
 
 /// Từ đứng ngay sau là một trong các từ kia thì quay lại sửa từ này ("bét seller" → best seller).
@@ -239,6 +262,24 @@ const BEFORE: &[(&str, &[&str])] = &[
     ("mix", &["match"]),
     ("rest", &["api"]),
     ("room", &["mate", "number", "service", "tour"]),
+    (
+        "rust",
+        &[
+            "analyzer",
+            "belt",
+            "compiler",
+            "crate",
+            "crates",
+            "edition",
+            "foundation",
+            "lang",
+            "language",
+            "programmer",
+            "programmers",
+            "programming",
+            "toolchain",
+        ],
+    ),
     ("sex", &["appeal", "education", "toy", "toys"]),
     ("six", &["pack", "sigma"]),
     ("tax", &["free", "refund"]),
@@ -258,6 +299,18 @@ const CAPITALS: &[&str] = &[
     "asap", "asf", "caf", "cis", "dos", "ems", "er", "est", "gas", "gis", "his", "hose", "ics",
     "ir", "irs", "is", "mes", "mis", "nas", "nes", "os", "osi", "ost", "raf", "rar", "sars", "sas",
     "sos", "ups", "us", "usaf", "ux", "var", "visa",
+];
+
+/// Tên riêng mà chữ Việt cùng phím ("Mảy", "Ló", "Rút") không ai viết hoa giữa câu. Chỉ nhận khi viết hoa
+/// đúng chữ đầu và từ ngay trước viết thường cả: đầu câu, tiêu đề ("Phiếu Rút Tiền") thì là chữ Việt.
+///
+/// Trước khi thêm: đếm trong văn bản thật xem chữ Việt đó có từng viết hoa ở chỗ như vậy không ("Mã",
+/// "Hán", "Môn", "Lá" thì có).
+const NAMES: &[&str] = &[
+    "bari", "bern", "best", "boer", "chaos", "cosmo", "cox", "dawn", "dow", "gary", "gus", "haas",
+    "horn", "horst", "isar", "kern", "kira", "laos", "laura", "lens", "lisa", "los", "luis", "lux",
+    "maas", "mary", "meuse", "moor", "nero", "queen", "queens", "rama", "rust", "saar", "samar",
+    "sufi", "thorn", "vest", "visa", "vos", "worms",
 ];
 
 /// Chữ viết hoa cả mà chỉ đứng sau các từ này mới là viết tắt.
@@ -430,6 +483,21 @@ struct Doubt {
     known: Box<Sentence>,
 }
 
+impl Doubt {
+    /// Từ đang ngờ là tiếng Anh vì đứng ngay trước từ này.
+    fn is_english_before(&self, keys: &[char], options: &Options) -> bool {
+        // "The Coffee House" là tên riêng, không nói lên ngôn ngữ của câu.
+        if keys.iter().any(char::is_ascii_uppercase) {
+            return false;
+        }
+        // "Soho is a": trước đó chỉ toàn chữ nước ngoài, vì "cái app í a" thì người Việt có gõ.
+        let abroad = self.known.last == Last::Foreign && !self.known.vietnamese;
+        let article = is_in(&["a", "an"], keys) && (is_in(&["has", "was"], &self.keys) || abroad);
+        is_in(BEFORE_CLEAR, &self.keys) && (is_in(CLEAR, keys) || article)
+            || is_in(BEFORE_FOREIGN, &self.keys) && is_foreign(keys, options)
+    }
+}
+
 /// Từ Anh hay đứng một mình trong câu chat tiếng Việt: "ò", "ì" theo sau vẫn là tiếng Việt.
 const CHAT: &[&str] = &[
     "bye", "cute", "haha", "hehe", "hello", "hihi", "huhu", "oke", "okay", "okie", "wow", "yeah",
@@ -470,6 +538,8 @@ pub(crate) struct Sentence {
     start: bool,
     /// Chưa có từ nào từ đầu vế câu.
     clause: bool,
+    /// Từ đầu câu đã có chữ Việt, có dấu hay không.
+    vietnamese: bool,
     /// Ngay trước từ đang gõ là dấu nháy dính liền một từ ("don't").
     quote: bool,
     /// Vừa hết một từ, chưa có ký tự nào khác.
@@ -478,6 +548,8 @@ pub(crate) struct Sentence {
     before: String,
     /// Từ ngay trước trên cùng dòng (không kể chữ viết tắt) có chữ thường: không phải cả câu viết hoa.
     lowercase: bool,
+    /// Từ ngay trước viết thường cả.
+    small: bool,
     /// Phím của từ vừa bị người dùng xoá đi.
     deleted: Vec<char>,
     doubt: Option<Doubt>,
@@ -490,10 +562,12 @@ impl Default for Sentence {
             last: Last::Other,
             start: true,
             clause: true,
+            vietnamese: false,
             quote: false,
             after_word: false,
             before: String::new(),
             lowercase: false,
+            small: false,
             deleted: Vec::new(),
             doubt: None,
         }
@@ -536,7 +610,11 @@ impl Sentence {
                 .any(|(word, first)| is_in(&[word], keys) && first.contains(&before))
         };
         let capitals = keys.len() > 1 && keys.iter().all(char::is_ascii_uppercase);
+        let name = keys.split_first().is_some_and(|(first, rest)| {
+            first.is_ascii_uppercase() && rest.iter().all(char::is_ascii_lowercase)
+        });
         follows(AFTER)
+            || name && self.small && !before.is_empty() && is_in(NAMES, keys)
             || is_in(&["test"], keys) && !TET.contains(&before)
             // "Bank off America": gõ đúp để được "of", như trước giờ.
             || is_in(&["off"], keys) && self.last != Last::Foreign
@@ -565,6 +643,7 @@ impl Sentence {
         }
         let doubtful = !text.chars().eq(keys.iter().copied())
             && (self.start && FIRSTS.iter().any(|f| is_in(&[f.keys], keys))
+                || is_in(BEFORE_CLEAR, keys)
                 || BEFORE.iter().any(|(word, _)| is_in(&[word], keys)));
         let known = doubtful.then(|| Box::new(self.clone()));
         self.learn(keys, text, options);
@@ -591,6 +670,7 @@ impl Sentence {
                 |(word, next): &(&str, &[&str])| is_in(&[word], &doubt.keys) && is_in(next, keys);
             text.is_ascii()
                 && (BEFORE.iter().any(pair)
+                    || gap == ' ' && doubt.is_english_before(keys, options)
                     || first.is_some_and(|f| {
                         f.is_before(keys, is_in(LINKS, keys), is_foreign(keys, options))
                     }))
@@ -604,9 +684,11 @@ impl Sentence {
 
     fn learn(&mut self, keys: &[char], text: &str, options: &Options) {
         let was_start = std::mem::replace(&mut self.start, false);
-        self.clause = false;
+        self.clause &= is_in(OPENERS, keys);
         self.after_word = true;
+        let follows_he = matches!(self.before.as_str(), "he" | "my");
         self.before = text.to_lowercase();
+        self.small = text.chars().all(char::is_lowercase);
         // "WWF (US)": hai chữ viết tắt liền nhau không có nghĩa là cả câu viết hoa.
         let abbreviation = text.is_ascii() && !compose::is_plain_syllable(keys, options);
         self.lowercase = text.chars().any(char::is_lowercase) || self.lowercase && abbreviation;
@@ -622,6 +704,7 @@ impl Sentence {
                 .iter()
                 .find(|(w, _)| was_start && (is_in(&[w], keys) || this && *w == "this"));
             self.score = 0;
+            self.vietnamese = true;
             self.last = maybe.map_or(Last::Other, |(w, _)| Last::Maybe(w));
             return;
         }
@@ -638,11 +721,17 @@ impl Sentence {
         let plain = !neutral && compose::is_plain_syllable(keys, options);
         if plain {
             self.score = 0;
+            self.vietnamese = true;
         }
         let foreign = is_foreign(keys, options);
         if self.score >= STARTED {
             self.score = self.score.saturating_add(1);
-        } else if foreign && self.last == Last::Maybe("this") {
+        } else if foreign
+            && (self.score == HINT && (follows_he || self.last == Last::Foreign)
+                || self.last == Last::Maybe("this"))
+        {
+            // "… in 1980. Rawlings began", "He worked": câu trước là tiếng Anh, câu này cũng vậy. Một danh
+            // từ ("App") thì người Việt vẫn hay chen.
             // "Thí option": "thí" chỉ đi với chữ Việt ("thí dụ", "thí sinh").
             self.score = STARTED;
         }
@@ -714,7 +803,10 @@ impl Sentence {
                 self.last = Last::Other;
                 self.score = self.score.min(HINT);
                 self.clause = true;
-                self.start |= c.is_control() || matches!(c, '.' | '!' | '?');
+                if c.is_control() || matches!(c, '.' | '!' | '?') {
+                    self.start = true;
+                    self.vietnamese = false;
+                }
             }
         }
     }
@@ -732,7 +824,9 @@ fn is_roman_nine(keys: &[char]) -> bool {
 fn is_typed_as(keys: &str, word: &str, options: &Options) -> bool {
     let typed: Vec<char> = keys.chars().collect();
     let same = |text: &str| text.to_lowercase() == word.to_lowercase();
-    same(keys) || same(&compose::transform(&typed, options))
+    same(keys)
+        || same(&compose::transform(&typed, options))
+        || mend::mend(&typed, options).is_some_and(|k| same(&compose::transform(&k, options)))
 }
 
 /// Chắc chắn không phải tiếng Việt ("option", "number"), cũng không phải từ hay chen vào câu chat.
@@ -819,6 +913,43 @@ mod tests {
             ),
             ("These values are last ", "These values are last "),
             ("See npm for help ", "See npm for help "),
+        ]);
+    }
+
+    /// Lỡ hiện chữ Việt giữa câu Anh: từ ngay sau cho biết thì quay lại sửa.
+    #[test]
+    fn a_later_word_restores_an_english_one() {
+        check(&[
+            ("Tokyo is the capital ", "Tokyo is the capital "),
+            ("music of the world ", "music of the world "),
+            ("Rawlings was born there ", "Rawlings was born there "),
+            ("Obama has not been there ", "Obama has not been there "),
+            ("Rowling began her career ", "Rowling began her career "),
+            ("Soho is a village ", "Soho is a village "),
+            (
+                "It ended in 1980. He worked as an actor ",
+                "It ended in 1980. He worked as an actor ",
+            ),
+        ]);
+    }
+
+    /// Cùng các phím đó, từ sau là tiếng Việt, hoặc là từ mà câu chat tiếng Việt vẫn chen.
+    #[test]
+    fn a_later_word_does_not_break_vietnamese() {
+        check(&[
+            ("cais app is update roofi ", "cái app í update rồi "),
+            ("cais app is a ", "cái app í a "),
+            ("ddepj as but hoiw ddawts ", "đẹp á but hơi đắt "),
+            ("maays cais is and ", "mấy cái í and "),
+            (
+                "ddi The Coffee House as The Alley ",
+                "đi The Coffee House á The Alley ",
+            ),
+            ("nuwowcs was ra ", "nước ứa ra "),
+            ("cas won roofi ", "cá ươn rồi "),
+            ("this sinh, this nghieemj ", "thí sinh, thí nghiệm "),
+            ("nguwaj his vang ", "ngựa hí vang "),
+            ("has mieejng ra ", "há miệng ra "),
         ]);
     }
 
@@ -953,6 +1084,39 @@ mod tests {
             ("nhaajp max giarm ", "nhập mã giảm "),
             ("hoom qua. Las rung ", "hôm qua. Lá rung "),
             ("air Chi Lawng ", "ải Chi Lăng "),
+        ]);
+    }
+
+    /// Tên nước ngoài viết hoa giữa câu. Đầu câu, trong tiêu đề, hay viết thường thì là chữ Việt.
+    #[test]
+    fn names_keep_their_letters_inside_a_sentence() {
+        check(&[
+            (
+                "hocj Rust, vieets bawngf Rust ",
+                "học Rust, viết bằng Rust ",
+            ),
+            ("ngoon nguwx rust ", "ngôn ngữ rust "),
+            ("learn rust. rust compiler ", "learn rust. rust compiler "),
+            (
+                "banj Lisa vaf Mary owr Los Angeles ",
+                "bạn Lisa và Mary ở Los Angeles ",
+            ),
+            ("ddi Laos lamf Visa ", "đi Laos làm Visa "),
+            (
+                "sao Mars, xem Boris, may Bosch ",
+                "sao Mars, xem Boris, may Bosch ",
+            ),
+            ("rust tieenf, banj rust tieenf ", "rút tiền, bạn rút tiền "),
+            ("Rust tieenf. Rust guwir ", "Rút tiền. Rút gửi "),
+            ("Phieesu Rust Tieenf ", "Phiếu Rút Tiền "),
+            ("PHIEESU RUST TIEENF ", "PHIẾU RÚT TIỀN "),
+            ("noi: Rust ngay ddi ", "noi: Rút ngay đi "),
+            (
+                "\u{201c}noi\u{201d} Rust ngay ",
+                "\u{201c}noi\u{201d} Rút ngay ",
+            ),
+            ("chij Max, tieengs Hans ", "chị Mã, tiếng Hán "),
+            ("mons Laura, quans Bof ", "món Laura, quán Bò "),
         ]);
     }
 

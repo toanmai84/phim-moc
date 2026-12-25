@@ -23,6 +23,7 @@ mod english;
 mod golden;
 mod letters;
 mod macros;
+mod mend;
 mod quick;
 mod real;
 mod sentence;
@@ -205,7 +206,7 @@ impl Engine {
         };
         if !self.accepts_key(key) {
             let restored = self.restored(Some(key));
-            let earlier = self.end_word(key);
+            let earlier = self.end_word_as(key, restored.as_deref());
             let edit = if let Some(first) = earlier {
                 let word = restored.as_deref().unwrap_or(&self.shown);
                 let before = format!("{}{}{}", first.shown, first.gap, self.shown);
@@ -288,19 +289,27 @@ impl Engine {
         !self.overflow && !self.shown.chars().eq(self.keys.iter().copied())
     }
 
-    /// Từ vừa gõ xong có dấu nhưng không phải tiếng Việt ("yés", "ủe"): các phím đã gõ, để chốt
-    /// thay cho chữ đang hiện. Từ bình thường thì `None`.
-    /// `next`: ký tự của phím kết thúc từ, nếu có.
+    /// Từ vừa gõ xong cần đổi khi chốt: có dấu nhưng không phải tiếng Việt ("yés", "ủe") thì về các phím đã
+    /// gõ; gõ lỡ tay ("vietj", "chwua") thì thành chữ đúng. Từ bình thường thì `None`.
+    /// `next`: ký tự của phím kết thúc từ, nếu có. Không có thì chỉ trả về nguyên phím.
     pub fn restored(&self, next: Option<char>) -> Option<String> {
         if self.literal {
             return None;
         }
+        let english = self.knows_english() && self.sentence.wants_raw(&self.keys);
+        // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
+        let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
+        // Xoá từ đã được sửa rồi gõ lại y như vậy: người dùng muốn đúng các phím đó.
+        if ends && !english && !self.sentence.is_typed_again(&self.keys) {
+            if let Some(keys) = mend::mend(&self.keys, &self.options) {
+                return Some(compose::transform(&keys, &self.options));
+            }
+        }
         compose::raw_if_unfinished(&self.keys, next, &self.options).or_else(|| {
-            let english = self.knows_english()
-                && (self.sentence.wants_raw(&self.keys)
-                    || !self.sentence.is_typed_again(&self.keys)
-                        && compose::is_made_up(&self.keys, &self.options));
-            english.then(|| self.current_keys())
+            let made_up = self.knows_english()
+                && !self.sentence.is_typed_again(&self.keys)
+                && compose::is_made_up(&self.keys, &self.options);
+            (english || made_up).then(|| self.current_keys())
         })
     }
 
@@ -318,6 +327,12 @@ impl Engine {
     ///
     /// Trả về từ ngay trước nếu từ vừa xong cho thấy nó là tiếng Anh: nền tảng nên thay nó bằng phím gốc.
     pub fn end_word(&mut self, next: char) -> Option<Earlier> {
+        let restored = self.restored(Some(next));
+        self.end_word_as(next, restored.as_deref())
+    }
+
+    /// Như [`end_word`](Self::end_word), khi đã có sẵn kết quả của [`restored`](Self::restored).
+    fn end_word_as(&mut self, next: char, restored: Option<&str>) -> Option<Earlier> {
         if !self.knows_english() {
             return None;
         }
@@ -325,10 +340,8 @@ impl Engine {
         if self.overflow {
             self.forget_sentence();
         } else if !self.keys.is_empty() {
-            let text = self
-                .restored(Some(next))
-                .unwrap_or_else(|| self.shown.clone());
-            earlier = self.sentence.finish(&self.keys, &text, &self.options);
+            let text = restored.unwrap_or(&self.shown);
+            earlier = self.sentence.finish(&self.keys, text, &self.options);
         }
         self.sentence.separate(next);
         earlier
@@ -370,13 +383,26 @@ impl Engine {
     }
 
     fn resume_cased(&mut self, keys: &str, text: &str) -> bool {
-        self.reset();
-        let upper = text.chars().next().is_some_and(char::is_uppercase);
-        self.keys = keys.chars().take(MAX_WORD_KEYS).collect();
-        if let (true, Some(&first)) = (upper, self.keys.first()) {
-            self.keys[0] = self.raise(first);
+        if self.resume_keys(keys, text) {
+            return true;
         }
+        let typed: Vec<char> = keys.chars().collect();
+        // Từ đã được sửa lúc chốt ("vietj" → "việt"): gõ tiếp như thể đã gõ đúng từ đầu.
+        mend::mend(&typed, &self.options)
+            .is_some_and(|keys| self.resume_keys(&keys.iter().collect::<String>(), text))
+    }
+
+    fn resume_keys(&mut self, keys: &str, text: &str) -> bool {
+        self.reset();
+        let is_upper = |text: &str| text.chars().next().is_some_and(char::is_uppercase);
+        self.keys = keys.chars().take(MAX_WORD_KEYS).collect();
         self.recompute();
+        // Ứng dụng đã viết hoa chữ đầu. "wW" thì tự nó đã ra "W".
+        if let (true, Some(&first)) = (is_upper(text) && !is_upper(&self.shown), self.keys.first())
+        {
+            self.keys[0] = self.raise(first);
+            self.recompute();
+        }
         let len = text.chars().count();
         while self.shown.chars().count() > len {
             let before = self.shown.chars().count();
@@ -602,6 +628,12 @@ mod tests {
                 ("quasaaaa nhesee dajaaa ", "quáaaa nhée dạaa "),
                 ("ddeeee quaaaas DAJAAA ", "đeee quáaa DẠAA "),
                 ("yeeees freeee cooool ", "yeees freeee coool "),
+                // Dấu gõ trước rồi mới kéo dài một chữ.
+                ("nayfy thowifi dduwowcjc ", "nàyy thờii đượcc "),
+                ("chaofo lamfm thifi chiri ", "chàoo làmm thìi chỉi "),
+                ("uwfu uwfuu dduru nhuwsuu ", "ừu ừuu đủu nhứuu "),
+                ("mifngg quasa Daja nhese ", "mìngg quáa Dạa nhée "),
+                ("Siri Miri guru ", "Siri Miri guru "),
                 ("gifii gifiii giaf", "gìii gìiii già"),
                 ("heyyy hmmms okkk", "heyyy hmmms okkk"),
                 // Âm đầu z, dz; từ tiếng Anh thì để yên.
@@ -616,6 +648,10 @@ mod tests {
                     "test_case list_item test@abc ",
                 ),
                 ("tuwf_ddieenr ddepj@ ", "từ_điển đẹp@ "),
+                ("is_valid max_size max_soos ", "is_valid max_size max_số "),
+                // Dấu nháy chỉ đi với từ Anh.
+                ("won't there's how's ", "won't there's how's "),
+                ("won there how ", "ươn thể hơ "),
                 // "w" dính liền chữ số là đơn vị watt; cách ra thì vẫn là "ư".
                 ("65w 65W 5watt 5w. wa w ", "65w 65W 5watt 5w. ưa ư "),
                 ("www.google.com USA Usa ", "www.google.com USA Úa "),
@@ -647,6 +683,8 @@ mod tests {
                 ("o6to6 vaoooo2", "ôtô vàoooo"),
                 ("Kito6 kilo6me1t ", "Kitô kilômét "),
                 ("vuot76 tuong76 nuoc761 ", "vuôt tuông nuốc "),
+                ("d9a6u2u mo7i1i u72uu na2yy ", "đầuu mớii ừuu nàyy "),
+                ("mi2ngg do39o ", "mìngg đỏo "),
             ],
         );
         // Từ gõ thiếu bị trả lại nguyên phím thì quay lại gõ tiếp vẫn được.
@@ -705,7 +743,7 @@ mod tests {
             ("[[a]", "[a]"),
             // Không ghép được thì là dấu ngoặc thường, từ trước đó giữ nguyên.
             ("vieejt[", "việt["),
-            ("arr[i]", "ar[i]"),
+            ("arr[i]", "arr[i]"),
             // Đứng riêng thì luôn là chữ, nên tuỳ chọn này mặc định tắt.
             ("[1]", "ơ1ư"),
         ] {
@@ -816,7 +854,7 @@ mod tests {
                 ("lies tier ", "lies tier "),
                 ("yes", "ýe"),
                 ("tieengs quys uys thuees ", "tiếng quý uý thuế "),
-                ("ddieuf ", "đièu "),
+                ("ddieuf ", "điều "),
                 ("ngoef nhuwx ", "ngoè nhữ "),
             ],
         );

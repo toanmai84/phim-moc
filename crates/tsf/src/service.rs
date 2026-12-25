@@ -644,8 +644,9 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
         Some(c) if state.borrow().engine.accepts_key(c) => {
             let ask = !composing && !state.borrow().vietnamese_in_password;
             let no_text = !composing
-                && is_imm32(ctx)
-                && (focus_takes_no_text(ctx, is_repeat(lparam)) || focus_loses_letters());
+                && (is_read_only(ctx)
+                    || is_imm32(ctx)
+                        && (focus_takes_no_text(ctx, is_repeat(lparam)) || focus_loses_letters()));
             if no_text || (ask && is_password(state, ctx)) {
                 KeyAction::Pass
             } else {
@@ -972,6 +973,11 @@ fn is_imm32(ctx: &ITfContext) -> bool {
     unsafe { ctx.GetStatus() }.is_ok_and(|s| {
         s.dwStaticFlags & (TF_SS_TRANSITORY | TS_SS_NOHIDDENTEXT) == TF_SS_TRANSITORY
     })
+}
+
+/// Ô chỉ đọc: chữ không vào được, còn phím thì có thể là phím tắt của ứng dụng (tìm, sang trang).
+fn is_read_only(ctx: &ITfContext) -> bool {
+    unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & TF_SD_READONLY != 0)
 }
 
 /// Context do chính Windows dựng lên cho cửa sổ không biết TSF. Windows Terminal tự khai context
