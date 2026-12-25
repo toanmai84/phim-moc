@@ -59,12 +59,16 @@ try {
     if (-not (Wait-Until { [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEditnhanh') -ne $z -and [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEdithai') -ne $z })) { throw 'Không mở được ô nhập' }
     $h2 = [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEdithai')
     $h = [PQ.W]::FindWindowW('PhimMocEditHost', 'PhimMocEditnhanh')
-    & $E2e type-window "hwnd:$h" '⌦' 20 keep | Out-Null
+    # Cửa sổ thứ hai có thể tự lên trước trễ một nhịp sau khi hiện: cho nó lên trước xong rồi mới về cửa sổ đầu.
+    & $E2e type-window "hwnd:$h2" 'Ⓤ' 20 keep | Out-Null
+    & $E2e type-window "hwnd:$h" '⌦' 20 keep | Out-Null; Start-Sleep -Milliseconds 500
+    if ([PQ.W]::GetForegroundWindow() -ne $h) { throw 'Cửa sổ thử không giữ được tiền cảnh, đã dừng.' }
     $lang = Lang $h; $layouts = [PQ.W]::GetKeyboardLayoutList(0, $null)
     # Mở lần đầu Explorer có thể cần vài giây mới nhận phím nóng của lối tắt vừa tạo.
     for ($i = 0; $i -lt 10; $i++) { $q = Open-Quick; if ($q -ne $z -or -not $Hotkey) { break }; Start-Sleep 1 }
     Check 'ô gõ nhanh mở lên' ($q -ne $z) 'True'
     if ($q -eq $z) { throw 'không mở được ô gõ nhanh' }
+    Check 'ô nhắm đúng cửa sổ đang dùng' (Note $q) 'Enter: gửi vào “PhimMocEditnhanh”.  Esc: đóng.'
     if ($Shot) {
         Add-Type -AssemblyName System.Drawing; $r = New-Object PQ.W+R; [void][PQ.W]::GetWindowRect($q, [ref]$r)
         $b = New-Object Drawing.Bitmap ($r.c - $r.a), ($r.d - $r.b); [Drawing.Graphics]::FromImage($b).CopyFromScreen($r.a, $r.b, 0, 0, $b.Size); $b.Save($Shot)
