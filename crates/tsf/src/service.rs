@@ -22,13 +22,14 @@ use phimmoc_engine::{
     glues_word, is_function_name,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Globalization::{CP_UTF8, GetACP};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::Ime::{
-    CFS_DEFAULT, COMPOSITIONFORM, ImmGetCompositionWindow, ImmGetContext, ImmGetDefaultIMEWnd,
-    ImmReleaseContext,
+    CFS_DEFAULT, COMPOSITIONFORM, GCS_RESULTSTR, ImmGetCompositionWindow, ImmGetContext,
+    ImmGetDefaultIMEWnd, ImmReleaseContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -40,8 +41,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo,
-    GetWindowThreadProcessId, KillTimer, SendMessageW, SetTimer, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    GetWindowThreadProcessId, IsWindowUnicode, KillTimer, SendMessageW, SetTimer,
+    SetWindowsHookExW, UNICODE_NOCHAR, UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_UNICHAR,
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
@@ -641,8 +643,9 @@ fn action_for(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM)
         // Chỉ hỏi ở đầu từ: đang gõ dở thì chắc chắn không phải ô mật khẩu.
         Some(c) if state.borrow().engine.accepts_key(c) => {
             let ask = !composing && !state.borrow().vietnamese_in_password;
-            let no_text =
-                !composing && is_imm32(ctx) && focus_takes_no_text(ctx, is_repeat(lparam));
+            let no_text = !composing
+                && is_imm32(ctx)
+                && (focus_takes_no_text(ctx, is_repeat(lparam)) || focus_loses_letters());
             if no_text || (ask && is_password(state, ctx)) {
                 KeyAction::Pass
             } else {
@@ -1238,38 +1241,84 @@ fn places_composition(window: HWND, repeat: bool) -> bool {
     answer
 }
 
-thread_local! {
-    /// Windows đã nhận việc hiện chữ thay cho cửa sổ đang được hỏi.
-    static LEFT_TO_WINDOWS: Cell<bool> = const { Cell::new(false) };
+/// Báo cho cửa sổ một lần ghép chữ bị bỏ ngang (chuyện mà phần mềm nào cũng gặp), xem nó tự hiện
+/// chữ hay để mặc Windows.
+fn draws_composition(window: HWND) -> bool {
+    let left = is_left_to_windows(window, WM_IME_STARTCOMPOSITION, LPARAM(0));
+    unsafe { SendMessageW(window, WM_IME_ENDCOMPOSITION, None, None) };
+    left == Some(false)
 }
 
-/// Báo cho cửa sổ một lần ghép chữ bị bỏ ngang (chuyện mà phần mềm nào cũng gặp), xem nó tự hiện
-/// chữ hay để mặc: để mặc thì Windows chuyển thông điệp tới cửa sổ bộ gõ mặc định của luồng.
-fn draws_composition(window: HWND) -> bool {
+/// Cửa sổ kiểu cũ (ANSI) nhận mỗi ký tự là một mã trong bảng mã của Windows, mà bảng mã thường dùng
+/// không có đủ chữ Việt: "Việt đường" thành "Vi?t du?ng". Trình soạn VBA của Office, phần mềm viết
+/// bằng VB6, MFC cũ là loại này. Thà để phím đi thẳng còn hơn làm mất chữ.
+fn focus_loses_letters() -> bool {
+    thread_local! {
+        static LAST: Cell<(isize, bool)> = const { Cell::new((0, false)) };
+    }
+    let window = unsafe { GetFocus() };
+    if window.is_invalid() || unsafe { IsWindowUnicode(window) }.as_bool() || code_page_is_enough()
+    {
+        return false;
+    }
+    let (asked, answer) = LAST.get();
+    if asked == window.0 as isize {
+        return answer;
+    }
+    let class = focused_class();
+    // RichEdit lúc nào cũng chứa chữ Unicode, dù cửa sổ là kiểu cũ.
+    let rich = class.to_ascii_lowercase().contains("rich");
+    let answer = class == "VbaWindow" || !rich && !reads_unicode(window);
+    trace!("cửa sổ kiểu cũ {class}: mất chữ Việt {answer}");
+    LAST.set((window.0 as isize, answer));
+    answer
+}
+
+/// Bảng mã của Windows có đủ chữ Việt (người dùng bật UTF-8 cho cả hệ thống).
+fn code_page_is_enough() -> bool {
+    unsafe { GetACP() == CP_UTF8 }
+}
+
+/// Cửa sổ kiểu cũ mà vẫn nhận đủ chữ: nhận `WM_UNICHAR`, hoặc tự hiện, tự lấy chữ của bộ gõ. Cửa sổ
+/// để mặc Windows thì Windows đổi chữ sang bảng mã rồi mới đưa cho nó.
+fn reads_unicode(window: HWND) -> bool {
+    let nothing = Some(WPARAM(UNICODE_NOCHAR as usize));
+    if unsafe { SendMessageW(window, WM_UNICHAR, nothing, None) }.0 != 0 {
+        return true;
+    }
+    if draws_composition(window) {
+        return true;
+    }
+    // Báo "có chữ vừa chốt" lúc không có chữ nào: ai nhận việc thì thấy rỗng và thôi.
+    let done = LPARAM(GCS_RESULTSTR.0 as isize);
+    is_left_to_windows(window, WM_IME_COMPOSITION, done) != Some(true)
+}
+
+/// Gửi cho cửa sổ một thông điệp ghép chữ, xem nó để mặc Windows lo không: để mặc thì Windows chuyển
+/// thông điệp tới cửa sổ bộ gõ mặc định của luồng. `None` nếu không theo dõi được.
+fn is_left_to_windows(window: HWND, message: u32, lparam: LPARAM) -> Option<bool> {
+    thread_local! {
+        static WATCHED: Cell<(u32, bool)> = const { Cell::new((0, false)) };
+    }
     unsafe extern "system" fn watch(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 && lparam.0 != 0 {
             let sent = unsafe { &*(lparam.0 as *const CWPSTRUCT) };
-            if sent.message == WM_IME_STARTCOMPOSITION
+            if sent.message == WATCHED.get().0
                 && sent.hwnd == unsafe { ImmGetDefaultIMEWnd(sent.hwnd) }
             {
-                LEFT_TO_WINDOWS.set(true);
+                WATCHED.set((sent.message, true));
             }
         }
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
-    LEFT_TO_WINDOWS.set(false);
+    WATCHED.set((message, false));
     unsafe {
         let hook = SetWindowsHookExW(WH_CALLWNDPROC, Some(watch), None, GetCurrentThreadId());
-        SendMessageW(window, WM_IME_STARTCOMPOSITION, None, None);
-        SendMessageW(window, WM_IME_ENDCOMPOSITION, None, None);
-        match hook {
-            Ok(hook) => {
-                let _ = UnhookWindowsHookEx(hook);
-                !LEFT_TO_WINDOWS.get()
-            }
-            Err(_) => false,
-        }
+        SendMessageW(window, message, None, Some(lparam));
+        let hook = hook.ok()?;
+        let _ = UnhookWindowsHookEx(hook);
     }
+    Some(WATCHED.get().1)
 }
 
 /// Kiểu đặt chỗ hiện chữ đang ghép. `None` nếu cửa sổ không có bộ gõ kiểu IMM32.

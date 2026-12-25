@@ -81,11 +81,12 @@ pub(crate) const INITIALS: &[&str] = &[
 /// Âm đầu ngoài chính tả mà người Việt vẫn viết: zô, zậy, dzũng, dzô.
 const PLAYFUL_INITIALS: &[&str] = &["z", "dz"];
 
-/// Tên riêng Tây Nguyên có phụ âm mà chính tả không có: Kon Plông, Chư Prông, họ Kpă, Chư Păh,
-/// Chư Pưh, M'Đrắk, người Hrê, người Brâu. Chỉ nhận đúng các chữ này, để không vướng tiếng Anh
-/// (plow, brawn).
+/// Tên riêng có phụ âm mà chính tả không có: Kon Plông, Chư Prông, họ Kpă, Chư Păh, Chư Pưh, Ia Đrăng,
+/// M'Đrắk, Đạ Tẻh, người Hrê, Brâu, Hmông, Xtiêng; Phnôm Pênh. Chỉ nhận đúng các chữ này, để không
+/// vướng tiếng Anh (plow, brawn).
 const HIGHLAND: &[&str] = &[
-    "plông", "prông", "kpă", "kpăng", "păh", "pưh", "đrăk", "đrắk", "hrê", "brâu",
+    "plông", "prông", "kpă", "kpăng", "păh", "pưh", "đrăk", "đrắk", "đrăng", "tẻh", "hrê", "brâu",
+    "hmông", "stiêng", "xtiêng", "phnôm",
 ];
 
 /// Từ là phần đầu của một tên trong [`HIGHLAND`]; chữ chưa có dấu được coi như sẽ thêm sau.
@@ -423,7 +424,10 @@ pub(crate) fn lacks_final(word: &Word) -> bool {
         .iter()
         .map(|l| (l.base, l.mark))
         .collect();
+    // Họ Niê của người Ê Đê.
+    let nie = start == 1 && word.letters[0].base == 'n' && rime.len() == 2 && rime[0].0 == 'i';
     end == word.letters.len()
+        && !nie
         && word.letters[..start].iter().all(|l| l.mark == Mark::None)
         && ["uâ", "iê", "yê", "uô", "oă", "uyê"]
             .iter()
@@ -461,7 +465,7 @@ pub(crate) fn is_unfinished(word: &Word) -> bool {
 /// Hoàn chỉnh cặp "uo" có móc theo chính tả, không phụ thuộc thứ tự gõ:
 /// - "ưo" còn chữ theo sau luôn là "ươ" ("dduwocj" → được, "nguwoif" → người);
 /// - cuối từ sau h, kh, th là "uơ" (huơ, khuơ, thuở), trừ khi "ư" được gõ riêng.
-fn settle(letters: &mut [Letter]) {
+pub(crate) fn settle(letters: &mut [Letter]) {
     let (start, end) = split(letters);
     let more = letters.len() > start + 2;
     let after_h = start > 0 && letters[start - 1].base == 'h' && {

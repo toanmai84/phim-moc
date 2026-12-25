@@ -362,10 +362,14 @@ fn finished_syllables_stay_vietnamese() {
     // là không ai cần gõ nó.
     assert_eq!(
         changed.join(", "),
-        "aws ắ, deem dêm, dir dỉ, dist dít, does doé, doesn doén, door dổ, down dơn, ghost \
-         ghót, goes goé, harm hảm, hex hẽ, isn ín, maps máp, norm nỏm, pair pải, past pát, \
-         peer pể, per pẻ, perm pẻm, pest pét, poor pổ, pops póp, pos pó, post pót, puts \
-         pút, risc ríc, seems sếm, sees sế, soon sôn, sys sý, term tẻm, things thíng, town \
-         tơn, trees trế"
+        "aux ãu, aws ắ, boast boát, boats boát, boom bôm, booms bốm, buys buý, cheer chể, coast \
+         coát, coats coát, deem dêm, des dé, dir dỉ, disc díc, dist dít, does doé, doesn doén, \
+         doom dôm, door dổ, down dơn, ex ẽ, gems gém, ghost ghót, gist gít, goats goát, goes \
+         goé, guns gún, guys guý, harm hảm, hex hẽ, hoax hoã, imf ìm, ips íp, isn ín, isp íp, \
+         kings kíng, maps máp, noir nỏi, norm nỏm, pair pải, past pát, pax pã, pays páy, peer \
+         pể, per pẻ, perm pẻm, pest pét, pets pét, poems poém, poets poét, poor pổ, pops póp, \
+         pos pó, post pót, pots pót, puts pút, queer quể, rings ríng, risc ríc, roar roả, roast \
+         roát, seems sếm, sees sế, sims sím, soon sôn, sys sý, term tẻm, test tét, things thíng, \
+         town tơn, trees trế, ux ũ"
     );
 }

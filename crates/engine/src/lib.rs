@@ -24,6 +24,7 @@ mod golden;
 mod letters;
 mod macros;
 mod quick;
+mod real;
 mod sentence;
 mod syllable;
 
@@ -295,7 +296,10 @@ impl Engine {
             return None;
         }
         compose::raw_if_unfinished(&self.keys, next, &self.options).or_else(|| {
-            let english = self.knows_english() && self.sentence.wants_raw(&self.keys);
+            let english = self.knows_english()
+                && (self.sentence.wants_raw(&self.keys)
+                    || !self.sentence.is_typed_again(&self.keys)
+                        && compose::is_made_up(&self.keys, &self.options));
             english.then(|| self.current_keys())
         })
     }
@@ -606,7 +610,7 @@ mod tests {
                 ("Wi-Fi uwi guwir ", "Wi-Fi ưi gửi "),
                 // Tên đánh số; từ Việt kèm số thì vẫn có dấu.
                 ("test1 List2 ver3.0 ", "test1 List2 ver3.0 "),
-                ("test lowps12 cos2 ", "tét lớp12 có2 "),
+                ("test lowps12 cos2 ", "test lớp12 có2 "),
                 (
                     "test_case list_item test@abc ",
                     "test_case list_item test@abc ",
@@ -621,6 +625,15 @@ mod tests {
                 ("Ddrawks Hree Braau ", "Đrắk Hrê Brâu "),
                 ("plow prow brawn proof ", "plow prow brawn proof "),
                 ("ootoo Mootoo KILOOGAM ", "ôtô Môtô KILÔGAM "),
+                ("Ddrawng Ddaj Terh Niee Hmoong ", "Đrăng Đạ Tẻh Niê Hmông "),
+                // Từ mượn viết liền, dấu thanh gõ ở đâu cũng được.
+                ("Kitoo Gieesu kiloomets ", "Kitô Giêsu kilômét "),
+                ("kiloomest beetoong NSUWT ", "kilômét bêtông NSƯT "),
+                // Tên nước ngoài có chữ đôi.
+                ("Luffy Torres Messi Cassini ", "Luffy Torres Messi Cassini "),
+                ("Mississippi Hoffman Essex ", "Mississippi Hoffman Essex "),
+                // Bỏ móc rồi đổi sang mũ.
+                ("vuotwo tuowngo vuowtjo ", "vuôt tuông vuột "),
                 // Tên viết hoa xen kẽ.
                 ("MoMo YoYo Vieetj ", "MoMo YoYo Việt "),
                 ("cuaa cuaan chuwaa ", "cuaa cuân chưaa "),
@@ -632,6 +645,8 @@ mod tests {
                 ("10.000d9 5D9 10d99", "10.000đ 5Đ 10d9"),
                 ("SD9T hd9ld9", "SĐT hđlđ"),
                 ("o6to6 vaoooo2", "ôtô vàoooo"),
+                ("Kito6 kilo6me1t ", "Kitô kilômét "),
+                ("vuot76 tuong76 nuoc761 ", "vuôt tuông nuốc "),
             ],
         );
         // Từ gõ thiếu bị trả lại nguyên phím thì quay lại gõ tiếp vẫn được.

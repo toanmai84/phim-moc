@@ -6,46 +6,54 @@
 
 /// Chỉ khi cả từ đúng bằng mục này: gõ thêm chữ khác ("passte" → paste) thì lại là huỷ dấu.
 const WHOLE: &[&str] = &[
-    "amass", "bass", "boss", "buff", "chess", "cuff", "guess", "hosts", "kiss", "less", "mass",
-    "mess", "miss", "moss", "muff", "pass", "posts", "puff", "riff", "sass", "swiss", "tests",
-    "toss", "truss", "uses",
+    "amass", "bass", "boss", "buff", "chess", "cuff", "gauss", "geoff", "guess", "hosts", "ieee",
+    "kiss", "less", "mass", "mess", "miss", "moss", "muff", "pass", "posts", "puff", "riff",
+    "sass", "swiss", "tests", "toss", "truss", "uses", "wwdc", "wwe", "wwf", "wwi", "wwii",
 ];
 
 /// Phần đầu đủ riêng để nhận ra từ, kể cả các dạng thêm đuôi (errors, officer, sessions).
 const STARTS: &[&str] = &[
-    "affab", "affair", "affect", "affid", "affili", "affin", "affir", "affix", "afflic", "afflu",
-    "afford", "affron", "arrang", "array", "arrear", "arrest", "arriv", "arrog", "arrow", "assass",
-    "assaul", "assembl", "assert", "assess", "asset", "assign", "assist", "associ", "assort",
-    "assum", "assur", "baffl", "barrac", "barrag", "barred", "barrel", "barren", "barric",
-    "barrier", "barring", "barrist", "berri", "berry", "bessel", "borrow", "bosses", "bossy",
-    "buffal", "buffer", "buffet", "buffoo", "burrit", "burrow", "carriage", "carrie", "carrot",
-    "carry", "cassan", "cassav", "casset", "cessat", "chauff", "cherr", "chessb", "chiff",
-    "cirrus", "coeffic", "coffee", "coffin", "correct", "correl", "corresp", "corrid", "corrob",
-    "corrod", "corros", "corrupt", "currenc", "current", "curricul", "currie", "curry", "daffo",
-    "darren", "derrie", "desser", "diff", "discuss", "dissec", "dissen", "disser", "dissid",
-    "dissim", "dissip", "dissoc", "dissol", "disson", "dissua", "dossier", "duffel", "effect",
-    "effici", "effig", "efflu", "effort", "effus", "errand", "errat", "errmsg", "errno", "errone",
-    "error", "essay", "essen", "garris", "garry", "geoffr", "gerrit", "giraff", "gossip", "guerr",
-    "guessed", "guesses", "guessing", "harris", "harrow", "harry", "hassle", "herring", "herrman",
-    "hessian", "hissing", "horrend", "horrib", "horrid", "horrif", "horror", "hurri", "hurry",
-    "interrup", "irradi", "irrati", "irregul", "irrelev", "irrepl", "irresi", "irresp", "irrever",
-    "irrevoc", "irrig", "irrita", "issu", "kerry", "kissed", "kisses", "kissing", "larry", "lasso",
-    "lessen", "lesser", "lesson", "lessor", "loffl", "lorry", "losses", "lossi", "lossle", "lossy",
-    "marria", "marrie", "marriott", "marrow", "marry", "massac", "massag", "masses", "massiv",
-    "merriam", "merrill", "merry", "messag", "messed", "messeng", "messes", "messi", "messy",
-    "mirror", "missal", "missed", "misses", "missile", "missing", "mission", "missiv", "missouri",
-    "misspel", "missus", "missy", "morris", "morrow", "mossy", "muffin", "muffl", "mussel",
-    "narrat", "narrow", "nassr", "necess", "nissan", "norris", "offb", "offend", "offens", "offer",
-    "offh", "offic", "offl", "offs", "parrish", "parrot", "passag", "passed", "passeng", "passer",
-    "passes", "passing", "passion", "passiv", "passphr", "passport", "passth", "passwd",
-    "password", "perrault", "perrier", "perry", "pessar", "pessim", "pierre", "porridg", "possess",
-    "possib", "puffer", "puffi", "puffy", "quarr", "raffl", "ruffl", "russe", "russi", "saffro",
-    "sassy", "serrat", "session", "sierra", "sorrel", "sorrow", "sorry", "suffer", "suffic",
-    "suffix", "suffoc", "suffra", "suffus", "surreal", "surrend", "surrept", "surrey", "surrog",
-    "surround", "sussex", "tariff", "tarrag", "tassel", "terrac", "terrai", "terrar", "terrest",
-    "terrib", "terrier", "terrif", "territor", "terror", "terry", "tessel", "tesser", "tissue",
-    "toffee", "tomorrow", "torren", "torrid", "tossed", "tossing", "traffic", "truffl", "turret",
-    "tussl", "vassal", "vessel", "warran", "worri", "worry", "www",
+    "affab", "affair", "affect", "affid", "affili", "affin", "affir", "affix", "affleck", "afflic",
+    "afflu", "afford", "affron", "arrakis", "arrang", "array", "arrear", "arrest", "arriv",
+    "arrog", "arrow", "assad", "assam", "assang", "assass", "assaul", "assembl", "assert",
+    "assess", "asset", "assign", "assisi", "assist", "associ", "assort", "assum", "assur", "assyr",
+    "baffin", "baffl", "barrac", "barrag", "barred", "barrel", "barren", "barret", "barric",
+    "barrier", "barring", "barrist", "barros", "barrow", "barry", "bassam", "berri", "berry",
+    "bessel", "bessie", "bissau", "borrow", "bosses", "bossy", "buffal", "buffer", "buffet",
+    "buffon", "buffoo", "burrit", "burrow", "canaan", "carrey", "carriage", "carrie", "carroll",
+    "carrot", "carry", "cassan", "cassav", "casset", "cassi", "cessat", "chauff", "cherr",
+    "chessb", "chiff", "cirrus", "coeffic", "coffee", "coffin", "correa", "correct", "correl",
+    "corresp", "corrid", "corrob", "corrod", "corros", "corrupt", "cossack", "currenc", "current",
+    "curricul", "currie", "curry", "daffo", "darren", "darrow", "dassault", "derrick", "derrie",
+    "desser", "diff", "discuss", "dissec", "dissen", "disser", "dissid", "dissim", "dissip",
+    "dissoc", "dissol", "disson", "dissua", "dossier", "duffel", "duffy", "effect", "effici",
+    "effig", "efflu", "effort", "effus", "errand", "errat", "errmsg", "errno", "errone", "error",
+    "essay", "essen", "essex", "garrett", "garris", "garry", "geoffr", "gerrard", "gerrit",
+    "giraff", "goffin", "gossip", "guerr", "guessed", "guesses", "guessing", "harri", "harrow",
+    "harry", "hassan", "hassle", "haussm", "herrer", "herring", "herrman", "hesse", "hessian",
+    "hissing", "hoffm", "horrend", "horrib", "horrid", "horrif", "horror", "hurri", "hurry",
+    "hussa", "husse", "interrup", "irradi", "irrati", "irregul", "irrelev", "irrepl", "irresi",
+    "irresp", "irrever", "irrevoc", "irrig", "irrita", "issu", "kassel", "kerrig", "kerry",
+    "kissed", "kisses", "kissing", "larry", "lassie", "lasso", "lessen", "lesser", "lessing",
+    "lesson", "lessor", "loffl", "lorrai", "lorry", "losses", "lossi", "lossle", "lossy", "luffy",
+    "lussac", "marrak", "marria", "marrie", "marriott", "marrow", "marry", "massac", "massag",
+    "masses", "massiv", "merrel", "merriam", "merrick", "merrill", "merry", "messag", "messed",
+    "messeng", "messers", "messes", "messi", "messy", "mirror", "missal", "missed", "misses",
+    "missile", "missing", "mission", "missis", "missiv", "missouri", "misspel", "missus", "missy",
+    "morris", "morrow", "mossy", "muffin", "muffl", "murray", "mussel", "mussol", "narrat",
+    "narrow", "nassau", "nasser", "nassr", "necess", "nissan", "norris", "offb", "offend",
+    "offens", "offer", "offh", "offic", "offl", "offs", "parrish", "parrot", "parry", "passag",
+    "passed", "passeng", "passer", "passes", "passing", "passion", "passiv", "passphr", "passport",
+    "passth", "passwd", "password", "perrault", "perrier", "perry", "pessar", "pessim", "pierre",
+    "pissar", "poisson", "porridg", "possess", "possib", "puffer", "puffi", "puffy", "quarr",
+    "raffl", "rossi", "rosso", "ruffl", "russe", "russi", "russo", "saffro", "sassan", "sassy",
+    "serran", "serrat", "session", "sierra", "sorrel", "sorren", "sorrow", "sorry", "suffer",
+    "suffic", "suffix", "suffoc", "suffolk", "suffra", "suffus", "surreal", "surrend", "surrept",
+    "surrey", "surrog", "surround", "sussex", "tariff", "tarrag", "tarrant", "tassel", "terra",
+    "terrel", "terrest", "terrib", "terrier", "terrif", "territor", "terror", "terry", "tessa",
+    "tessel", "tesser", "thierry", "tiffany", "tissue", "toffee", "tomorrow", "torre", "torrid",
+    "tossed", "tossing", "traffic", "traffor", "triass", "truffl", "turret", "tussl", "tyrrel",
+    "uffizi", "vassal", "vessel", "warran", "worri", "worry", "www", "zorro",
 ];
 
 /// Từ rất thông dụng mà bản tiếng Việt đúng vần nhưng không có nghĩa ("moẻ", "thoé", "ây").
@@ -53,17 +61,20 @@ const STARTS: &[&str] = &[
 /// Trước khi thêm: gõ đúng các phím đó theo cách thông thường (dấu ở cuối) không được là chữ có
 /// nghĩa. "beef" là cách gõ "bề", "seen" là "sên". Xem `the_restored_words_mean_nothing`.
 const NOT_VIETNAMESE: &[&str] = &[
-    "ajax", "asus", "away", "aws", "axis", "boxes", "busy", "cheese", "chosen", "core", "cores",
-    "deem", "defend", "defer", "defers", "dense", "deref", "derefs", "didn", "dir", "dirs", "dist",
-    "does", "doesn", "door", "down", "exe", "geese", "ghost", "goes", "harm", "hex", "horse",
-    "isn", "lorem", "major", "manga", "maps", "mere", "more", "nerf", "norm", "nose", "pair",
-    "pairs", "para", "param", "params", "paris", "past", "pasta", "peer", "peers", "per", "perf",
-    "perm", "perms", "pest", "piece", "pieces", "poor", "pops", "pos", "pose", "posix", "post",
-    "puts", "queue", "queues", "raw", "refer", "refers", "refuse", "reset", "resets", "reuse",
-    "reuses", "risc", "rose", "seems", "sees", "sense", "sofa", "soon", "sys", "taxi", "term",
-    "terms", "things", "thirst", "those", "town", "trees", "turns", "virus", "war", "wax", "wi",
-    "worst", "wow", "wrong", "zara", "zens", "zero", "zeros", "zips", "zoo", "zoom", "zooms",
-    "zoos",
+    "ajax", "asus", "aux", "away", "aws", "axis", "boast", "boats", "boom", "booms", "boxes",
+    "busy", "buys", "cheer", "cheese", "chosen", "coast", "coats", "core", "cores", "deem",
+    "defend", "defer", "defers", "dense", "deref", "derefs", "des", "didn", "dir", "dirs", "disc",
+    "discs", "dist", "does", "doesn", "doom", "door", "down", "ex", "exe", "geese", "gems",
+    "ghost", "gist", "goats", "goes", "guns", "guys", "gw", "harm", "hex", "hoax", "horse", "imf",
+    "ips", "isn", "isp", "kings", "kw", "lorem", "major", "manga", "maps", "marx", "mere", "more",
+    "mw", "nerf", "noir", "norm", "nose", "pair", "pairs", "para", "param", "params", "paris",
+    "past", "pasta", "pax", "pays", "peer", "peers", "per", "perf", "perm", "perms", "pest",
+    "pets", "piece", "pieces", "poems", "poets", "poor", "pops", "pos", "pose", "posix", "post",
+    "pots", "puts", "queer", "queue", "queues", "raw", "refer", "refers", "refuse", "reset",
+    "resets", "reuse", "reuses", "rings", "risc", "roar", "roast", "rose", "seems", "sees",
+    "sense", "sims", "sofa", "soon", "swot", "sys", "taxi", "term", "terms", "things", "thirst",
+    "those", "town", "trees", "turns", "ux", "virus", "war", "wax", "wi", "worst", "wow", "wrong",
+    "xerxes", "zara", "zens", "zero", "zeros", "zips", "zoo", "zoom", "zooms", "zoos",
 ];
 
 /// Tên hay đánh số ("test1", "list2", "ver3"), hay ghép ("test_case", "test@…"): dính liền chữ số,
@@ -85,9 +96,11 @@ fn is_one_of(words: &[&str], keys: &[char]) -> bool {
 }
 
 /// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt. "USA" chỉ khi viết
-/// hoa cả: "usa" là cách gõ "úa".
+/// hoa cả: "usa" là cách gõ "úa". "ARN", "mARN" (sách sinh học) cũng vậy: "marn" là "mản".
 pub(crate) fn is_common_word(keys: &[char]) -> bool {
-    is_one_of(NOT_VIETNAMESE, keys) || keys == ['U', 'S', 'A']
+    is_one_of(NOT_VIETNAMESE, keys)
+        || keys == ['U', 'S', 'A']
+        || matches!(keys, ['A', 'R', 'N'] | ['m' | 'r' | 't', 'A', 'R', 'N'])
 }
 
 /// Các phím đã gõ là một trong những từ trên có chữ đúp (không kể hoa thường).
@@ -114,14 +127,17 @@ mod tests {
             .collect();
         // "ái", "nè", "víu", "thít", "tãi", "rể", "dế", "ướt", "tém", "đền", "dí", "sến" có nghĩa, nhưng không
         // ai gõ chúng bằng axis, nerf, virus, thirst, taxi, refer, defers, worst, terms, defend, dirs, sense.
+        // "mã", "xế" cũng thế: chỉ ai bỏ nhầm dấu hai lần mới ra marx, xerxes.
+        // "hẻo" ("hẻo lánh") thì có người gõ bằng hero, nên hero không nằm trong bảng.
         assert_eq!(
             shown.join(" "),
-            "ẫ asus ây ắ ái boé buý cheese choén coẻ coé dêm đền dể dế dến dề dế đin dỉ dí dít \
-             doé doén dổ dơn ễ geese ghót goé hảm hẽ hoé ín loẻm mảo mâng máp mể moẻ nè nỏm noé \
-             pải pái pẩ pẩm pấm pái pát pất pể pế pẻ pè pẻm pém pét piêc piếc pổ póp pó poé põi \
-             pót pút quêu quếu ră rể rế rếu rết resets rếu reuses ríc roé sếm sế sến soà sôn sý \
-             tãi tẻm tém thíng thít thoé tơn trế tún víu ửa ữa ưi ướt ươ ưởng zẩ zén zẻo zéo zíp \
-             zô zôm zốm zố"
+            "ẫ asus ãu ây ắ ái boát boát bôm bốm boé buý buý chể cheese choén coát coát coẻ coé dêm \
+             đền dể dế dến dề dế dé đin dỉ dí díc discs dít doé doén dôm dổ dơn ẽ ễ geese gém ghót \
+             gít goát goé gún guý gư hảm hẽ hoã hoé ìm íp ín íp kíng kư loẻm mảo mâng máp mã mể moẻ mư \
+             nè nỏi nỏm noé pải pái pẩ pẩm pấm pái pát pất pã páy pể pế pẻ pè pẻm pém pét pét piêc \
+             piếc poém poét pổ póp pó poé põi pót pót pút quể quêu quếu ră rể rế rếu rết resets rếu \
+             reuses ríng ríc roả roát roé sếm sế sến sím soà sôn sươt sý tãi tẻm tém thíng thít thoé \
+             tơn trế tún ũ víu ửa ữa ưi ướt ươ ưởng xế zẩ zén zẻo zéo zíp zô zôm zốm zố"
         );
     }
 }

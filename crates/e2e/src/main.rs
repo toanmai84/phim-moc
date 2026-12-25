@@ -14,6 +14,7 @@
 
 #![allow(clippy::expect_used)]
 
+mod ansi;
 mod stress;
 
 use std::process::ExitCode;
@@ -1710,13 +1711,13 @@ fn run_bracket_case(host: &mut Host, report: &mut Report) {
     host.reset();
     reload_settings(host, report);
     host.reset();
-    for k in keys_of("test\u{1b}") {
+    for k in keys_of("vieetj\u{1b}") {
         host.press(k);
     }
     report.check(
         "Esc như thường",
-        &keys_of("test\u{1b}"),
-        "tét",
+        &keys_of("vieetj\u{1b}"),
+        "việt",
         &host.text(0),
     );
     for (typed, wanted) in [
@@ -3073,6 +3074,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("host-edit") {
         let arg = |n| std::env::args().nth(n).unwrap_or_default();
         return run_host_edit(&arg(2), &arg(3));
+    }
+    if std::env::args().nth(1).as_deref() == Some("host-ansi") {
+        let arg = |n| std::env::args().nth(n).unwrap_or_default();
+        return ansi::run_host(&arg(2), &arg(3));
     }
     if std::env::args().nth(1).as_deref() == Some("host-keys") {
         let arg = |n| std::env::args().nth(n).unwrap_or_default();

@@ -10,6 +10,7 @@
 
 use crate::english;
 use crate::quick;
+use crate::real;
 use crate::syllable::{self, Letter, Mark, Tone, Word};
 use crate::{InputMethod, Options};
 
@@ -173,6 +174,37 @@ pub(crate) fn is_plain_syllable(keys: &[char], options: &Options) -> bool {
     })
 }
 
+/// Các phím sau vần chính (nguyên âm và phím `w`).
+fn after_nucleus(keys: &[char]) -> &[char] {
+    let vowel = |k: &char| is_vowel_key(*k) || matches!(k, 'w' | 'W' | '[' | ']' | '{' | '}');
+    let start = keys.iter().position(vowel).unwrap_or(keys.len());
+    let nucleus = keys[start..].iter().take_while(|k| vowel(k)).count();
+    &keys[start + nucleus..]
+}
+
+fn is_tone_key(key: char) -> bool {
+    matches!(key.to_ascii_lowercase(), 's' | 'f' | 'r' | 'x' | 'j')
+}
+
+/// Thứ tự phím mà người gõ tiếng Việt ít dùng: còn nguyên âm sau phím thanh hay sau phụ âm cuối ("ghana",
+/// "moscow"), hoặc hai phím thanh khác nhau ("karst"). Chữ thật cũng gõ được như vậy ("chufa", "vietje").
+fn is_oddly_ordered(keys: &[char]) -> bool {
+    let rest = after_nucleus(keys);
+    rest.iter().any(|&k| is_vowel_key(k)) || rest.iter().filter(|&&k| is_tone_key(k)).count() > 1
+}
+
+/// Nguyên âm gõ sau phụ âm cuối: "vietje".
+fn has_late_vowel(keys: &[char]) -> bool {
+    let mut rest = after_nucleus(keys).iter();
+    rest.any(|&k| !is_tone_key(k) && !is_vowel_key(k)) && rest.any(|&k| is_vowel_key(k))
+}
+
+/// Ghép được thành âm tiết đúng vần nhưng không có thật ("ghân", "mớc", "pỉa"), lại gõ theo thứ tự lạ:
+/// là chữ nước ngoài (Ghana, Moscow, Pisa). Gõ theo thứ tự thường thì người dùng cố ý gõ chữ đó.
+pub(crate) fn is_made_up(keys: &[char], options: &Options) -> bool {
+    is_oddly_ordered(keys) && compose(keys, options).is_ok_and(|word| !real::is_real(&word))
+}
+
 /// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
 pub(crate) fn lacks_more(keys: &[char], options: &Options) -> bool {
     options.spell_check
@@ -246,7 +278,7 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
                 } else if let Some(untoned) = tone_comes_later(&next, &keys[i + 1..], options) {
                     word = untoned;
                 } else {
-                    let shown = stretched(&word, &keys[i..], options);
+                    let shown = stretched(&word, &keys[..i], &keys[i..], options);
                     return Err(shown.unwrap_or_else(|| keys.iter().collect()));
                 }
             }
@@ -341,42 +373,230 @@ fn price(keys: &[char], options: &Options) -> Option<String> {
     (digits > 0).then(|| number.iter().collect::<String>() + unit)
 }
 
-/// Từ mượn quen viết liền hai âm tiết.
-const JOINED: &[&str] = &["ôtô", "môtô", "kilôgam"];
+/// Từ mượn, tên riêng, chữ viết tắt quen viết liền mà luật âm tiết không nhận. Gạch nối chỉ để biết dấu
+/// thanh gõ ở đâu ("ki-lô-mét": `kiloomets` hay `kiloomest`), không hiện ra. Xếp theo phím đầu tiên.
+const JOINED: &[(char, &[&str])] = &[
+    (
+        'a',
+        &[
+            "a-mi-ăng",
+            "a-nôt",
+            "a-ti-sô",
+            "a-xít",
+            "an-pơ",
+            "an-tôn",
+            "ăng-ten",
+        ],
+    ),
+    ('b', &["ba-lê", "ba-zơ", "ban-công", "bê-tông"]),
+    (
+        'c',
+        &[
+            "ca-na-đa",
+            "ca-nô",
+            "ca-ri-bê",
+            "ca-tôt",
+            "cac-bô-nic",
+            "căng-tin",
+            "cô-ca-in",
+            "công-te-nơ",
+            "công-tơ",
+            "crôm",
+        ],
+    ),
+    ('d', &["đa-minh", "đề-xi-mét", "đi-ê-zen", "đô-la"]),
+    ('e', &["ê-đê", "ê-kíp", "ê-lec-tron"]),
+    ('f', &["fruc-tô-zơ"]),
+    (
+        'g',
+        &[
+            "gia-cô-bê",
+            "giê-su",
+            "glu-co-zơ",
+            "glu-cô-zơ",
+            "grê-gô-ri-ô",
+        ],
+    ),
+    ('h', &["hê-rô-in", "hi-đrô", "hy-đrô"]),
+    ('i', &["in-đô-nê-xi-a", "iôn"]),
+    (
+        'k',
+        &[
+            "ka-ra-ô-kê",
+            "ka-ra-tê",
+            "khơ-me",
+            "ki-lô",
+            "ki-lô-gam",
+            "ki-lô-mét",
+            "ki-tô",
+        ],
+    ),
+    ('l', &["lê-nin", "lê-ô", "lô-gic", "lô-gíc", "lô-gô"]),
+    (
+        'm',
+        &[
+            "ma-giê",
+            "mat-xcơ-va",
+            "mát-xcơ-va",
+            "mê-tan",
+            "mi-crô",
+            "mi-li-mét",
+            "mô-đem",
+            "mô-men",
+            "mô-ni-ca",
+            "mô-tô",
+            "mô-tơ",
+            "mô-đun",
+        ],
+    ),
+    (
+        'n',
+        &[
+            "ni-lông", "ni-tơ", "nô-en", "nơ-ron", "nơ-tron", "nsưt", "ny-lông",
+        ],
+    ),
+    (
+        'o',
+        &[
+            "ô-kê", "ô-liu", "ô-sin", "ô-tô", "ô-van", "ô-xi", "ô-xít", "ô-xy", "ô-zôn",
+        ],
+    ),
+    (
+        'p',
+        &[
+            "pa-nô",
+            "pê-đê",
+            "phan-xi-cô",
+            "phao-lô",
+            "phê-rô",
+            "phô-tô",
+            "phô-tô-co-py",
+            "pi-ô",
+            "prô-tê-in",
+            "prô-ton",
+        ],
+    ),
+    ('r', &["ra-đi-ô", "rô-bốt", "rô-ma"]),
+    (
+        's',
+        &[
+            "sa-kê",
+            "sac-ca-rô-zơ",
+            "si-rô",
+            "sô-cô-la",
+            "sơ-mi",
+            "stê-pha-nô",
+        ],
+    ),
+    ('t', &["tê-rê-sa", "tô-ma"]),
+    (
+        'v',
+        &[
+            "vác-xin",
+            "vắc-xin",
+            "vec-tơ",
+            "véc-tơ",
+            "vi-đê-ô",
+            "vô-lăng",
+        ],
+    ),
+    ('x', &["xê-mi-na", "xen-lu-lô-zơ", "xen-ti-mét", "xi-rô"]),
+];
 
 fn joined_word(keys: &[char], options: &Options) -> Option<String> {
-    if keys.len() < 5 {
+    if keys.len() < 4 {
         return None;
     }
-    JOINED.iter().find_map(|word| {
-        let wanted = spell_out(word, options.input_method, false, false);
-        let same = wanted.len() == keys.len()
-            && wanted
-                .iter()
-                .zip(keys)
-                .all(|(w, k)| k.eq_ignore_ascii_case(w));
-        let mut upper = keys.iter().map(char::is_ascii_uppercase);
-        let first = upper.next()?;
-        let all = first && keys.iter().all(|k| !k.is_ascii_lowercase());
-        same.then(|| {
-            let mut letters = word.chars();
-            let head = letters.next().into_iter();
-            if all {
-                word.to_uppercase()
-            } else if first {
-                head.flat_map(char::to_uppercase).chain(letters).collect()
-            } else {
-                (*word).to_string()
+    let method = options.input_method;
+    let first = keys[0].to_ascii_lowercase();
+    let (_, words) = JOINED.iter().find(|(letter, _)| *letter == first)?;
+    let word = words
+        .iter()
+        .find(|word| is_spelled(word, keys, method, false) || is_spelled(word, keys, method, true))?
+        .replace('-', "");
+    let mut upper = keys.iter().map(char::is_ascii_uppercase);
+    let first = upper.next()?;
+    let all = first && keys.iter().all(|k| !k.is_ascii_lowercase());
+    let mut letters = word.chars();
+    Some(if all {
+        word.to_uppercase()
+    } else if first {
+        let head = letters.next().into_iter().flat_map(char::to_uppercase);
+        head.chain(letters).collect()
+    } else {
+        word
+    })
+}
+
+/// `keys` là các phím gõ ra `word`, không kể hoa thường: dấu phụ ngay sau chữ của nó, dấu thanh ngay sau
+/// vần hoặc (`tone_last`) ở cuối mỗi âm tiết. Chạy ở mỗi phím nên dừng ngay ở chữ đầu tiên khác.
+fn is_spelled(word: &str, keys: &[char], method: InputMethod, tone_last: bool) -> bool {
+    let mut keys = keys.iter();
+    let mut next_is = |wanted: char| keys.next().is_some_and(|k| k.eq_ignore_ascii_case(&wanted));
+    let mut tone = Tone::None;
+    let mut letters = word.chars().peekable();
+    while let Some(c) = letters.next() {
+        if c != '-' {
+            let (base, mark, t) = syllable::take_apart(c);
+            if !next_is(base) || !mark_key(base, mark, method).is_none_or(&mut next_is) {
+                return false;
             }
-        })
+            if t != Tone::None {
+                tone = t;
+            }
+        }
+        let next = letters.peek().map(|&n| syllable::take_apart(n).0);
+        let ends = matches!(next, None | Some('-'));
+        if tone != Tone::None && (ends || !tone_last && !next.is_some_and(syllable::is_vowel)) {
+            if !tone_key(tone, method).is_none_or(&mut next_is) {
+                return false;
+            }
+            tone = Tone::None;
+        }
+    }
+    keys.next().is_none()
+}
+
+/// Phím bỏ dấu phụ này ngay sau chữ `base` (chữ thường).
+fn mark_key(base: char, mark: Mark, method: InputMethod) -> Option<char> {
+    let vni = method == InputMethod::Vni;
+    Some(match (mark, vni) {
+        (Mark::None, _) => return None,
+        (Mark::Hat, true) => '6',
+        (Mark::Horn, true) => '7',
+        (Mark::Breve, true) => '8',
+        (Mark::Stroke, true) => '9',
+        (Mark::Hat | Mark::Stroke, false) => base.to_ascii_lowercase(),
+        (Mark::Horn | Mark::Breve, false) => 'w',
+    })
+}
+
+fn tone_key(tone: Tone, method: InputMethod) -> Option<char> {
+    let vni = method == InputMethod::Vni;
+    Some(match (tone, vni) {
+        (Tone::None, _) => return None,
+        (Tone::Acute, false) => 's',
+        (Tone::Grave, false) => 'f',
+        (Tone::Hook, false) => 'r',
+        (Tone::Tilde, false) => 'x',
+        (Tone::Dot, false) => 'j',
+        (Tone::Acute, true) => '1',
+        (Tone::Grave, true) => '2',
+        (Tone::Hook, true) => '3',
+        (Tone::Tilde, true) => '4',
+        (Tone::Dot, true) => '5',
     })
 }
 
 /// Kéo dài chữ cuối, kiểu trò chuyện: "ddejppp" → đẹppp, "trowfiii" → trờiii. `rest` phải toàn là
 /// chữ cuối đó; còn chữ khác thì không phải tiếng Việt. Dấu thanh có thể gõ sau cùng: "vaoooof" →
-/// vàoooo, khi chữ đó có ít nhất ba lần.
-fn stretched(word: &Word, rest: &[char], options: &Options) -> Option<String> {
+/// vàoooo, khi chữ đó có ít nhất ba lần. `keys` là các phím của `word`.
+fn stretched(word: &Word, keys: &[char], rest: &[char], options: &Options) -> Option<String> {
     let last = *word.letters.last()?;
+    // Chỉ thừa một chữ mà dấu gõ rất muộn ("Vietjet") hay âm tiết không có thật ("Nauru"): tên nước ngoài.
+    if rest.len() == 1 && (has_late_vowel(keys) || !real::is_real(word)) {
+        return None;
+    }
     let (word, rest) = match rest.split_last() {
         Some((&key, run)) if run.len() >= 2 && word.tone == Tone::None => {
             match action_for(key, options) {
@@ -524,7 +744,6 @@ pub(crate) fn keys_for(keys: &[char], target: &str, options: &Options) -> Vec<ch
 /// `lone_w`: viết "ư" bằng một phím `w` của Telex thay cho `uw`. `tone_first`: dấu thanh ngay sau
 /// chữ mang dấu, không chờ hết vần.
 fn spell_out(text: &str, method: InputMethod, lone_w: bool, tone_first: bool) -> Vec<char> {
-    let vni = method == InputMethod::Vni;
     let mut keys = Vec::new();
     let mut tone = Tone::None;
     let mut tone_at = 0;
@@ -536,15 +755,8 @@ fn spell_out(text: &str, method: InputMethod, lone_w: bool, tone_first: bool) ->
             (true, _) => 'w',
             _ => base,
         });
-        match (mark, vni) {
-            (Mark::None, _) => {}
-            _ if is_lone_w => {}
-            (Mark::Hat, true) => keys.push('6'),
-            (Mark::Horn, true) => keys.push('7'),
-            (Mark::Breve, true) => keys.push('8'),
-            (Mark::Stroke, true) => keys.push('9'),
-            (Mark::Hat | Mark::Stroke, false) => keys.push(base.to_ascii_lowercase()),
-            (Mark::Horn | Mark::Breve, false) => keys.push('w'),
+        if !is_lone_w {
+            keys.extend(mark_key(base, mark, method));
         }
         let settled = tone_first && tone != Tone::None;
         if t != Tone::None {
@@ -554,20 +766,9 @@ fn spell_out(text: &str, method: InputMethod, lone_w: bool, tone_first: bool) ->
             tone_at = keys.len();
         }
     }
-    let key = match (tone, vni) {
-        (Tone::None, _) => return keys,
-        (Tone::Acute, false) => 's',
-        (Tone::Grave, false) => 'f',
-        (Tone::Hook, false) => 'r',
-        (Tone::Tilde, false) => 'x',
-        (Tone::Dot, false) => 'j',
-        (Tone::Acute, true) => '1',
-        (Tone::Grave, true) => '2',
-        (Tone::Hook, true) => '3',
-        (Tone::Tilde, true) => '4',
-        (Tone::Dot, true) => '5',
-    };
-    keys.insert(tone_at, key);
+    if let Some(key) = tone_key(tone, method) {
+        keys.insert(tone_at, key);
+    }
     keys
 }
 
@@ -607,6 +808,14 @@ fn apply(word: &Word, action: Action, key: char, options: &Options) -> Outcome {
                 None => matches!(letters[i].base, 'a' | 'e' | 'o'),
             });
             match found {
+                // Đổi "ươ" thành "uô" ("vượt" → "vuột"): tiếng Việt không có vần "ưô".
+                Some(i) if i > start && is_horned_pair(&letters[i - 1], &letters[i]) => {
+                    let mut next = word.clone();
+                    next.letters[i - 1].mark = Mark::None;
+                    next.letters[i - 1].paired = false;
+                    next.letters[i].mark = Mark::Hat;
+                    Outcome::Applied(next)
+                }
                 Some(i) => toggle(word, &[(i, Mark::Hat)], key, options),
                 None => Outcome::NotApplicable,
             }
@@ -710,6 +919,13 @@ fn horn_targets(
         .collect()
 }
 
+/// Hai chữ là "ươ", mà "ư" không phải từ phím `w` hay `]` đứng riêng.
+fn is_horned_pair(u: &Letter, o: &Letter) -> bool {
+    (u.base, u.mark, o.base, o.mark) == ('u', Mark::Horn, 'o', Mark::Horn)
+        && !u.from_w
+        && !u.from_bracket
+}
+
 /// Gắn dấu phụ cho các chữ đích; nếu tất cả đã có đúng dấu đó thì huỷ.
 fn toggle(word: &Word, targets: &[(usize, Mark)], key: char, options: &Options) -> Outcome {
     let all_set = targets
@@ -738,8 +954,8 @@ fn toggle(word: &Word, targets: &[(usize, Mark)], key: char, options: &Options) 
     for &(i, mark) in targets {
         if let Some(l) = next.letters.get_mut(i) {
             l.paired = targets.len() == 2 && l.base == 'u' && l.mark == Mark::None;
+            l.from_w &= l.mark == mark;
             l.mark = mark;
-            l.from_w = false;
         }
     }
     Outcome::Applied(next)

@@ -1,13 +1,13 @@
 ﻿# Gõ phím thật vào những nơi KHÔNG phải ô nhập của Windows: cửa sổ tự vẽ (game, trình phát video,
 # phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
 # đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
-# Cách chạy: .\scripts\noi-khac.ps1 (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
-param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'lenh'), [int]$Gap = 30)
+# Cách chạy: .\scripts\noi-khac.ps1 [-X86] [-DaCai: thử bản đã cài thay cho dist\] (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
+param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $Kinds = @($Kinds -split ',' | ForEach-Object { $_.Trim() })
-$exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
+$exe = "target\$(if ($X86) { 'i686' } else { 'x86_64' })-pc-windows-msvc\release\phimmoc-e2e.exe"
 $tmp = Join-Path $env:TEMP "phimmoc-noi-khac-$PID"; New-Item -ItemType Directory $tmp | Out-Null
 $script:failed = 0; $script:passed = 0
 function Check([string]$name, [string]$got, [string]$want) {
@@ -51,13 +51,26 @@ function Test-Console {
     $text = $win.FindFirst('Subtree', $has).GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
     Check 'cửa sổ lệnh cổ điển' ([regex]::Match($text, 'rem .*').Value.Trim()) 'rem Việt Nam đường.'
 }
-& "$PSScriptRoot\dll-thu.ps1"
+# Cửa sổ kiểu ANSI, như trình soạn VBA của Office và phần mềm viết bằng VB6.
+function Test-Ansi {
+    # Nơi nào nhận đủ chữ thì gõ như thường, nơi nào sẽ mất chữ thì phím đi thẳng.
+    foreach ($k in 'edit', 'lop', 'rich', 'rich2', 'rich1', 'tu-ve', 'khong-con-tro', 'doc-w') {
+        $want = if ($k -in 'rich', 'rich2', 'rich1', 'doc-w') { 'Việt Nam đường ' } else { 'Vieejt Nam dduwowngf ' }
+        $f = Open-Host 'host-ansi' $k
+        & $exe type-window "PhimMocAnsi-$k" 'Vieejt Nam dduwowngf ' $Gap keep | Out-Null
+        if ($LASTEXITCODE) { throw "không gõ được vào $k" }
+        Start-Sleep -Milliseconds 500
+        Check "cửa sổ kiểu cũ $k ($([IO.File]::ReadAllText("$f.log")))" ([IO.File]::ReadAllText($f)) $want
+    }
+}
+if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 try {
     [void](Open-Host 'host-edit' 'ngonngu')
     $saved = & $exe language PhimMocEditngonngu 042a
     foreach ($kind in $Kinds) {
         Write-Host "==> $kind"
         if ($kind -eq 'lenh') { Test-Console; continue }
+        if ($kind -eq 'doi-cu') { Test-Ansi; continue }
         $f = Open-Host 'host-keys' $kind
         switch ($kind) {
             'game' {
@@ -75,7 +88,7 @@ try {
 } finally {
     if ($saved -and $saved -ne '042a') { & $exe language PhimMocEditngonngu $saved | Out-Null }
     $running | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-    & "$PSScriptRoot\dll-thu.ps1" -Off
+    if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" -Off }
     Start-Sleep -Milliseconds 300; Remove-Item $tmp -Recurse -ErrorAction SilentlyContinue
 }
 Write-Host "`n$script:passed ca đúng, $script:failed ca sai"
