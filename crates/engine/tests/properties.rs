@@ -198,6 +198,28 @@ proptest! {
         }
     }
 
+    /// Chữ đứng trước là gì cũng chỉ quyết định từ được giữ nguyên phím hay không.
+    #[test]
+    fn text_before_only_chooses_between_word_and_keys(
+        o in options(),
+        before in "(the |with |is |bên |[.,’'\n]|\\PC{0,3}){0,12}",
+        cut in any::<bool>(),
+        last in proptest::option::of("[a-z]{1,5}"),
+        keys in "[a-zA-Z]{1,8}|this|of|been",
+    ) {
+        let mut engine = Engine::new(o.clone());
+        keys.chars().for_each(|k| drop(engine.push_key(k)));
+        let alone = engine.restored(Some(' '));
+        let shown = engine.current_word().to_string();
+        engine.read_before(&before, cut, last.as_deref());
+        prop_assert_eq!(engine.current_word(), &shown);
+        let after = engine.restored(Some(' '));
+        prop_assert!(after == alone || after.as_deref() == Some(keys.as_str()));
+        if last.as_deref() == Some(keys.as_str()) && !before.contains(&keys) && !before.contains("bên") {
+            prop_assert_eq!(after, alone);
+        }
+    }
+
     #[test]
     fn output_is_deterministic(o in options(), ops in ops(any_key())) {
         prop_assert_eq!(simulate(&o, &ops)?, simulate(&o, &ops)?);

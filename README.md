@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản 1.0.1**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản 1.1.0**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal, Obsidian, trình soạn thảo kiểu VS Code, ứng dụng Qt, ứng dụng Tk (như IDLE của Python) và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
@@ -19,7 +19,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 ### Privacy
 
-This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored. If the input method hits an internal error, it writes the time, its version, the application name and the place in the source code to your own registry (the last 5 at most); this leaves your PC only if you copy the text from the About window and send it yourself. The *Xem bản mới…* (see new versions) button in the About window only opens the releases page in your web browser.
+This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored. To tell an English sentence from a Vietnamese one, the input method looks at the few words just before the caret in the box you are typing in; they stay in that app's memory and go nowhere else. If the input method hits an internal error, it writes the time, its version, the application name and the place in the source code to your own registry (the last 5 at most); this leaves your PC only if you copy the text from the About window and send it yourself. The *Xem bản mới…* (see new versions) button in the About window only opens the releases page in your web browser.
 
 ## Cài đặt
 
@@ -57,7 +57,8 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 - Cũng trong cửa sổ đó: bật/tắt **kiểm tra chính tả**. Bật (mặc định) thì từ không phải tiếng Việt giữ nguyên phím đã gõ. Chữ viết tắt có đ (`ddc` → đc, `DDHQG` → ĐHQG, `SDDT` → SĐT, `QDD` → QĐ) vẫn gõ được; cần viết HDD thì gõ `HDDD`. Cũng gõ được zô, zậy, dzô, ôtô, kilôgam và địa danh Tây Nguyên (Plông, Prông, Păh, Đrắk).
 - **Phím [ ra ơ, phím ] ra ư** (Telex, mặc định tắt): `n][cs` → nước. Gõ đúp `[[` thì ra dấu `[`. Đừng bật nếu bạn hay viết mã.
 - **Gõ nhanh phụ âm** (mặc định tắt): đầu từ `cc` ch, `gg` gi, `kk` kh, `nn` ng, `pp` ph, `qq` qu, `tt` th, `f` ph, `j` gi; cuối từ `g` ng, `h` nh, `k` ch. Ví dụ `ccaof` → chào, `nhah` → nhanh, `cagf` → càng. Gõ đủ như thường vẫn được. Chỉ đổi khi ra âm tiết đúng, nên cc, ok, file vẫn nguyên; nhưng tag, fan thì thành tang, phan.
-- **Từ tiếng Anh**: password, office, error, message, horror, offload, Russia, www giữ đủ chữ; data, keep, root, more, does, down, soon, taxi trở lại nguyên chữ khi gõ xong từ. Tên ghép như test1, test_case, và đơn vị như 65w cũng giữ nguyên. Từ trùng với chữ Việt có nghĩa (now → nơ, see → sê) thì không đoán được: đổi sang E, hoặc thêm vào bảng gõ tắt như trên. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
+- **Từ tiếng Anh**: password, office, error, message, horror, offload, Russia, www giữ đủ chữ; data, keep, root, more, does, down, soon, taxi trở lại nguyên chữ khi gõ xong từ. Tên ghép như test1, test_case, và đơn vị như 65w cũng giữ nguyên. Từ trùng với chữ Việt có nghĩa (now → nơ, see → sê) mà đứng riêng thì không đoán được: đổi sang E, hoặc thêm vào bảng gõ tắt như trên. Gõ đúp để huỷ dấu vẫn dùng được: `carr` → car, `tesst` → test.
+- **Câu tiếng Anh**: quên đổi sang E mà gõ cả câu tiếng Anh thì is, of, this, now, list… vẫn đúng chữ, nhờ bộ gõ để ý các từ nối như the, with, for đứng trước. Câu tiếng Việt chen từ Anh ("team bên em", "cái app í") không bị đụng tới. Lỡ có từ bị giữ nguyên phím oan thì xoá đi gõ lại đúng từ đó, chữ Việt sẽ ra. Từ đầu tiên của câu (This, If) thì chưa có gì để đoán, nên vẫn có thể ra dấu. Chỉ dùng cho kiểu Telex, khi đang bật kiểm tra chính tả.
 - **Phím Esc bỏ dấu** (mặc định tắt): từ đang gõ lỡ bị bỏ dấu thì bấm Esc để lấy lại các phím đã gõ, `tét` → test, rồi gõ tiếp bình thường. Từ không có dấu thì Esc vẫn là của ứng dụng. Đừng bật nếu bạn dùng Vim.
 - **V/E của từng ứng dụng**: bảng bên phải cửa sổ cài đặt cho xem và đổi chế độ của mỗi ứng dụng, hoặc đặt sẵn E cho ứng dụng chưa dùng (chọn trong danh sách đang mở hoặc nhập tên, ví dụ `code.exe`). *Quên* thì lần mở sau ứng dụng bắt đầu bằng V.
 - **Ô gõ nhanh**: cho game và phần mềm không nhận bộ gõ. Bấm **Ctrl+Alt+G** (hoặc mở trong menu Start), gõ tiếng Việt, Enter thì chữ được gửi sang cửa sổ vừa dùng, Esc để đóng. Đổi phím nóng trong *Properties* của lối tắt. Không dùng được khi game chạy toàn màn hình độc quyền; game chạy bằng quyền quản trị thì ô báo cho biết và giữ nguyên chữ. Chữ được gửi bằng phím giả lập, nên với game có chống gian lận thì bạn tự cân nhắc.
@@ -67,7 +68,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 
 ## Quyền riêng tư
 
-Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. Nếu bộ gõ gặp lỗi bên trong, nó ghi vào registry trên máy bạn ngày giờ, phiên bản, tên ứng dụng và vị trí lỗi trong mã nguồn (tối đa 5 lỗi gần nhất); phần này chỉ rời máy khi chính bạn chép thông tin trong cửa sổ *Giới thiệu* rồi gửi đi. Nút *Xem bản mới…* chỉ mở trang tải bằng trình duyệt của bạn. ([English](#privacy))
+Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. Để nhận ra câu tiếng Anh, bộ gõ xem vài từ ngay trước con trỏ trong ô bạn đang gõ; chúng chỉ nằm trong bộ nhớ của ứng dụng đó, không đi đâu khác. Nếu bộ gõ gặp lỗi bên trong, nó ghi vào registry trên máy bạn ngày giờ, phiên bản, tên ứng dụng và vị trí lỗi trong mã nguồn (tối đa 5 lỗi gần nhất); phần này chỉ rời máy khi chính bạn chép thông tin trong cửa sổ *Giới thiệu* rồi gửi đi. Nút *Xem bản mới…* chỉ mở trang tải bằng trình duyệt của bạn. ([English](#privacy))
 
 ## Chính sách ký số (Code signing policy)
 
@@ -110,6 +111,7 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\scripts\khay.ps1           # thử nút V/E trên thanh tác vụ và menu của nó
 .\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Settings, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
 .\scripts\noi-khac.ps1       # gõ phím thật vào nơi không phải ô nhập: cửa sổ kiểu game, menu, ô tự vẽ, cửa sổ lệnh cổ điển
+.\scripts\khung-khac.ps1     # gõ phím thật vào ô nhập Qt và Tk; cần -Python <python.exe có PySide6 hoặc PyQt6>
 .\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại
 .\scripts\quick-ui.ps1       # thử ô gõ nhanh
 .\scripts\tao-chung-chi.ps1  # một lần: tạo chứng chỉ tự ký để ký bộ cài

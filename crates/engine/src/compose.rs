@@ -159,6 +159,20 @@ pub(crate) fn is_english(keys: &[char], options: &Options) -> bool {
         && english::has_double_letters(keys)
 }
 
+/// Các phím là một âm tiết tiếng Việt không dấu ("anh", "theo"). "that", "it" thì không: vần đóng bằng
+/// c, ch, p, t phải có dấu.
+pub(crate) fn is_plain_syllable(keys: &[char], options: &Options) -> bool {
+    !matches!(
+        keys,
+        [.., 'c' | 'p' | 't' | 'C' | 'P' | 'T'] | [.., 'c' | 'C', 'h' | 'H']
+    ) && compose(keys, options).is_ok_and(|w| {
+        syllable::is_valid(&w)
+            && syllable::render(&w, options.tone_style)
+                .chars()
+                .eq(keys.iter().copied())
+    })
+}
+
 /// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
 pub(crate) fn lacks_more(keys: &[char], options: &Options) -> bool {
     options.spell_check

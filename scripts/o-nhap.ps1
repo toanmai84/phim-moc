@@ -150,6 +150,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('bam', 'Vieejt', 'text', 'Việt'),
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
+        @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em', 'ce', 'with this list of tests, bên em'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }

@@ -24,6 +24,7 @@ mod golden;
 mod letters;
 mod macros;
 mod quick;
+mod sentence;
 mod syllable;
 
 pub use charset::{Charset, convert_charset, detect_charset};
@@ -125,6 +126,8 @@ pub struct Engine {
     literal: bool,
     /// Từ sắp gõ dính liền một chữ số: "w" mở đầu là đơn vị watt ("65w"), không phải "ư".
     after_digit: bool,
+    /// Các từ đứng trước trong câu, để nhận ra câu tiếng Anh.
+    sentence: sentence::Sentence,
 }
 
 impl Engine {
@@ -142,6 +145,7 @@ impl Engine {
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
         self.reset();
+        self.forget_sentence();
     }
 
     /// Chuỗi đang hiển thị của từ hiện tại.
@@ -205,6 +209,7 @@ impl Engine {
                 }
                 None => literal,
             };
+            self.end_word(key);
             self.reset();
             self.after_digit = key.is_ascii_digit();
             return edit;
@@ -233,6 +238,8 @@ impl Engine {
     /// là chữ có dấu trở lại.
     pub fn backspace(&mut self) -> Option<Edit> {
         if self.overflow || self.keys.is_empty() {
+            // Ứng dụng tự xoá chữ đứng trước: không còn biết ở đó có gì.
+            self.forget_sentence();
             return None;
         }
         let mut target = self.shown.clone();
@@ -281,7 +288,46 @@ impl Engine {
         if self.literal {
             return None;
         }
-        compose::raw_if_unfinished(&self.keys, next, &self.options)
+        compose::raw_if_unfinished(&self.keys, next, &self.options).or_else(|| {
+            let english = self.knows_english() && self.sentence.wants_raw(&self.keys);
+            english.then(|| self.current_keys())
+        })
+    }
+
+    /// Chữ đứng trước từ đang gõ, để nhận ra câu tiếng Anh. `cut`: chữ bị cắt ngang ở đầu.
+    /// `keys`: phím gốc của từ ngay trước, nếu còn nhớ.
+    pub fn read_before(&mut self, text: &str, cut: bool, keys: Option<&str>) {
+        self.forget_sentence();
+        if self.knows_english() {
+            self.sentence.read(text, cut, keys, &self.options);
+        }
+    }
+
+    /// Từ hiện tại sắp được chốt vì ký tự `next`, hoặc `next` đứng ngoài mọi từ: ghi nhận để hiểu
+    /// các từ sau. Đọc lại được văn bản thì [`read_before`](Self::read_before) đúng hơn.
+    pub fn end_word(&mut self, next: char) {
+        if !self.knows_english() {
+            return;
+        }
+        if self.overflow {
+            self.forget_sentence();
+        } else if !self.keys.is_empty() {
+            let text = self
+                .restored(Some(next))
+                .unwrap_or_else(|| self.shown.clone());
+            self.sentence.finish(&self.keys, &text, &self.options);
+        }
+        self.sentence.separate(next);
+    }
+
+    /// Không biết chữ đứng trước là gì.
+    pub fn forget_sentence(&mut self) {
+        self.sentence = sentence::Sentence::default();
+    }
+
+    /// Phím dấu của VNI là chữ số: từ tiếng Anh không bao giờ bị bỏ dấu.
+    fn knows_english(&self) -> bool {
+        self.options.spell_check && self.options.input_method != InputMethod::Vni
     }
 
     /// Gõ tiếp một từ đã chốt: `keys` là phím gốc lúc chốt, `text` là chữ còn lại trong văn

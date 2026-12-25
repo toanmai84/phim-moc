@@ -24,7 +24,7 @@ use phimmoc_engine::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::Ime::{
     CFS_DEFAULT, COMPOSITIONFORM, ImmGetCompositionWindow, ImmGetContext, ImmGetDefaultIMEWnd,
@@ -39,15 +39,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, KillTimer,
-    SendMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROC,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo,
+    GetWindowThreadProcessId, KillTimer, SendMessageW, SetTimer, SetWindowsHookExW,
+    UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
 use crate::thread::ThreadBound;
 use crate::trace::trace;
-use crate::{guard, langbar, launch};
+use crate::{guard, langbar, launch, tk};
 
 /// Phím tắt chuyển tiếng Việt / tiếng Anh: bấm Ctrl+Shift rồi thả, không kèm phím khác
 /// (giống Unikey). Ctrl+Shift+T, Ctrl+Shift+click… không tính.
@@ -250,6 +250,8 @@ struct Word {
     shown: RefCell<String>,
     /// Số lần sửa đã xin.
     asked: Cell<u32>,
+    /// Cửa sổ Tk chứa từ này: chữ chốt phải gửi theo cách riêng (xem [`tk`]).
+    tk: Cell<Option<HWND>>,
     /// Đã sang từ khác: lần sửa cuối cùng phải chốt luôn, không để composition treo.
     left: Cell<bool>,
 }
@@ -291,7 +293,9 @@ pub(crate) struct State {
     /// được chữ đứng trước con trỏ (Windows Terminal, ô Win32 cũ).
     last_char: Option<char>,
     /// Ô nhận `last_char` (chỉ để so, không dùng làm con trỏ).
-    last_field: usize,
+    last_field: (usize, usize),
+    /// Từ vừa chốt đã được kể cho engine, để hiểu các từ sau dù ứng dụng không cho đọc lại chữ.
+    told: bool,
     /// Ứng dụng này đã từng cho đọc chữ đứng trước: không cần `last_char` nữa.
     reads_text: bool,
     /// Phím gốc của từ vừa chốt bằng dấu cách hoặc dấu câu, để quay lại sửa được.
@@ -314,6 +318,9 @@ impl State {
     #[must_use]
     fn leave_word(&mut self) -> Rc<Word> {
         self.engine.reset();
+        if !std::mem::take(&mut self.told) {
+            self.engine.forget_sentence();
+        }
         self.composed.clear();
         let old = std::mem::take(&mut self.word);
         old.left.set(true);
@@ -518,7 +525,7 @@ fn end_composition_async(state: &Shared) {
         return;
     };
     let session: ITfEditSession = EndSession {
-        composition: ThreadBound::new(composition),
+        inner: ThreadBound::new((composition, word)),
     }
     .into();
     // Lỗi ở đây nghĩa là context đã bị huỷ; khi đó TSF tự dọn composition của nó.
@@ -554,6 +561,11 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
         if s.composed.is_empty() {
             // Hết một từ quá dài đã được chốt từng khúc (xem `LONG_PIECE`).
             s.engine.reset();
+            // Chữ cái tới đây là đang ở chế độ E: không biết đó là câu gì.
+            match last.filter(|c| !command && !c.is_alphabetic()) {
+                Some(c) => s.engine.end_word(c),
+                None => s.engine.forget_sentence(),
+            }
         }
         s.last_char = last;
         s.last_field = field_id(ctx);
@@ -567,8 +579,10 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
     action
 }
 
-fn field_id(ctx: Option<&ITfContext>) -> usize {
-    ctx.map_or(0, |c| c.as_raw() as usize)
+/// Các ô IMM32 trong một cửa sổ dùng chung context: phải xem cả cửa sổ con đang nhận phím.
+fn field_id(ctx: Option<&ITfContext>) -> (usize, usize) {
+    let ctx = ctx.map_or(0, |c| c.as_raw() as usize);
+    (ctx, unsafe { GetFocus() }.0 as usize)
 }
 
 /// Đang giữ Ctrl, Alt hoặc phím Windows: phím là lệnh, không phải chữ.
@@ -906,6 +920,10 @@ fn remember_word(state: &Shared, vk: u32, lparam: LPARAM) {
         .is_some_and(|k| k == s.composed);
     let whole = !keys.is_empty() && (restored || s.composed == s.engine.current_word());
     s.recent = (printable && whole).then_some(keys);
+    if let (true, Some(c)) = (s.recent.is_some(), key_char(vk, lparam)) {
+        s.engine.end_word(c);
+        s.told = true;
+    }
 }
 
 /// Vừa xoá lùi về một từ đã chốt, hoặc từ đang gõ bị ứng dụng chốt ngang, rồi gõ tiếp chữ:
@@ -998,6 +1016,7 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
             s.word.context.replace(Some(ctx.clone()));
             s.word.shown.replace(word.clone());
             s.composed = word;
+            read_sentence(&mut s, &text_before(&range, ec));
             s.glued = false;
             s.function_place = false;
             Ok(())
@@ -1041,11 +1060,19 @@ fn focus_takes_no_text(ctx: &ITfContext, repeat: bool) -> bool {
     };
     let asked = unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) };
     // Có con trỏ nhập chữ của Windows: chắc chắn là ô nhập.
-    if asked.is_err() || !info.hwndCaret.is_invalid() {
+    if asked.is_err() || belongs_here(info.hwndCaret) {
         return false;
     }
     is_list_or_button(&focused_class())
         || (is_emulated(ctx) && !places_composition(unsafe { GetFocus() }, repeat))
+}
+
+/// Cửa sổ còn sống và thuộc tiến trình này. Windows 11 có lúc báo cho luồng mới một con trỏ nhập chữ
+/// nằm ở cửa sổ đã huỷ của tiến trình khác.
+fn belongs_here(window: HWND) -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process == unsafe { GetCurrentProcessId() }
 }
 
 /// Cửa sổ tự vẽ có biết hiện chữ đang ghép không. Phần mềm tự vẽ ô nhập phải cho bộ gõ biết chỗ
@@ -1716,10 +1743,19 @@ impl ITfEditSession_Impl for EditSession_Impl {
                 };
                 let started = unsafe { ctx_comp.StartComposition(ec, &range, &sink)? };
                 d.word.composition.replace(Some(started.clone()));
+                d.word.tk.set(tk::focused());
                 {
                     let mut s = d.state.borrow_mut();
                     s.glued = before.chars().next_back().is_some_and(glues_word);
                     s.function_place = is_function_name(&before);
+                    // Lần sửa xếp hàng có thể tới lượt khi người dùng đã sang từ khác.
+                    if Rc::ptr_eq(&s.word, &d.word) {
+                        if s.reads_text {
+                            read_sentence(&mut s, &before);
+                        } else if s.last_field != field_id(Some(&d.context)) {
+                            s.engine.forget_sentence();
+                        }
+                    }
                 }
                 composition = Some(started);
             }
@@ -1727,18 +1763,24 @@ impl ITfEditSession_Impl for EditSession_Impl {
                 return Ok(());
             };
             let range = unsafe { composition.GetRange()? };
+            let tk = d.word.tk.get().filter(|_| commit);
             // Chốt đúng chữ đang hiện: ghi lại y như cũ chỉ bắt ứng dụng vẽ lại, chậm thêm vô ích.
             let settled = commit
+                && tk.is_none()
                 && *d.word.shown.borrow() == d.text
                 && caret_is_at_end(&d.context, &range, ec).unwrap_or(false);
             if !settled {
-                unsafe { range.SetText(ec, 0, &wide)? };
+                let kept = if tk.is_some() { &[] } else { &wide[..] };
+                unsafe { range.SetText(ec, 0, kept)? };
                 d.word.shown.replace(d.text.clone());
                 move_caret_to_end(&d.context, &range, ec)?;
             }
             if commit || wide.is_empty() {
                 d.word.composition.take();
                 unsafe { composition.EndComposition(ec)? };
+            }
+            if let Some(window) = tk {
+                tk::type_out(window, &d.text);
             }
             Ok(())
         })
@@ -1748,22 +1790,42 @@ impl ITfEditSession_Impl for EditSession_Impl {
 /// Chỉ chốt một composition cụ thể (dùng khi nó thuộc ô nhập cũ).
 #[implement(ITfEditSession)]
 struct EndSession {
-    composition: ThreadBound<ITfComposition>,
+    inner: ThreadBound<(ITfComposition, Rc<Word>)>,
 }
 
 impl ITfEditSession_Impl for EndSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
-        guard(|| unsafe { self.composition.get()?.EndComposition(ec) })
+        guard(|| {
+            let (composition, word) = self.inner.get()?;
+            let tk = word.tk.get();
+            if tk.is_some() {
+                unsafe { composition.GetRange()?.SetText(ec, 0, &[])? };
+            }
+            unsafe { composition.EndComposition(ec)? };
+            if let Some(window) = tk {
+                tk::type_out(window, &word.shown.take());
+            }
+            Ok(())
+        })
     }
 }
 
-/// Chữ đứng ngay trước vùng chọn (tối đa 128 đơn vị UTF-16); đầu văn bản hoặc ứng dụng không
-/// cho đọc thì rỗng.
+/// Cho engine biết từ đang gõ đứng sau những chữ nào.
+fn read_sentence(s: &mut State, before: &str) {
+    let cut = before.encode_utf16().count() >= LOOK_BACK;
+    s.engine.read_before(before, cut, s.recent.as_deref());
+}
+
+/// Đọc lại nhiều nhất bao nhiêu đơn vị UTF-16 trước con trỏ.
+const LOOK_BACK: usize = 128;
+
+/// Chữ đứng ngay trước vùng chọn (tối đa [`LOOK_BACK`]); đầu văn bản hoặc ứng dụng không cho đọc
+/// thì rỗng.
 fn text_before(range: &ITfRange, ec: u32) -> String {
     let read = || unsafe {
         let before = range.Clone()?;
         before.Collapse(ec, TF_ANCHOR_START)?;
-        let mut buf = [0u16; 128];
+        let mut buf = [0u16; LOOK_BACK];
         let (mut moved, mut read) = (0, 0);
         before.ShiftStart(ec, -(buf.len() as i32), &mut moved, std::ptr::null())?;
         before.GetText(ec, 0, &mut buf, &mut read)?;
@@ -1919,6 +1981,37 @@ mod tests {
             shift,
             alt_or_win: false,
         }
+    }
+
+    #[test]
+    fn a_caret_in_a_destroyed_window_does_not_count() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetDesktopWindow, HWND_MESSAGE,
+        };
+        let window = unsafe {
+            let class = windows::core::w!("STATIC");
+            let parent = Some(HWND_MESSAGE);
+            CreateWindowExW(
+                Default::default(),
+                class,
+                None,
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                parent,
+                None,
+                None,
+                None,
+            )
+        }?;
+        assert!(belongs_here(window));
+        unsafe { DestroyWindow(window) }?;
+        assert!(!belongs_here(window));
+        assert!(!belongs_here(HWND::default()));
+        assert!(!belongs_here(unsafe { GetDesktopWindow() }));
+        Ok(())
     }
 
     #[test]

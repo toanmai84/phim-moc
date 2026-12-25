@@ -12,6 +12,7 @@ mod launch;
 mod register;
 mod service;
 mod thread;
+mod tk;
 mod trace;
 
 use std::ffi::c_void;

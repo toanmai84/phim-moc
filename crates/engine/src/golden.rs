@@ -316,9 +316,10 @@ fn finished_syllables_stay_vietnamese() {
     // là không ai cần gõ nó.
     assert_eq!(
         changed.join(", "),
-        "aws ắ, deem dêm, does doé, doesn doén, door dổ, down dơn, ghost ghót, goes goé, hex hẽ, \
-         isn ín, maps máp, norm nỏm, pair pải, past pát, \
-         peer pể, per pẻ, pest pét, poor pổ, pops póp, pos pó, post pót, puts pút, seems sếm, sees sế, \
-         soon sôn, term tẻm, things thíng, town tơn, trees trế"
+        "aws ắ, deem dêm, dir dỉ, dist dít, does doé, doesn doén, door dổ, down dơn, ghost \
+         ghót, goes goé, harm hảm, hex hẽ, isn ín, maps máp, norm nỏm, pair pải, past pát, \
+         peer pể, per pẻ, perm pẻm, pest pét, poor pổ, pops póp, pos pó, post pót, puts \
+         pút, risc ríc, seems sếm, sees sế, soon sôn, sys sý, term tẻm, things thíng, town \
+         tơn, trees trế"
     );
 }

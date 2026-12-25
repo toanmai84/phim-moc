@@ -149,7 +149,17 @@ impl Model {
         if self.engine.resume(&keys, &word) {
             self.doc = self.doc.chars().take(at).collect();
             self.composed = word;
+            self.read_sentence();
         }
+    }
+
+    /// Bộ gõ chỉ thấy 128 đơn vị UTF-16 đứng trước từ đang gõ.
+    fn read_sentence(&mut self) {
+        let units: Vec<u16> = self.doc.encode_utf16().collect();
+        let cut = units.len() >= 128;
+        let before = String::from_utf16_lossy(&units[units.len().saturating_sub(128)..]);
+        self.engine
+            .read_before(&before, cut, self.recent.as_deref());
     }
 
     fn commit(&mut self) {
@@ -168,6 +178,9 @@ impl Model {
                     && self.doc.chars().next_back().is_some_and(digit)
                 {
                     self.engine.follows_digit();
+                }
+                if self.composed.is_empty() {
+                    self.read_sentence();
                 }
                 self.engine.push_key(c).apply_to(&mut self.composed);
             }
@@ -1829,15 +1842,22 @@ fn random_keys(rng: &mut Rng, esc: bool) -> Vec<Key> {
     const POOL: &str = "aaeeiioouuyydwwsfrxjzqgnhctmkpblv AEDOUW.,1=(";
     let pool: Vec<char> = POOL.chars().collect();
     let len = 1 + rng.below(24);
-    (0..len)
-        .map(|_| match rng.below(100) {
-            0..=9 => Key::Back,
-            10 => Key::Toggle,
-            11..=14 => Key::Cut,
-            15..=18 if esc => Key::Esc,
-            _ => Key::Char(pool[rng.below(pool.len())]),
-        })
-        .collect()
+    // Từ Anh nguyên vẹn, để có câu Anh thật giữa các phím ngẫu nhiên.
+    const WORDS: [&str; 8] = [
+        "the ", "with ", "this ", "is ", "of ", "been ", "last ", "app ",
+    ];
+    let mut keys = Vec::new();
+    for _ in 0..len {
+        match rng.below(100) {
+            0..=9 => keys.push(Key::Back),
+            10 => keys.push(Key::Toggle),
+            11..=14 => keys.push(Key::Cut),
+            15..=18 if esc => keys.push(Key::Esc),
+            19..=26 => keys.extend(keys_of(WORDS[rng.below(WORDS.len())])),
+            _ => keys.push(Key::Char(pool[rng.below(pool.len())])),
+        }
+    }
+    keys
 }
 
 /// Đếm điểm ảnh màu gỗ sáng của nút V ở góc phải taskbar thật.
@@ -3157,6 +3177,9 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "Quynhf cuuws quyts, thuowr dduwocj luuw",
         "yes, user lies. ddejppp quas",
         "=if(max(1,if(3 x=as(2 ) Haf Nooij(VN)",
+        // Câu tiếng Anh quên đổi sang E, rồi câu Việt chen từ Anh.
+        "What is this? The list of all tests is here, as it was. This must be last ",
+        "Thank you for your email, been em last nuwax goij. App is ddepj as ",
     ];
     for s in sentences {
         run_case(&mut host, &mut report, "câu", &keys_of(s));
@@ -3186,6 +3209,11 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         ("yes ⌫⌫u", "yeu"),
         ("moot ⌫j nam", "một nam"),
         ("xin data keep ⌫⌫t", "xin data keet"),
+        // Trong câu Anh, xoá đi gõ lại đúng từ đó thì ra chữ Việt.
+        ("we go with been ", "we go with been "),
+        ("we go with been ⌫⌫⌫⌫⌫been ", "we go with bên "),
+        ("we go with been ⌫⌫⌫en ", "we go with bên "),
+        ("the end of ⌫f ", "the end off "),
         // Từ đứng trước không phải từ vừa gõ, hoặc chưa xoá tới nó: bắt đầu từ mới.
         ("Vieet  ⌫j", "Viêt j"),
         ("a.hoa ⌫s", "a.hoas"),

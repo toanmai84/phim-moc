@@ -68,6 +68,9 @@ $cases = @(
     # Lỗi người dùng các bộ gõ khác hay báo: Quỳnh, lưu gõ w cuối, thuở, đẹppp, từ tiếng Anh.
     @('Quynhf cuuws thuowr dduwocj', 'Quỳnh cứu thuở được'),
     @('yes, user ddejppp', 'yes, user đẹppp'),
+    # Cả câu tiếng Anh mà quên đổi sang E; rồi câu Việt ngay sau nó.
+    @('the list is on the last page of this book.', 'the list is on the last page of this book.'),
+    @('thank you for your email, been em last nuwax goij', 'thank you for your email, bên em lát nữa gọi'),
     # Phím di chuyển giữa lúc gõ dở: chốt từ rồi mới di chuyển (Ⓐ = Ctrl+A, ⏎ = Enter).
     @('Vieej←s', 'Visệ'),
     @('Vieejt←←a', 'Viaệt'),

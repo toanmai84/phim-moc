@@ -5,10 +5,12 @@
 #    nạp thì được đổi tên thành phimmoc_tsf.old-*.dll, không cần đăng ký lại.
 # 3. Chạy phimmoc-e2e: gõ phím qua TSF vào ô RichEdit của chính nó, so kết quả.
 #
-# Cách chạy: .\scripts\e2e.ps1 [-Cases 2000] [-Seed 123]
+# Cách chạy: .\scripts\e2e.ps1 [-Cases 2000] [-Seed 123] [-BuildOnly]
 param(
     [int]$Cases = 2000,
-    [UInt64]$Seed = 0
+    [UInt64]$Seed = 0,
+    # Chỉ build và thay DLL trong dist\, để chạy tiếp các script khác.
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +57,8 @@ if (-not (Test-Path $exe) -or (Get-FileHash $exe).Hash -ne (Get-FileHash $built)
     if (Test-Path $exe) { Rename-Item $exe "phimmoc-settings.old-$stamp.exe" }
     Copy-Item $built $exe
 }
+
+if ($BuildOnly) { Write-Host 'Đã build và thay DLL.'; exit 0 }
 
 # Chạy lần lượt: TSF chỉ đưa phím cho bộ gõ của ứng dụng đang ở tiền cảnh, hai tiến trình
 # cùng chạy sẽ giành tiền cảnh của nhau và báo sai. (check.ps1 thì chạy song song được.)
