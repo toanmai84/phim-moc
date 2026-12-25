@@ -6,6 +6,7 @@ use phimmoc_engine::{InputMethod, ToneStyle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::CreateFontIndirectW;
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
@@ -16,6 +17,10 @@ const ID_VERSION: i32 = 301;
 const ID_TEXT: i32 = 302;
 const ID_COPY: i32 = 303;
 const ID_NOTE: i32 = 304;
+const ID_RELEASES: i32 = 305;
+
+/// Trang tải các bản phát hành. Chương trình không tự kết nối mạng: chỉ nhờ trình duyệt mở trang này.
+const RELEASES: PCWSTR = w!("https://github.com/toanmai84/phim-moc/releases");
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -77,6 +82,11 @@ Phím Mộc không kết nối mạng và không lưu chữ bạn gõ. Trên má
 các ứng dụng bạn từng đổi V/E, nằm trong registry của tài khoản bạn (HKCU\\Software\\PhimMoc). Gỡ \
 Phím Mộc thì phần này cũng được xoá, trừ khi bạn chọn giữ lại.
 
+Một chương trình nhỏ chạy cùng Windows để nhớ bàn phím bạn đang chọn (VIE hay ENG) qua mỗi lần khoá \
+màn hình hay khởi động lại. Nó chỉ hỏi Windows đang dùng bàn phím nào, không đọc chữ bạn gõ.
+
+Nút Xem bản mới chỉ mở trang tải bằng trình duyệt của bạn. Phím Mộc không tự kiểm tra hay tự cập nhật.
+
 TÁC GIẢ VÀ GIẤY PHÉP
 Tác giả: Mai Mỹ Toàn.
 Phát triển cùng Claude, trợ lý AI của Anthropic: viết mã, kiểm thử và dò lỗi.
@@ -114,9 +124,18 @@ fn report() -> String {
     };
     let [signed_in, unlocked] = phimmoc_keyboard::last_sign_in();
     let on = |on: bool| if on { "bật" } else { "tắt" };
+    let problems: Vec<&str> = phimmoc_keyboard::find_problems()
+        .iter()
+        .map(|p| p.text())
+        .collect();
+    let windows = if problems.is_empty() {
+        "ổn".into()
+    } else {
+        problems.join(" ")
+    };
     format!(
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
+         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\n",
         windows_version(),
         on(saved.spell_check()),
         on(saved.bracket_vowels()),
@@ -125,6 +144,7 @@ fn report() -> String {
         saved.toggle_key().name().unwrap_or("không dùng"),
         on(!saved.vietnamese_in_password()),
         config::macros().iter().count(),
+        on(phimmoc_keyboard::is_per_window()),
         signed_in.unwrap_or_else(|| "chưa ghi".into()),
         unlocked.unwrap_or_else(|| "chưa ghi".into()),
     )
@@ -142,7 +162,7 @@ fn build(b: &Builder) -> Result<()> {
             send(picture, STM_SETICON, icon.0 as usize, 0);
         }
     }
-    let title = b.add(label, "Phím Mộc", 0, ID_TITLE, (96, 12, 500, 34))?;
+    let title = b.add(label, "Phím Mộc", 0, ID_TITLE, (96, 12, 360, 34))?;
     let mut big = b.face;
     big.lfHeight *= 2;
     big.lfWeight = 600;
@@ -176,6 +196,13 @@ fn build(b: &Builder) -> Result<()> {
         (16, 494, 190, 28),
     )?;
     b.add(label, "", 0, ID_NOTE, (216, 499, 280, 18))?;
+    b.add(
+        button,
+        "&Xem bản mới…",
+        tab,
+        ID_RELEASES,
+        (474, 14, 130, 28),
+    )?;
     let close = BS_DEFPUSHBUTTON as u32 | tab;
     b.add(button, "Đó&ng", close, ID_CLOSE, (514, 494, 90, 28))?;
     Ok(())
@@ -196,6 +223,22 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
                     );
                 } else {
                     warn(window, "Ứng dụng khác đang giữ khay nhớ tạm. Hãy thử lại.");
+                }
+            }
+            (ID_RELEASES, BN_CLICKED) => {
+                let opened = unsafe {
+                    ShellExecuteW(
+                        Some(window),
+                        w!("open"),
+                        RELEASES,
+                        None,
+                        None,
+                        SW_SHOWNORMAL,
+                    )
+                };
+                // Theo tài liệu của Windows, trên 32 là mở được.
+                if opened.0 as usize <= 32 {
+                    warn(window, "Không mở được trình duyệt.");
                 }
             }
             (ID_CLOSE, BN_CLICKED) => {

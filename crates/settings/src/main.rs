@@ -7,7 +7,8 @@
 //! - `--about`: mở cửa sổ giới thiệu ([`about`]).
 //! - `--quick`: mở ô gõ nhanh ([`quick`]).
 //! - `--user-default`: chương trình tự gọi mình khi sửa bàn phím ([`doctor`]).
-//! - `--sign-in`: chọn Phím Mộc lúc vừa đăng nhập rồi thoát, không mở cửa sổ (tác vụ của Windows gọi).
+//! - `--sign-in`: chạy suốt phiên để nhớ và trả lại bàn phím đang chọn, không mở cửa sổ (tác vụ của
+//!   Windows gọi); `--keep-choice`: như vậy, bộ cài gọi ngay sau khi cài.
 //! - `--set Tên=số`, `--app tên.exe 0|1`: chỉ lưu một cài đặt, hoặc chế độ V/E của một ứng
 //!   dụng, rồi thoát. Bộ gõ trong ứng dụng đóng gói (MSIX) nhờ vậy vì registry của ứng dụng đó
 //!   là bản sao riêng.

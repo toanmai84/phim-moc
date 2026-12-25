@@ -45,9 +45,9 @@ public struct RECT { public int L, T, R, B; }
 [void][PM.W]::SetProcessDPIAware()
 $key = "Software\PhimMoc\UI-$PID"; $reg = "HKCU:\$key"
 $env:PHIMMOC_SETTINGS_KEY = $key
-$script:failed = 0
+$script:failed = 0; $script:names = @()
 function Check([string]$name, $got, $want) {
-    if ("$got" -ceq "$want") { Write-Host "  đúng: $name" } else { Write-Host "  SAI : $name -> '$got' (mong '$want')"; $script:failed++ }
+    if ("$got" -ceq "$want") { Write-Host "  đúng: $name" } else { Write-Host "  SAI : $name -> '$got' (mong '$want')"; $script:failed++; $script:names += $name }
 }
 function Value([string]$sub, [string]$name) { if (Test-Path "$reg\$sub") { (Get-Item "$reg\$sub").GetValue($name) } }
 $z = [IntPtr]::Zero
@@ -185,6 +185,8 @@ try {
     $version = (Get-Item $Exe).VersionInfo.ProductVersion
     Check 'giới thiệu có phiên bản và tác giả' "$((Text 301) -like "*$version*Mai Mỹ Toàn*") $((Text 302) -like '*QUYỀN RIÊNG TƯ*')" 'True True'
     if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-about.png') }
+    # Chỉ xem có nút: bấm thì mở trình duyệt.
+    Check 'giới thiệu có nút xem bản mới' (Text 305) '&Xem bản mới…'
     if ($Clipboard) { Click 303; Check 'chép thông tin báo lỗi' ((Get-Clipboard -Raw) -like "Phím Mộc $version*") 'True' }
     Click 2; Check 'đóng cửa sổ giới thiệu' $p.WaitForExit(5000) 'True'
     # Cửa sổ chuyển mã.
@@ -219,5 +221,5 @@ try {
     if (Test-Path $reg) { Remove-Item $reg -Recurse }
     Remove-Item Env:PHIMMOC_SETTINGS_KEY
 }
-if ($script:failed) { Write-Host "THẤT BẠI: $script:failed mục sai"; exit 1 }
+if ($script:failed) { Write-Host "THẤT BẠI: $script:failed mục sai: $($script:names -join '; ')"; exit 1 }
 Write-Host 'CỬA SỔ CÀI ĐẶT ĐỀU ĐÚNG ✔'

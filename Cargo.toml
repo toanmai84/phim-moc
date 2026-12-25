@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/engine", "crates/config", "crates/keyboard", "crates/resource", "crates/settings", "crates/tsf", "crates/e2e", "crates/setup"]
 
 [workspace.package]
-version = "0.2.14"
+version = "1.0.0"
 authors = ["Mai Mỹ Toàn"]
 edition = "2024"
 rust-version = "1.85"

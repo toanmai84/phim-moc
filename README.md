@@ -6,20 +6,20 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản thử 0.2.14**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản 1.0.0**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, Edge, Chrome, File Explorer, Windows Terminal và các ô nhập Win32 kiểu cũ.
 
 ## In English
 
 **Phím Mộc** (PhimMoc) is a free, open-source Vietnamese input method (IME) for Windows 10/11, written in Rust on the Text Services Framework. It supports Telex and VNI typing, spell checking, text macros, a Vietnamese/English mode remembered per app, and conversion of text (legacy Vietnamese encodings, letter case, removing diacritics).
 
 - **Download:** `phimmoc-setup.exe` on the [releases page](https://github.com/toanmai84/phim-moc/releases). Uninstall from *Settings → Apps → Installed apps*.
-- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a task that selects the input method at sign-in and unlock and then exits. Uninstalling restores that hotkey and removes the task.
+- **What the installer changes:** installs into `Program Files\PhimMoc`, registers the input method, adds it to your Vietnamese keyboards, turns off the Windows Ctrl+Shift layout hotkey, which clashes with the Vietnamese/English toggle, and adds a scheduled task that runs a small helper (about 3 MB of memory) while you are signed in. Windows tends to switch keyboards when the screen is unlocked; the helper remembers which one you were using and selects it again. It only asks Windows for the current keyboard and never reads what you type. Uninstalling restores that hotkey and removes the task and the helper.
 - **Code signing:** see the [code signing policy](#chính-sách-ký-số-code-signing-policy).
 - **License:** MIT or Apache-2.0, at your option.
 
 ### Privacy
 
-This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored.
+This program will not transfer any information to other networked systems. It contains no networking code, no telemetry and no advertising. What you type is never stored. The *Xem bản mới…* (see new versions) button in the About window only opens the releases page in your web browser.
 
 ## Cài đặt
 
@@ -28,10 +28,14 @@ Chạy `phimmoc-setup.exe` (Windows 10/11 x64) rồi bấm **Cài đặt**. Mu�
 - Chép DLL x64, x86 và cửa sổ cài đặt vào `Program Files\PhimMoc`, đăng ký với Windows (cần quyền quản trị).
 - Thêm Phím Mộc vào ngôn ngữ Tiếng Việt của bạn và đặt làm bàn phím mặc định của Tiếng Việt. Bấm **Alt+Shift** hoặc **Win+Space** để chọn.
 - Tắt phím nóng Ctrl+Shift của Windows (đổi bàn phím), vì trùng với phím đổi V/E.
-- Thêm tác vụ *PhimMoc* vào Task Scheduler, chạy một chương trình nhỏ (khoảng 3 MB bộ nhớ) khi bạn đăng nhập. Nó **nhớ bàn phím bạn đang chọn**, Phím Mộc hay tiếng Anh, và chọn lại đúng cái đó sau khi khoá màn hình (Win+L) hay khởi động lại, vì Windows hay tự đổi sang bàn phím khác đúng lúc mở khoá. Nó chỉ hỏi Windows đang dùng bàn phím nào, không đọc chữ bạn gõ. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*.
+- Thêm tác vụ *PhimMoc* vào Task Scheduler, chạy một chương trình nhỏ (khoảng 3 MB bộ nhớ) khi bạn đăng nhập. Nó **nhớ bàn phím bạn đang chọn**, Phím Mộc hay tiếng Anh, và chọn lại đúng cái đó sau khi khoá màn hình (Win+L) hay khởi động lại, vì Windows hay tự đổi sang bàn phím khác đúng lúc mở khoá. Nó chỉ hỏi Windows đang dùng bàn phím nào, không đọc chữ bạn gõ. Nhật ký lần gần nhất (chỉ có giờ và mã bàn phím) nằm trong thông tin ở phần *Giới thiệu*. Nếu bạn bật "mỗi cửa sổ một bàn phím" của Windows thì nó không can thiệp.
 - Thêm *Cài đặt Phím Mộc* và *Ô gõ nhanh Phím Mộc* vào menu Start.
 
 Chạy bản mới đè lên bản cũ là nâng cấp; ứng dụng đang mở cần mở lại để dùng bản mới. Gỡ trong **Settings → Apps → Installed apps**: phím nóng của Windows được trả lại như cũ, cài đặt của Phím Mộc được xoá, trừ khi bạn chọn *Gỡ, giữ lại gõ tắt và cài đặt*.
+
+Phím Mộc không tự cập nhật. Muốn xem có bản mới không, bấm *Xem bản mới…* trong cửa sổ *Giới thiệu*.
+
+**Máy có nhiều tài khoản Windows:** bộ cài chỉ thêm bàn phím cho tài khoản đang cài. Ở tài khoản khác, mở *Cài đặt Phím Mộc* trong menu Start, bấm *Kiểm tra bộ gõ…* rồi đồng ý sửa. Gỡ cũng chỉ dọn cài đặt của tài khoản đang gỡ.
 
 Chạy không hỏi: `phimmoc-setup.exe --install --silent` hoặc `--uninstall --silent` (mã thoát 0 là xong); thêm `--keep-settings` khi gỡ để giữ cài đặt.
 
@@ -63,7 +67,7 @@ Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên W
 
 ## Quyền riêng tư
 
-Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. ([English](#privacy))
+Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối mạng khác. Trong mã nguồn không có phần nào kết nối mạng. Chữ bạn gõ không được lưu lại. Nút *Xem bản mới…* chỉ mở trang tải bằng trình duyệt của bạn. ([English](#privacy))
 
 ## Chính sách ký số (Code signing policy)
 
@@ -102,7 +106,8 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe stress  # tải nặng: độ trễ mỗi phím, rò bộ nhớ và handle (khoảng 1 phút, sau khi chạy e2e.ps1)
 .\scripts\real-apps.ps1      # gõ phím thật vào Notepad, Edge, Chrome, Word, Windows Terminal (tự mở, tự đóng); -Apps Word để thử riêng, -Only để lọc ca
 .\scripts\settings-ui.ps1    # thử cửa sổ cài đặt trên khoá registry riêng (vài giây)
-.\scripts\nho-ban-phim.ps1    # thử nhớ VIE/ENG qua khoá màn hình, bằng Win+Space thật (45 giây)
+.\scripts\nho-ban-phim.ps1    # thử nhớ VIE/ENG qua khoá màn hình, bằng Win+Space thật (hơn một phút; chạy cargo build -p phimmoc-settings trước)
+.\scripts\khay.ps1           # thử nút V/E trên thanh tác vụ và menu của nó
 .\scripts\o-nhap.ps1         # gõ phím thật vào WinForms, WPF, Settings, Excel, PowerPoint, Edge, Chrome (hồ sơ tạm, không lưu gì)
 .\scripts\noi-khac.ps1       # gõ phím thật vào nơi không phải ô nhập: cửa sổ kiểu game, menu, ô tự vẽ, cửa sổ lệnh cổ điển
 .\scripts\dll-thu.ps1        # tạm dùng DLL trong dist\ thay cho bản đã cài; -Off để trả lại
@@ -115,7 +120,7 @@ Cần: Rust stable + Visual Studio Build Tools (workload *Desktop development wi
 .\scripts\tat-phim-nong-windows.ps1  # tắt phím nóng Ctrl+Shift của Windows (trùng với phím đổi V/E); -Undo để hoàn tác
 ```
 
-Bộ cài phát hành được build tự động trên GitHub Actions (`.github/workflows/build.yml`). Các bài gõ thử (`e2e`, `real-apps`, `sandbox`…) chạy trên máy của người phát triển, vì cần màn hình và bàn phím thật.
+Bộ cài phát hành được build tự động trên GitHub Actions (`.github/workflows/build.yml`). Ở đó bộ cài còn được cài, gõ thử bằng phím thật, nâng cấp từ bản đang phát hành, gỡ và cài lại trên hai máy Windows sạch: Windows Server 2022 (cùng đời với Windows 10) và Windows Server 2025 (cùng đời với Windows 11). Các bài gõ trong ứng dụng thật (`real-apps`, `o-nhap`, `noi-khac`…) chạy trên máy của người phát triển.
 
 ## Giấy phép
 

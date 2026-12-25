@@ -36,10 +36,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetForegroundWindow,
     GetShellWindow, GetWindowThreadProcessId, IsGUIThread, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT,
-    RegisterClassW, SetForegroundWindow, WM_CLOSE, WM_ENDSESSION, WM_INPUTLANGCHANGEREQUEST,
+    RegisterClassW, SPI_GETTHREADLOCALINPUTSETTINGS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SetForegroundWindow, SystemParametersInfoW, WM_CLOSE, WM_ENDSESSION, WM_INPUTLANGCHANGEREQUEST,
     WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK,
 };
-use windows::core::{PCWSTR, PWSTR, w};
+use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC, diagnose};
 
@@ -60,7 +61,7 @@ macro_rules! own_name {
 
 /// Tham số để tác vụ đăng nhập của Windows gọi [`keep_choice`].
 pub const SIGN_IN_ARG: &str = "--sign-in";
-/// Như [`SIGN_IN_ARG`], nhưng để yên bàn phím hiện tại: bộ cài dùng ngay sau khi cài xong.
+/// Như [`SIGN_IN_ARG`], nhưng giữ bàn phím hiện tại: bộ cài dùng ngay sau khi cài xong.
 pub const KEEP_ARG: &str = "--keep-choice";
 
 /// Nhật ký của lần đăng nhập gần nhất, để biết vì sao Phím Mộc không được chọn. Chỉ có giờ và mã bàn
@@ -501,10 +502,57 @@ fn remember(layout: Layout) {
     );
 }
 
+/// Người dùng đã bật "mỗi cửa sổ một bàn phím" của Windows: khi đó bàn phím của phiên đứng yên, chỉ
+/// từng cửa sổ đổi, nên không có gì chung để nhớ hay trả lại.
+pub fn is_per_window() -> bool {
+    let mut on = BOOL(0);
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETTHREADLOCALINPUTSETTINGS,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    asked.is_ok() && on.as_bool()
+}
+
+fn open_profiles() -> Option<ITfInputProcessorProfileMgr> {
+    unsafe { CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }.ok()
+}
+
+/// Đổi khỏi Phím Mộc rồi đổi lại, như bấm Win+Space hai lần. Vừa nâng cấp xong có khi Windows vẫn hiện
+/// "VIE" mà ứng dụng mở sau đó gõ không ra dấu, tới khi đổi qua lại như vậy.
+fn select_again(log: &mut Log) {
+    let ours = session_layout();
+    if !is_ours(ours) || is_per_window() {
+        return;
+    }
+    let Some(profiles) = open_profiles() else {
+        return;
+    };
+    let away = choose(&profiles, 0, ours, 0).is_ok();
+    // Chưa đổi khỏi thì chọn lại không có tác dụng gì. Đổi đi rồi thì phải đổi về cho bằng được.
+    let left = away && (0..20).any(|_| wait_a_little() && !is_ours(session_layout()));
+    let back = (0..40).any(|_| {
+        let _ = choose(&profiles, ours, 0, 0);
+        wait_a_little() && is_ours(session_layout())
+    });
+    log.add(format_args!("chọn lại sau khi cài: đi={left}, về={back}"));
+}
+
+fn wait_a_little() -> bool {
+    wait(Duration::from_millis(50));
+    true
+}
+
 /// Bàn phím cần trả lại: cái người dùng chọn gần nhất. Chưa ghi lần nào thì là Phím Mộc nếu Tiếng
-/// Việt đứng đầu danh sách. `None`: để yên cho Windows, vì bàn phím ấy không còn, hay Tiếng Việt đang
-/// dùng bộ gõ khác.
+/// Việt đứng đầu danh sách. `None`: để yên cho Windows, vì bàn phím ấy không còn, Tiếng Việt đang dùng
+/// bộ gõ khác, hay mỗi cửa sổ có bàn phím riêng.
 fn wanted() -> Option<Layout> {
+    if is_per_window() {
+        return None;
+    }
     let saved = get_string(HKEY_CURRENT_USER, SETTINGS, CHOICE)
         .as_deref()
         .and_then(parse_choice);
@@ -557,6 +605,7 @@ pub fn keep_choice(restore: bool) {
             lines: Vec::new(),
         };
         let last = if skip {
+            select_again(&mut log);
             None
         } else {
             restore_after_unlock(&mut log, watch)
@@ -624,14 +673,7 @@ fn restore_after_unlock(log: &mut Log, mut watch: Watch) -> Option<Layout> {
             Step::Restore => {
                 late += u32::from(tick > watch.settled);
                 if profiles.is_none() {
-                    profiles = unsafe {
-                        CoCreateInstance(
-                            &CLSID_TF_InputProcessorProfiles,
-                            None,
-                            CLSCTX_INPROC_SERVER,
-                        )
-                    }
-                    .ok();
+                    profiles = open_profiles();
                 }
                 let result = match profiles.as_ref().map(|p| choose(p, layout, session, tick)) {
                     Some(Ok(())) => "được".to_owned(),

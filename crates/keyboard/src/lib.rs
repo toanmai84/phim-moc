@@ -7,7 +7,7 @@ mod signin;
 
 pub use check::{Problem, find_problems};
 pub use layout::{session_layouts, switch_thread_to};
-pub use signin::{KEEP_ARG, SIGN_IN_ARG, keep_choice, last_sign_in, stop_keeping};
+pub use signin::{KEEP_ARG, SIGN_IN_ARG, is_per_window, keep_choice, last_sign_in, stop_keeping};
 
 use std::process::Command;
 use std::time::Duration;
@@ -40,6 +40,10 @@ use phimmoc_config::registry::{
 
 const TOGGLE: &str = r"Keyboard Layout\Toggle";
 const PRELOAD: &str = r"Keyboard Layout\Preload";
+const SUBSTITUTES: &str = r"Keyboard Layout\Substitutes";
+/// Bàn phím Tiếng Việt gốc của Windows: hàng số gõ ra "ăâê". Phím Mộc nằm trên bàn phím Mỹ.
+const PLAIN_VIETNAMESE: &str = "0000042a";
+const US: &str = "00000409";
 const LANGUAGES: &str = r"Control Panel\International\User Profile";
 /// Bàn phím mặc định của Tiếng Việt, do Windows ghi.
 const VIETNAMESE_DEFAULT: &str =
@@ -126,10 +130,44 @@ fn layout_or_tip(flags: u32) -> Result<()> {
             input.install(PCWSTR(HSTRING::from(layout).as_ptr()), 0);
         }
     }
-    input
-        .install(PCWSTR(id.as_ptr()), flags)
-        .then_some(())
-        .ok_or_else(|| "Windows không cập nhật được danh sách bàn phím.".into())
+    let prepared = flags != ILOT_UNINSTALL && needs_us_layout();
+    if prepared {
+        set_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE, US)?;
+    }
+    if input.install(PCWSTR(id.as_ptr()), flags) {
+        return Ok(());
+    }
+    if prepared {
+        delete_value(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE)?;
+    }
+    Err("Windows không cập nhật được danh sách bàn phím.".into())
+}
+
+/// Người dùng chưa có bàn phím Tiếng Việt nào, và Windows chưa ghi bàn phím nền cho Tiếng Việt.
+///
+/// Thêm Phím Mộc thì Windows tự ghi bàn phím Mỹ (kể cả ở máy dùng bàn phím Đức), nhưng Windows 10 có
+/// lúc nạp bàn phím Tiếng Việt gốc vào phiên trước khi ghi xong: tới khi đăng xuất, hàng số ra "ăâê".
+/// Ghi sẵn thì không còn lúc nào để nạp nhầm (đo trên Windows Server 2022: 10 trên 21 máy bị, ghi sẵn
+/// thì 0 trên 8).
+fn needs_us_layout() -> bool {
+    get_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE).is_none() && !loads_vietnamese()
+}
+
+/// Danh sách nạp khi đăng nhập có bàn phím Tiếng Việt, kể cả bộ gõ nằm trên bàn phím khác.
+fn loads_vietnamese() -> bool {
+    value_names(HKEY_CURRENT_USER, PRELOAD)
+        .iter()
+        .filter_map(|name| get_string(HKEY_CURRENT_USER, PRELOAD, name))
+        .any(|layout| layout.eq_ignore_ascii_case(PLAIN_VIETNAMESE))
+}
+
+/// Gỡ xong mà không còn bàn phím Tiếng Việt nào thì bàn phím nền cũng không để lại. Windows không tự xoá.
+fn forget_us_layout() -> Result<()> {
+    let ours = get_string(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE).as_deref() == Some(US);
+    if ours && !loads_vietnamese() {
+        return delete_value(HKEY_CURRENT_USER, SUBSTITUTES, PLAIN_VIETNAMESE);
+    }
+    Ok(())
 }
 
 /// Đặt Phím Mộc làm bàn phím mặc định của Tiếng Việt. Người từng dùng Tiếng Việt với bàn phím
@@ -262,19 +300,34 @@ pub fn disable() -> Result<()> {
         None => Ok(()),
     };
     reload_hotkeys();
-    // Còn bàn phím Tiếng Việt khác thì nó vẫn đứng đầu: trả lại bàn phím ban đầu.
-    let startup = match get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP) {
-        Some(old) if startup_layout().as_deref().is_some_and(is_vietnamese) => {
-            let language = old.get(4..).unwrap_or_default();
-            let id = HSTRING::from(format!("{language}:{old}"));
-            InputDll::load().map(|input| {
-                // Bàn phím cũ không còn thì để Windows tự chọn.
-                input.set_startup(PCWSTR(id.as_ptr()));
-            })
+    let startup = restore_startup();
+    let base = forget_us_layout();
+    tip.and(hotkey).and(startup).and(base)
+}
+
+/// Bỏ Phím Mộc thì Windows tự chọn bàn phím đứng đầu, có khi khác lúc chưa cài: trả lại như cũ.
+fn restore_startup() -> Result<()> {
+    let saved = get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP);
+    let starts_vietnamese = startup_layout().as_deref().is_some_and(is_vietnamese);
+    let id = match saved {
+        // Còn bàn phím Tiếng Việt khác thì nó đứng đầu, dù trước kia không phải nó.
+        Some(old) if starts_vietnamese => {
+            Some(format!("{}:{old}", old.get(4..).unwrap_or_default()))
         }
-        _ => Ok(()),
+        // Tiếng Việt vốn đứng đầu mà Windows lại đưa tiếng Anh lên.
+        None if !starts_vietnamese && prefers_vietnamese() => {
+            let language = format!("{LANGID_VIETNAMESE:04x}:");
+            current_layouts()
+                .into_iter()
+                .find(|id| id.to_ascii_lowercase().starts_with(&language))
+        }
+        _ => None,
     };
-    tip.and(hotkey).and(startup)
+    if let Some(id) = id {
+        // Bàn phím đó không còn thì để Windows tự chọn.
+        InputDll::load()?.set_startup(PCWSTR(HSTRING::from(id).as_ptr()));
+    }
+    Ok(())
 }
 
 /// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ

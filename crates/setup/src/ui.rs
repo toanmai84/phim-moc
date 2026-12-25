@@ -113,7 +113,6 @@ impl Page {
 }
 
 fn first_page(installed: Option<&str>) -> Page {
-    let details = "Không thêm chương trình chạy nền. Bộ cài sẽ:";
     let install = |title: String, note: &str| (GO_INSTALL, format!("{title}\n{note}"));
     let (body, first) = match installed {
         None => (
@@ -142,12 +141,13 @@ fn first_page(installed: Option<&str>) -> Page {
     Page {
         head: format!("Phím Mộc {VERSION}"),
         body,
-        more: format!(
-            "{details}\n\
+        more: String::from(
+            "Bộ cài sẽ:\n\
              • Chép bộ gõ (64-bit và 32-bit) vào Program Files\\PhimMoc và đăng ký với Windows.\n\
              • Thêm Phím Mộc vào ngôn ngữ Tiếng Việt, làm bàn phím mặc định của Tiếng Việt.\n\
              • Tắt phím nóng Ctrl+Shift đổi bàn phím của Windows, vì Phím Mộc dùng phím này để đổi V/E.\n\
-             • Thêm hai mục vào menu Start: cửa sổ cài đặt và ô gõ nhanh (Ctrl+Alt+G)."
+             • Chạy cùng Windows một chương trình nhỏ (khoảng 3 MB bộ nhớ) để nhớ bàn phím bạn đang chọn, VIE hay ENG, sau khi khoá màn hình hay khởi động lại. Nó không đọc chữ bạn gõ.\n\
+             • Thêm hai mục vào menu Start: cửa sổ cài đặt và ô gõ nhanh (Ctrl+Alt+G).",
         ),
         footer: ABOUT,
         links,

@@ -20,6 +20,13 @@ public class Kb {
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint p, ref int v, uint f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SetParameter(uint a, uint p, IntPtr v, uint f);
+  // "Mỗi cửa sổ một bàn phím" của Windows. Chỉ đổi trong phiên này, không ghi vào registry.
+  public static bool PerWindow {
+    get { int v = 0; SystemParametersInfoW(0x104E, 0, ref v, 0); return v != 0; }
+    set { SetParameter(0x104F, 0, (IntPtr)(value ? 1 : 0), 0); }
+  }
   // Bàn phím của cả phiên (luồng mới nhận gì) và của cửa sổ đang ở trước.
   public static string Now() {
     string r = ""; var t = new Thread(() => { IsGUIThread(true); r = GetKeyboardLayout(0).ToString("x8"); }); t.Start(); t.Join();
@@ -38,6 +45,7 @@ function Check([string]$name, $ok, $got) {
     if ($ok) { Write-Host "  đúng: $name" } else { Write-Host "  SAI : $name -> '$got'"; $script:failed++ }
 }
 function Saved { (Get-Item $key).GetValue('LastKeyboardDev') }
+function Logged { (Get-Item $key).GetValue('LastUnlockDev') }
 function Is-Eng { [Kb]::Now() -match '0409/.*0409$' }
 function Is-Vie { [Kb]::Now() -match '042a/.*042a$' }
 function Set-Eng([bool]$eng) { if ((Is-Eng) -ne $eng) { [Kb]::Switch() } }
@@ -45,12 +53,15 @@ function Tell([uint32]$msg) { [void][Kb]::PostMessageW([Kb]::FindWindowW('PhimMo
 function Stop-Keeper { Tell 0x10; $script:p.WaitForExit(3000) }
 function Start-Keeper([string]$how) { $script:p = Start-Process $path $how -PassThru }
 if ([Kb]::FindWindowW('PhimMocKeeperDev', $z) -ne $z) { Write-Host 'Lần thử trước còn chạy: thoát nó trước đã.'; exit 2 }
-$p = $null; $was = Is-Eng; $old = @{}
+$p = $null; $was = Is-Eng; $perWindow = [Kb]::PerWindow; $old = @{}
 foreach ($n in 'LastKeyboardDev', 'LastUnlockDev') { $old[$n] = (Get-Item $key).GetValue($n) }
 try {
+    [Kb]::PerWindow = $false
     Set-Eng $false; Remove-ItemProperty $key LastKeyboardDev -ErrorAction SilentlyContinue
     Start-Keeper '--keep-choice'; Start-Sleep 2
     Check 'lần đầu: ghi bàn phím đang dùng' ((Saved) -like '*042a') (Saved)
+    # Vừa cài xong đang ở VIE: đổi đi rồi đổi về, để ứng dụng mở sau đó gõ được ngay.
+    Check 'sau khi cài: chọn lại Phím Mộc' ((Logged) -match 'đi=true, về=true' -and (Is-Vie)) "$(Logged) $([Kb]::Now())"
     [Kb]::Switch(); $t = [Diagnostics.Stopwatch]::StartNew()
     while ((Saved) -notlike '*0409' -and $t.ElapsedMilliseconds -lt 2000) { Start-Sleep -Milliseconds 20 }
     Check "nhớ kịp trước khi khoá máy ngay: $($t.ElapsedMilliseconds + 400) ms" ($t.ElapsedMilliseconds -lt 600) $t.ElapsedMilliseconds
@@ -91,10 +102,25 @@ try {
     Start-Sleep -Milliseconds 2500; [Kb]::Switch(); Start-Sleep -Milliseconds 3500
     Check 'đổi sang ENG ngay sau mở khoá: không bị giành lại' (Is-Eng) ([Kb]::Now())
     [void](Stop-Keeper)
+
+    # Đang ở ENG mà cài đè thì để yên.
+    Start-Keeper '--keep-choice'; Start-Sleep 2
+    Check 'cài đè lúc đang ENG: vẫn ENG' ((Is-Eng) -and (Logged) -notmatch 'chọn lại') "$(Logged) $([Kb]::Now())"
+    [void](Stop-Keeper)
+
+    # Mỗi cửa sổ một bàn phím: phiên là VIE, cửa sổ này người dùng để ENG. Mở khoá thì không được đụng tới.
+    [Kb]::Switch(); Start-Sleep -Milliseconds 500; Set-ItemProperty $key LastKeyboardDev '0409042a'
+    [Kb]::PerWindow = $true; [Kb]::Switch()
+    Check 'mỗi cửa sổ một bàn phím: chỉ cửa sổ này đổi' ([Kb]::Now() -match '042a/.*0409$') ([Kb]::Now())
+    Start-Keeper '--sign-in'; Start-Sleep 3
+    Check 'mở khoá: để yên cửa sổ đang ENG' ([Kb]::Now() -match '042a/.*0409$') ([Kb]::Now())
+    Check 'và không ghi nhầm' ((Saved) -eq '0409042a') (Saved)
+    [void](Stop-Keeper); [Kb]::Switch()
 } catch {
     Write-Host "LỖI: $_"; $script:failed++
 } finally {
     if ($p -and -not $p.HasExited) { $p.Kill() }
+    [Kb]::PerWindow = $perWindow
     Set-Eng $was
     foreach ($n in $old.Keys) {
         if ($null -ne $old[$n]) { Set-ItemProperty $key $n $old[$n] } else { Remove-ItemProperty $key $n -ErrorAction SilentlyContinue }

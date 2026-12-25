@@ -521,9 +521,25 @@ fn end_composition_async(state: &Shared) {
         composition: ThreadBound::new(composition),
     }
     .into();
-    let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_ASYNCDONTCARE.0 | TF_ES_READWRITE.0);
     // Lỗi ở đây nghĩa là context đã bị huỷ; khi đó TSF tự dọn composition của nó.
-    let _ = unsafe { ctx.RequestEditSession(tid, &session, flags) };
+    let _ = edit_when_free(&ctx, tid, &session);
+}
+
+/// Sửa văn bản ngay nếu được, không thì khi ứng dụng rảnh. TSF làm các lần sửa theo đúng thứ tự.
+fn edit_when_free(ctx: &ITfContext, tid: u32, session: &ITfEditSession) -> Result<HRESULT> {
+    let request = |when: TF_CONTEXT_EDIT_CONTEXT_FLAGS| {
+        let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(when.0 | TF_ES_READWRITE.0);
+        unsafe { ctx.RequestEditSession(tid, session, flags) }
+    };
+    let asked = request(TF_ES_ASYNCDONTCARE);
+    if !is_busy(&asked) {
+        return asked;
+    }
+    // Đang ở giữa một lần sửa khác, Windows 11 tự xếp hàng, còn Windows 10 (và Server 2022) từ chối
+    // trừ khi xin hẳn là "làm sau".
+    let later = request(TF_ES_ASYNC);
+    trace!("không xếp hàng được {asked:?}, xin làm sau: {later:?}");
+    later
 }
 
 fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> KeyAction {
@@ -712,16 +728,13 @@ fn update(state: &Shared, ctx: &ITfContext, commit: bool) -> Result<()> {
         }),
     }
     .into();
-    let request = |when: TF_CONTEXT_EDIT_CONTEXT_FLAGS| {
-        let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(when.0 | TF_ES_READWRITE.0);
-        unsafe { ctx.RequestEditSession(tid, &session, flags) }
-    };
-    let mut asked = request(TF_ES_SYNC);
+    let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
+    let mut asked = unsafe { ctx.RequestEditSession(tid, &session, flags) };
     trace!("sửa văn bản: {asked:?}");
     if is_busy(&asked) {
         // Ứng dụng đang bận chèn phím trước (Notepad, khi gõ rất nhanh sau dấu cách): xếp hàng,
-        // không phải ô không cho sửa. TSF làm các lần sửa theo đúng thứ tự.
-        asked = request(TF_ES_ASYNCDONTCARE);
+        // không phải ô không cho sửa.
+        asked = edit_when_free(ctx, tid, &session);
         trace!("ứng dụng đang bận: xếp hàng {asked:?}");
     }
     asked?.ok()

@@ -1,5 +1,6 @@
-# Build bộ cài từ mã nguồn trên máy chủ của GitHub. SignPath chỉ ký file được build như thế này,
-# để ai cũng đối chiếu được file đã ký với mã nguồn. Bước ký thêm sau khi dự án được duyệt.
+# Build bộ cài từ mã nguồn trên máy chủ của GitHub, rồi cài thử trên Windows sạch. SignPath chỉ ký file
+# được build như thế này, để ai cũng đối chiếu được file đã ký với mã nguồn. Bước ký thêm sau khi dự án
+# được duyệt.
 name: build
 on:
   push:
@@ -9,13 +10,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: powershell
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: powershell
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,3 +35,66 @@ jobs:
           name: phimmoc-setup
           path: dist/phimmoc-setup.exe
           if-no-files-found: error
+      - name: Chương trình gõ thử cho bước cài thử
+        run: |
+          New-Item -ItemType Directory thu | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x64.exe
+          Copy-Item target\i686-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x86.exe
+          Copy-Item scripts\sandbox-inside.ps1, scripts\settings-ui.ps1, scripts\quick-ui.ps1 thu
+      - uses: actions/upload-artifact@v7
+        with:
+          name: thu
+          path: thu
+          if-no-files-found: error
+          retention-days: 3
+
+  # Cài, gõ phím thật, nâng cấp, gỡ, cài lại. windows-2022 cùng đời với Windows 10, windows-2025 cùng đời với
+  # Windows 11 24H2.
+  cai-thu:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: C:\phimmoc-in
+          merge-multiple: true
+      - name: Bản đang phát hành, để thử nâng cấp
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = gh release list --limit 1 --json tagName --jq '.[0].tagName'
+          if ($tag) { gh release download $tag --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe }
+          exit $LASTEXITCODE
+      - name: Cài, gõ, nâng cấp, gỡ
+        run: |
+          New-Item -ItemType Directory C:\phimmoc-out | Out-Null
+          & C:\phimmoc-in\sandbox-inside.ps1
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ket-qua-${{ matrix.os }}
+          path: C:\phimmoc-out
+          retention-days: 3
+
+  # Máy ARM chưa hỗ trợ: bộ cài phải từ chối và không để lại gì.
+  may-arm:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: phimmoc-setup
+          path: C:\phimmoc-in
+      - name: Bộ cài từ chối
+        run: |
+          $p = Start-Process C:\phimmoc-in\phimmoc-setup.exe '--install --silent' -PassThru -Wait
+          $left = @('C:\Program Files\PhimMoc', 'HKCU:\Software\PhimMoc', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc' | Where-Object { Test-Path $_ })
+          Write-Host "$([Environment]::OSVersion.Version) $env:PROCESSOR_ARCHITECTURE: mã thoát $($p.ExitCode), còn lại: $($left -join ', ')"
+          if ($p.ExitCode -ne 1 -or $left) { exit 1 }
