@@ -39,7 +39,7 @@ Phím Mộc không tự cập nhật. Muốn xem có bản mới không, bấm *
 
 Chạy không hỏi: `phimmoc-setup.exe --install --silent` hoặc `--uninstall --silent` (mã thoát 0 là xong); thêm `--keep-settings` khi gỡ để giữ cài đặt.
 
-Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Máy bật **Smart App Control** (Windows 11, trong *Windows Security → App & browser control*) thì không chỉ báo: Windows chặn luôn bộ cài, và nếu bật sau khi đã cài thì ứng dụng mở mới không nạp được bộ gõ. Trên máy đó hãy chờ bản có chữ ký. Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
+Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Máy bật **Smart App Control** (Windows 11, trong *Windows Security → App & browser control*) thì không chỉ báo: Windows chặn luôn bộ cài, và nếu bật sau khi đã cài thì ứng dụng mở mới không nạp được bộ gõ. Trên máy đó hiện chưa dùng được Phím Mộc. Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
 
 ## Cách dùng
 
@@ -71,15 +71,15 @@ Phím Mộc không gửi bất kỳ thông tin nào tới hệ thống nối m�
 
 ## Chính sách ký số (Code signing policy)
 
-Dự án đang xin tham gia chương trình ký số miễn phí cho phần mềm mã nguồn mở: *Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).* Trước khi được duyệt, bộ cài chưa có chữ ký do tổ chức cấp chứng chỉ xác nhận.
+Các bản phát hành hiện **chưa có chữ ký số** do tổ chức cấp chứng chỉ xác nhận. Khi có chứng chỉ, chỉ file build tự động từ mã nguồn trong kho này mới được ký, và mỗi bản đều do người duyệt xác nhận trước khi ký.
 
-*We are applying to SignPath Foundation for free code signing. Until the project is approved, releases are not signed with a trusted certificate. Only files built by GitHub Actions from this repository will be signed, and every release is approved manually.*
+Muốn kiểm file tải về có đúng là được build từ kho này không: so SHA-256 ghi ở trang phát hành, hoặc từ bản 1.0.1 chạy `gh attestation verify phimmoc-setup.exe -R toanmai84/phim-moc`.
+
+*Releases are not yet signed with a trusted certificate. Once we have one, only files built by GitHub Actions from this repository will be signed, and every release will be approved manually. Until then you can check a download against the SHA-256 on the releases page or, from 1.0.1 on, with the `gh attestation verify` command above.*
 
 - **Committers and reviewers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
 - **Approvers:** [Mai Mỹ Toàn](https://github.com/toanmai84)
 - **Privacy policy:** xem mục [Quyền riêng tư](#quyền-riêng-tư) ở trên.
-
-Chỉ ký file build tự động từ mã nguồn trong kho này; mỗi bản phát hành đều do người duyệt xác nhận trước khi ký.
 
 ## Cấu trúc
 

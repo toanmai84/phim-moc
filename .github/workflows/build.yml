@@ -1,6 +1,5 @@
-# Build bộ cài từ mã nguồn trên máy chủ của GitHub, rồi cài thử trên Windows sạch. SignPath chỉ ký file
-# được build như thế này, để ai cũng đối chiếu được file đã ký với mã nguồn. Bước ký thêm sau khi dự án
-# được duyệt.
+# Build bộ cài từ mã nguồn trên máy chủ của GitHub, rồi cài thử trên Windows sạch. File phát hành
+# luôn là file build ở đây, để ai cũng đối chiếu được nó với mã nguồn.
 name: build
 on:
   push:
