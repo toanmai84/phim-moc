@@ -78,6 +78,7 @@ const ID_PASSWORD: i32 = 113;
 const ID_BRACKET: i32 = 114;
 const ID_QUICK: i32 = 115;
 const ID_ESC: i32 = 116;
+const ID_USE_MACROS: i32 = 117;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -154,6 +155,7 @@ fn load_options(window: HWND) {
     allow_bracket(window);
     set_check(window, ID_QUICK, saved.quick_consonants());
     set_check(window, ID_ESC, saved.esc_undoes_marks());
+    set_check(window, ID_USE_MACROS, saved.use_macros());
     set_check(window, ID_PASSWORD, !saved.vietnamese_in_password());
     let (_, row) = config::toggle_setting(saved.toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
@@ -371,7 +373,7 @@ fn add_macro(window: HWND) {
             warn(
                 window,
                 &format!(
-                    "Chữ tắt chỉ gồm chữ cái, viết liền, tối đa {MAX_MACRO_NAME} chữ. Ví dụ: vn, ko, đc."
+                    "Chữ tắt phải viết liền, tối đa {MAX_MACRO_NAME} ký tự, không có dấu hai chấm ở giữa và không bắt đầu bằng dấu chấm phẩy. Ví dụ: ko, đc, g.h, ->."
                 ),
             );
             focus(window, ID_NAME);
@@ -462,6 +464,10 @@ fn command(window: HWND, id: i32, code: u32) {
         }
         ID_ESC => {
             let setting = config::esc_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
+        ID_USE_MACROS => {
+            let setting = config::use_macros_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
         ID_PASSWORD => {
@@ -751,11 +757,18 @@ fn build(b: &Builder) -> Result<()> {
         (16, 248, 448, 290),
     )?;
     b.add(
+        button,
+        "Dùng gõ tắt: th&ay chữ tắt khi bấm dấu cách, Enter hoặc dấu câu",
+        check,
+        ID_USE_MACROS,
+        (30, 265, 420, 21),
+    )?;
+    b.add(
         label,
-        "Gõ chữ tắt rồi bấm dấu cách, Enter hoặc dấu câu. Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
+        "Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
         0,
         -1,
-        (30, 268, 420, 36),
+        (30, 287, 420, 18),
     )?;
     b.list(
         "Bảng gõ tắt",

@@ -7,7 +7,7 @@
 //!   tiếng Anh ([`crate::icon`]).
 //! - Click trái: đổi chế độ, giống phím tắt.
 //! - Click phải: menu chọn kiểu gõ (Telex, Telex đơn giản, VNI), kiểu đặt dấu thanh
-//!   (oà / òa) và bật/tắt tiếng Việt.
+//!   (oà / òa), bật/tắt gõ tắt và bật/tắt tiếng Việt.
 
 use std::cell::Cell;
 
@@ -41,7 +41,8 @@ use phimmoc_engine::{InputMethod, ToneStyle};
 
 use crate::icon::make_icon;
 use crate::service::{
-    Shared, choose_input_method, choose_tone_style, input_method, toggle_mode, tone_style,
+    Shared, choose_input_method, choose_tone_style, choose_use_macros, input_method, toggle_mode,
+    tone_style, uses_macros,
 };
 use crate::thread::ThreadBound;
 use crate::trace::trace;
@@ -84,6 +85,9 @@ const MENU_VIETNAMESE: u32 = 10;
 /// Mã mục đặt dấu thanh kiểu cũ (bật/tắt).
 const MENU_OLD_TONE: u32 = 20;
 const OLD_TONE_TEXT: &str = "Đặt dấu kiểu cũ (òa, úy)";
+/// Mã mục bật/tắt gõ tắt.
+const MENU_USE_MACROS: u32 = 21;
+const USE_MACROS_TEXT: &str = "Dùng gõ tắt";
 /// Mã mục mở cửa sổ chuyển mã, cửa sổ cài đặt, cửa sổ giới thiệu; chỉ có khi chương trình cài đặt nằm cạnh DLL.
 const MENU_CONVERT: u32 = 31;
 const MENU_SETTINGS: u32 = 30;
@@ -232,6 +236,12 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
                 0
             };
             add(MENU_OLD_TONE, flags, OLD_TONE_TEXT)?;
+            let flags = if uses_macros(state) {
+                TF_LBMENUF_CHECKED
+            } else {
+                0
+            };
+            add(MENU_USE_MACROS, flags, USE_MACROS_TEXT)?;
             let flags = if english { 0 } else { TF_LBMENUF_CHECKED };
             let key = state.borrow().toggle_key;
             add(MENU_VIETNAMESE, flags, &vietnamese_text(key))?;
@@ -313,6 +323,8 @@ fn menu_command(state: &Shared, id: u32) {
             ToneStyle::Modern => ToneStyle::Old,
         };
         choose_tone_style(state, style);
+    } else if id == MENU_USE_MACROS {
+        choose_use_macros(state, !uses_macros(state));
     } else if let Some(&(_, method, _)) = METHODS.iter().find(|(i, _, _)| *i == id) {
         choose_input_method(state, method);
         notify(state);
@@ -408,6 +420,17 @@ fn popup_menu(state: &Shared, pt: POINT) -> Option<u32> {
             flags,
             MENU_OLD_TONE as usize,
             &HSTRING::from(OLD_TONE_TEXT),
+        );
+        let flags = if uses_macros(state) {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        let _ = AppendMenuW(
+            menu,
+            flags,
+            MENU_USE_MACROS as usize,
+            &HSTRING::from(USE_MACROS_TEXT),
         );
         let flags = if english {
             MF_STRING

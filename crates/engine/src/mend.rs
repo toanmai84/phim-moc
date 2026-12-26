@@ -1,5 +1,5 @@
 //! Sửa từ gõ lỡ tay khi đã gõ xong: thiếu dấu mũ ("vietj"), phím `w` tới sớm ("chwua"), thừa một phím
-//! thanh ("looxix", "hoxcj").
+//! thanh ("looxix", "hoxcj"), giữ Shift hơi lâu ("VIệt").
 //!
 //! Lúc đang gõ thì không đoán: phím còn thiếu có thể tới ngay sau. Chỉ sửa khi nguyên các phím không phải
 //! tiếng Việt, và chỉ có đúng một cách sửa cho ra âm tiết có thật.
@@ -20,7 +20,13 @@ const DRAWN_OUT: &[&str] = &["afa", "aja", "asa", "daja", "nhese", "quasa"];
 
 /// Các phím đáng lẽ phải gõ. `None`: từ không có lỗi, hoặc không chắc người dùng muốn chữ gì.
 pub(crate) fn mend(keys: &[char], options: &Options) -> Option<Vec<char>> {
-    if !options.spell_check || options.input_method == InputMethod::Vni {
+    if !options.spell_check {
+        return None;
+    }
+    if let Some(keys) = with_shift_released(keys, options) {
+        return Some(keys);
+    }
+    if options.input_method == InputMethod::Vni {
         return None;
     }
     // "Asa" viết hoa là tên.
@@ -43,6 +49,46 @@ pub(crate) fn mend(keys: &[char], options: &Options) -> Option<Vec<char>> {
         // Đang hiện nguyên phím, hoặc đã huỷ dấu.
         Err(_) => with_late_w(keys, options).or_else(|| without_extra_tone(keys, options)),
     }
+}
+
+/// "VIệt", "THanh" → Việt, Thanh: nhả Shift chậm một nhịp. Chữ không dấu thì phải mở đầu bằng phụ âm hai
+/// chữ hoặc đủ dài: "MAc", "IOn" có thể là ký hiệu.
+fn with_shift_released(keys: &[char], options: &Options) -> Option<Vec<char>> {
+    let capitals = keys.iter().take_while(|k| !k.is_ascii_lowercase()).count();
+    if !(2..=4).contains(&capitals) || !keys[0].is_ascii_uppercase() || keys.len() == capitals {
+        return None;
+    }
+    let shown = compose::transform(keys, options);
+    let mut chars = shown.chars();
+    let (first, second) = (chars.next()?, chars.next()?);
+    let rest = chars.as_str();
+    if !first.is_uppercase()
+        || !second.is_uppercase()
+        || rest.is_empty()
+        || !rest.chars().all(char::is_lowercase)
+    {
+        return None;
+    }
+    let digraph = matches!(
+        (first, second),
+        ('T' | 'N' | 'C' | 'K' | 'P' | 'G', 'H') | ('T', 'R') | ('N', 'G')
+    );
+    if shown.is_ascii() && !digraph && shown.len() < 4 {
+        return None;
+    }
+    let wanted: String = [first]
+        .into_iter()
+        .chain(second.to_lowercase())
+        .chain(rest.chars())
+        .collect();
+    (1..capitals).find_map(|at| {
+        let mut fixed = keys.to_vec();
+        for key in &mut fixed[at..capitals] {
+            key.make_ascii_lowercase();
+        }
+        (compose::transform(&fixed, options) == wanted && is_attested(&fixed, options))
+            .then_some(fixed)
+    })
 }
 
 /// Đủ phím để sửa không: phần lớn các từ dừng ngay ở đây, khỏi phải ghép lại từ các phím.
@@ -210,6 +256,28 @@ mod tests {
     }
 
     #[test]
+    fn shift_held_a_little_too_long_is_understood() {
+        check(&[
+            ("VIeetj", "Việt"),
+            ("THanh", "Thanh"),
+            ("NGuyeenx", "Nguyễn"),
+            ("DDIeemr", "Điểm"),
+            ("TUWowngf", "Tường"),
+            ("HOangf,", "Hoàng,"),
+            // Viết hoa có ý, tên riêng, ký hiệu.
+            ("VIEETJ", "VIỆT"),
+            ("GHz MAc IOn", "GHz MAc IOn"),
+            ("MErcury THeou", "MErcury THeou"),
+            ("DTs PCs", "DTs PCs"),
+        ]);
+        let vni = Options {
+            input_method: InputMethod::Vni,
+            ..Options::default()
+        };
+        assert_eq!(typed("VIe65t D9Ie6m3 A4", &vni), "Việt Điểm A4");
+    }
+
+    #[test]
     fn a_word_with_two_readings_is_left_alone() {
         for word in ["muons", "cuocj", "truongf", "luongs"] {
             assert_eq!(typed(word, &Options::default()), word);
@@ -305,6 +373,18 @@ mod tests {
             engine.read_before("cho ", false, Some(last));
             "Hues".chars().for_each(|c| drop(engine.push_key(c)));
             assert_eq!(engine.restored(Some(' ')).as_deref(), Some(expected));
+        }
+        for (method, keys) in [(InputMethod::Telex, "VIeetj"), (InputMethod::Vni, "VIe65t")] {
+            let mut engine = Engine::new(Options {
+                input_method: method,
+                ..Options::default()
+            });
+            for (last, expected) in [("cho", Some("Việt")), (keys, None)] {
+                engine.reset();
+                engine.read_before("cho ", false, Some(last));
+                keys.chars().for_each(|c| drop(engine.push_key(c)));
+                assert_eq!(engine.restored(Some(' ')).as_deref(), expected, "{keys}");
+            }
         }
     }
 

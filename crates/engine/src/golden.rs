@@ -373,17 +373,17 @@ fn finished_syllables_stay_vietnamese() {
     // là không ai cần gõ nó.
     assert_eq!(
         changed.join(", "),
-        "aux ãu, aws ắ, boar boả, boast boát, boats boát, boom bôm, booms bốm, born bỏn, bosch \
+        "a4 ã, aux ãu, aws ắ, boar boả, boast boát, boats boát, boom bôm, booms bốm, born bỏn, bosch \
          bóch, buys buý, cheer chể, coast coát, coats coát, deem dêm, des dé, dir dỉ, disc díc, \
-         dist dít, does doé, doesn doén, doom dôm, door dổ, down dơn, ex ẽ, gangs gáng, gems gém, \
+         dist dít, does doé, doesn doén, doom dôm, door dổ, down dơn, e3 ẻ, e4 ẽ, ex ẽ, gangs gáng, gems gém, \
          germ gẻm, ghost ghót, gist gít, goats goát, goes goé, gums gúm, guns gún, guys guý, harm \
-         hảm, hex hẽ, hoax hoã, imf ìm, ips íp, isn ín, isp íp, kings kíng, liar lỉa, maps máp, \
-         moons mốn, nginx ngĩn, noir nỏi, norm nỏm, nuns nún, oar oả, pair pải, past pát, pawn \
+         hảm, hex hẽ, hoax hoã, i4 ĩ, imf ìm, ips íp, isn ín, isp íp, kings kíng, liar lỉa, maps máp, \
+         moons mốn, nginx ngĩn, noir nỏi, norm nỏm, nuns nún, o3 ỏ, o4 õ, oar oả, pair pải, past pát, pawn \
          păn, pawns pắn, pax pã, pays páy, peer pể, pens pén, per pẻ, perm pẻm, pest pét, pets \
          pét, poems poém, poets poét, poor pổ, pops póp, porn pỏn, pos pó, post pót, pots pót, \
          puns pún, pups púp, puts pút, queer quể, rings ríng, risc ríc, roar roả, roast roát, \
          seems sếm, sees sế, sims sím, sings síng, soaps soáp, soon sôn, sys sý, teens tến, term \
          tẻm, test tét, things thíng, tongs tóng, tons tón, torn tỏn, town tơn, trees trế, trips \
-         tríp, troops trốp, ux ũ"
+         tríp, troops trốp, u4 ũ, ux ũ"
     );
 }

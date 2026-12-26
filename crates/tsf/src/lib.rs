@@ -6,6 +6,7 @@
 
 #![allow(non_snake_case)]
 
+mod click;
 mod icon;
 mod langbar;
 mod launch;

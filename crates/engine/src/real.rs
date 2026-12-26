@@ -165,6 +165,38 @@ pub(crate) fn is_attested(word: &Word) -> bool {
     tones(word).is_some_and(|t| t & 1 << word.tone as u8 != 0)
 }
 
+/// Thêm mũ, móc, trăng vào các chữ này thì có ra được âm tiết có thật mang thanh này không.
+pub(crate) fn is_real_with_marks(keys: &[char], tone: Tone) -> bool {
+    let mut words = vec![Vec::new()];
+    for &key in keys {
+        let letter = Letter::from_key(key);
+        let marks: &[Mark] = match letter.base {
+            'a' => &[Mark::None, Mark::Hat, Mark::Breve],
+            'e' => &[Mark::None, Mark::Hat],
+            'o' => &[Mark::None, Mark::Hat, Mark::Horn],
+            'u' => &[Mark::None, Mark::Horn],
+            _ => &[Mark::None],
+        };
+        words = words
+            .iter()
+            .flat_map(|word: &Vec<Letter>| {
+                marks.iter().map(|&mark| {
+                    let mut word = word.clone();
+                    word.push(Letter { mark, ..letter });
+                    word
+                })
+            })
+            .take(MAX_VARIANTS)
+            .collect();
+    }
+    words
+        .into_iter()
+        .any(|letters| is_attested(&Word { letters, tone }))
+}
+
+/// Một âm tiết có nhiều nhất ba nguyên âm.
+const MAX_VARIANTS: usize = 27;
+
 /// Có chữ nào mang vần này không, với phụ âm đầu nào cũng được: "iet", "uan", "enh" thì không.
 pub(crate) fn has_rime(word: &Word) -> bool {
     let mut letters = word.letters.clone();

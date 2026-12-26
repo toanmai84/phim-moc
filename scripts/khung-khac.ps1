@@ -184,7 +184,7 @@ function Open-Kind([string]$kind) {
     $program, $line = switch -Wildcard ($kind) {
         'swing-*' { $Java, "`"$tmp\O.java`"" }
         'gtk*' { $Gtk, "-B `"$tmp\o.py`"" }
-        'writer-*' { $(if (Test-Path $office) { $office }), "-B `"$tmp\w.py`"" }
+        'writer-*' { $(if (Test-Path $office) { $office } else { $null }), "-B `"$tmp\w.py`"" }
         default { $Python, "-B `"$tmp\o.py`"" }
     }
     if (-not $program) { return 'chưa chỉ chương trình chạy nó' }

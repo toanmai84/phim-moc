@@ -32,7 +32,7 @@ mod syllable;
 pub use charset::{Charset, convert_charset, detect_charset};
 pub use letters::{LetterStyle, restyle};
 pub use macros::{
-    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ends_macro, fill_time, glues_word,
+    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, Symbols, ends_macro, fill_time, glues_word,
     is_function_name,
 };
 pub use sentence::Earlier;
@@ -129,6 +129,10 @@ pub struct Engine {
     literal: bool,
     /// Từ sắp gõ dính liền một chữ số: "w" mở đầu là đơn vị watt ("65w"), không phải "ư".
     after_digit: bool,
+    /// Ngay trước từ đang gõ là một từ viết thường và một dấu cách.
+    after_small: bool,
+    /// Đang kể tên các chữ cái ("á, à, ả, ã", "chữ ẹ", "dấu ngã: ã").
+    after_letter: bool,
     /// Các từ đứng trước trong câu, để nhận ra câu tiếng Anh.
     sentence: sentence::Sentence,
 }
@@ -206,6 +210,10 @@ impl Engine {
         };
         if !self.accepts_key(key) {
             let restored = self.restored(Some(key));
+            if !self.keys.is_empty() {
+                self.after_letter = is_letter(restored.as_deref().unwrap_or(&self.shown));
+            }
+            self.after_letter &= separates_letters(key);
             let earlier = self.end_word_as(key, restored.as_deref());
             let edit = if let Some(first) = earlier {
                 let word = restored.as_deref().unwrap_or(&self.shown);
@@ -218,6 +226,7 @@ impl Engine {
             } else {
                 literal
             };
+            self.after_small = key == ' ' && is_small(&self.shown);
             self.reset();
             self.after_digit = key.is_ascii_digit();
             return edit;
@@ -296,7 +305,9 @@ impl Engine {
         if self.literal {
             return None;
         }
-        let english = self.knows_english() && self.sentence.wants_raw(&self.keys);
+        let english = self.knows_english()
+            && (self.sentence.wants_raw(&self.keys) || self.sentence.is_initial(&self.keys, next))
+            || self.is_vni_code();
         // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
         let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
         // Xoá từ đã được sửa rồi gõ lại y như vậy: người dùng muốn đúng các phím đó.
@@ -313,12 +324,31 @@ impl Engine {
         })
     }
 
+    /// Kiểu VNI: chữ số là của một mã ("A4", "lớp A2"), không phải phím dấu.
+    fn is_vni_code(&self) -> bool {
+        self.options.spell_check
+            && !self.after_letter
+            && (compose::is_sheet_size(&self.keys, &self.options)
+                || self.after_small && compose::is_label(&self.keys, &self.options))
+    }
+
     /// Chữ đứng trước từ đang gõ, để nhận ra câu tiếng Anh. `cut`: chữ bị cắt ngang ở đầu.
     /// `keys`: phím gốc của từ ngay trước, nếu còn nhớ.
     pub fn read_before(&mut self, text: &str, cut: bool, keys: Option<&str>) {
         self.forget_sentence();
+        self.after_small = text
+            .strip_suffix([' ', '\u{a0}'])
+            .and_then(|text| text.rsplit(|c: char| !c.is_alphabetic()).next())
+            .is_some_and(is_small);
+        self.after_letter = text
+            .trim_end_matches(separates_letters)
+            .rsplit(|c: char| !c.is_alphabetic())
+            .next()
+            .is_some_and(is_letter);
         if self.knows_english() {
             self.sentence.read(text, cut, keys, &self.options);
+        } else {
+            self.sentence.notice_deleted(text, keys, &self.options);
         }
     }
 
@@ -441,6 +471,24 @@ impl Engine {
         self.shown = next;
         edit
     }
+}
+
+/// Một từ viết thường cả.
+fn is_small(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(char::is_lowercase)
+}
+
+/// Một nguyên âm có dấu đứng riêng ("ả"), hoặc từ đi trước một chữ cái ("chữ", "dấu ngã").
+fn is_letter(word: &str) -> bool {
+    let mut chars = word.chars();
+    let alone = chars.next().is_some_and(|c| !c.is_ascii()) && chars.next().is_none();
+    let word = word.to_lowercase();
+    alone || ["chữ", "vần", "âm", "dấu", "ngã", "hỏi"].contains(&word.as_str())
+}
+
+/// Dấu câu đứng giữa các chữ cái đang được kể tên.
+fn separates_letters(c: char) -> bool {
+    matches!(c, ' ' | '\u{a0}' | ',' | ';' | ':' | '/' | '-' | '(' | '"')
 }
 
 /// Gõ cả một chuỗi qua engine và trả về văn bản thu được.
@@ -999,6 +1047,33 @@ mod tests {
         check(
             InputMethod::SimpleTelex,
             &[("w", "w"), ("tw", "tw"), ("uw", "ư"), ("muaw", "mưa")],
+        );
+    }
+
+    /// Kiểu VNI: mã giấy, mã đường bay, đời máy… có chữ số ngay sau nguyên âm mà không phải bỏ dấu.
+    #[test]
+    fn vni_codes_keep_their_digits() {
+        check(
+            InputMethod::Vni,
+            &[
+                ("giay61 A4 ", "giấy A4 "),
+                ("kho63 a4, o4 ", "khổ a4, o4 "),
+                ("U23 U17 A380 E10 ip15 ", "U23 U17 A380 E10 ip15 "),
+                ("khi1 CO2 ", "khí CO2 "),
+                ("lop71 A2 ", "lớp A2 "),
+                ("chip I5 ", "chip I5 "),
+                // Các phím ấy khi đúng là bỏ dấu.
+                ("SO2 HUYET61 ", "SÒ HUYẾT "),
+                ("chau6 A1 ", "châu Á "),
+                ("nuoc71 Y1 ", "nước Ý "),
+                ("duong1279 ", "đường "),
+                ("tieng126 ", "tiềng "),
+                ("a1 e2 o1 u2 ", "á è ó ù "),
+                ("a1, a2, a3, a4, a5 ", "á, à, ả, ã, ạ "),
+                ("O1/O2/O3/O4/O5 ", "Ó/Ò/Ỏ/Õ/Ọ "),
+                ("chu74 e4 va2 chu74 E5 ", "chữ ẽ và chữ Ẹ "),
+                ("da61u nga4: u4 ", "dấu ngã: ũ "),
+            ],
         );
     }
 

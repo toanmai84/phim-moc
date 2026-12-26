@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::{Options, convert};
+
 /// Số ký tự tối đa của chữ tắt.
 pub const MAX_MACRO_NAME: usize = 16;
 /// Số ký tự tối đa của nội dung.
@@ -10,7 +12,7 @@ pub const MAX_MACRO_TEXT: usize = 500;
 /// Lý do không nhận một mục gõ tắt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacroError {
-    /// Chữ tắt rỗng, quá dài hoặc có ký tự không phải chữ cái.
+    /// Chữ tắt rỗng, quá dài, có khoảng trắng, hoặc có `:` `;` ở chỗ làm hỏng file xuất ra.
     Name,
     /// Nội dung rỗng, quá dài hoặc có ký tự điều khiển (xuống dòng…).
     Text,
@@ -25,7 +27,10 @@ impl Macros {
     pub fn insert(&mut self, name: &str, text: &str) -> Result<String, MacroError> {
         let name = name.trim().to_lowercase();
         let count = name.chars().count();
-        if count == 0 || count > MAX_MACRO_NAME || !name.chars().all(char::is_alphabetic) {
+        // Trong file, `;` đầu dòng là ghi chú và `:` ngăn chữ tắt với nội dung; ":)" thì vẫn đọc lại được.
+        let written = !name.starts_with(';') && !name.chars().skip(1).any(|c| c == ':');
+        let plain = |c: char| !c.is_whitespace() && !c.is_control();
+        if count == 0 || count > MAX_MACRO_NAME || !written || !name.chars().all(plain) {
             return Err(MacroError::Name);
         }
         let text = text.trim();
@@ -64,9 +69,11 @@ impl Macros {
             if line.is_empty() || line.starts_with(';') {
                 continue;
             }
-            let added = line
-                .split_once(':')
-                .is_some_and(|(name, text)| table.insert(name, text).is_ok());
+            let first = line.chars().next().map_or(0, char::len_utf8);
+            let added = line[first..].find(':').is_some_and(|at| {
+                let (name, text) = line.split_at(first + at);
+                table.insert(name, &text[1..]).is_ok()
+            });
             refused += usize::from(!added);
         }
         (table, refused)
@@ -82,6 +89,19 @@ impl Macros {
         out
     }
 
+    /// Các chữ tắt có dấu câu hay chữ số, kèm chữ hiện ra khi gõ chúng bằng kiểu gõ này.
+    pub fn symbols(&self, options: &Options) -> Symbols {
+        let symbols = self
+            .iter()
+            .filter(|(name, _)| !name.chars().all(char::is_alphabetic))
+            .map(|(name, text)| Symbol {
+                name: name.to_owned(),
+                shown: convert(name, options).to_lowercase(),
+                text: text.to_owned(),
+            });
+        Symbols(symbols.collect())
+    }
+
     /// Nội dung thay cho từ vừa gõ. So với chữ đang hiện trước ("đc"), rồi tới các phím đã
     /// gõ ("ddc", hay "os" dù màn hình hiện "ó"). Kiểu hoa thường đi theo cách gõ:
     /// `ko` → không, `Ko` → Không, `KO` → KHÔNG.
@@ -91,6 +111,90 @@ impl Macros {
             Some(match_case(typed, text))
         })
     }
+}
+
+/// Chữ tắt có dấu câu hay chữ số: "g.h", "h2o", "->".
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Symbol {
+    name: String,
+    /// "l.as" hiện ra là "l.á".
+    shown: String,
+    text: String,
+}
+
+/// Các chữ tắt không gói gọn trong một từ, nên phải tìm trong chữ đứng trước con trỏ.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Symbols(Vec<Symbol>);
+
+impl Symbols {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Có chữ tắt nào tận cùng bằng dấu câu hay chữ số: gõ xong nó thì không còn từ nào đang gõ dở.
+    pub fn end_in_symbol(&self) -> bool {
+        self.0
+            .iter()
+            .any(|s| !s.name.ends_with(char::is_alphabetic))
+    }
+
+    /// Chữ tắt dài nhất nằm ở cuối `before`, và nội dung thay cho nó. `next`: ký tự của phím kết thúc,
+    /// `None` là Enter.
+    pub fn expand(&self, before: &str, next: Option<char>) -> Option<(String, String)> {
+        let symbol = self
+            .0
+            .iter()
+            .filter(|s| s.ends(before))
+            .max_by_key(|s| s.name.chars().count())?;
+        // Vừa thay xong mà ứng dụng hỏi lại cùng một phím: "1)" → "(1)" thì cũng tận cùng bằng "1)".
+        if before.ends_with(&symbol.text) {
+            return None;
+        }
+        // "chờ...." là gõ kéo dài, không phải "..." rồi dấu chấm hết câu.
+        if next.is_some_and(|c| !c.is_alphanumeric() && symbol.name.ends_with(c)) {
+            return None;
+        }
+        // Đang gõ dở một chữ tắt khác dài hơn: ".." rồi "...".
+        let longer = |c: char| {
+            let more = format!("{}{c}", symbol.name);
+            self.0.iter().any(|s| s.name.starts_with(&more))
+        };
+        if next.is_some_and(longer) {
+            return None;
+        }
+        let typed = last_chars(before, symbol.name.chars().count());
+        Some((typed.to_owned(), match_case(typed, &symbol.text)))
+    }
+}
+
+impl Symbol {
+    fn ends(&self, before: &str) -> bool {
+        // Bảng có thể dài hàng nghìn mục: nhìn ký tự cuối trước đã.
+        let Some(last) = before.chars().next_back() else {
+            return false;
+        };
+        let same = |c: char| c == last || c.to_lowercase().eq(last.to_lowercase());
+        if !self.name.ends_with(same) && !self.shown.ends_with(same) {
+            return false;
+        }
+        let typed = last_chars(before, self.name.chars().count());
+        let lower = typed.to_lowercase();
+        if lower != self.name && lower != self.shown {
+            return false;
+        }
+        let ahead = before[..before.len() - typed.len()].chars().next_back();
+        match self.name.chars().next() {
+            Some(first) if first.is_alphanumeric() => !ahead.is_some_and(glues_word),
+            // "xong->" thì được, "-->" thì là chuỗi khác.
+            first => ahead != first,
+        }
+    }
+}
+
+/// Nhiều nhất `count` ký tự cuối của `text`.
+fn last_chars(text: &str, count: usize) -> &str {
+    let start = text.char_indices().rev().take(count).last();
+    &text[start.map_or(text.len(), |(at, _)| at)..]
 }
 
 /// Thay `{ngày}`, `{giờ}` trong nội dung gõ tắt bằng ngày giờ lúc gõ. `now`: (năm, tháng, ngày, giờ,
@@ -119,7 +223,7 @@ pub fn fill_time(text: &str, now: impl FnOnce() -> [u16; 5]) -> String {
 }
 
 fn match_case(typed: &str, text: &str) -> String {
-    let mut chars = typed.chars();
+    let mut chars = typed.chars().filter(|c| c.is_alphabetic());
     let first_upper = chars.next().is_some_and(char::is_uppercase);
     let mut rest = chars.peekable();
     if !first_upper {
@@ -255,6 +359,55 @@ mod tests {
     }
 
     #[test]
+    fn names_with_symbols_are_found_before_the_caret() {
+        let mut m = Macros::default();
+        for (name, text) in [
+            ("g.h", "GitHub"),
+            ("h2o", "nước"),
+            ("->", "→"),
+            ("..", "‥"),
+            ("...", "…"),
+            ("l.as", "lát"),
+            ("t7", "thứ Bảy"),
+            ("ko", "không"),
+        ] {
+            assert!(m.insert(name, text).is_ok(), "{name}");
+        }
+        let symbols = m.symbols(&Options::default());
+        assert!(symbols.end_in_symbol());
+        let expand = |before: &str, next| {
+            let (typed, text) = symbols.expand(before, next)?;
+            let kept = before.strip_suffix(typed.as_str())?;
+            Some(format!("{kept}{text}"))
+        };
+        for (before, after) in [
+            ("g.h", Some("GitHub")),
+            ("xem g.h", Some("xem GitHub")),
+            ("(H2o", Some("(Nước")),
+            ("H2O", Some("NƯỚC")),
+            ("a ->", Some("a →")),
+            ("a->", Some("a→")),
+            ("l.á", Some("lát")),
+            ("T7", Some("Thứ Bảy")),
+            ("chờ...", Some("chờ…")),
+            // Một phần của chuỗi khác.
+            ("ag.h", None),
+            ("x.g.h", None),
+            ("ch2o", None),
+            ("-->", None),
+            ("ko", None),
+            ("", None),
+        ] {
+            assert_eq!(expand(before, Some(' ')).as_deref(), after, "{before}");
+        }
+        assert_eq!(expand("chờ..", Some('.')), None);
+        assert_eq!(expand("chờ..", None).as_deref(), Some("chờ‥"));
+        assert_eq!(expand("chờ...", Some('.')), None);
+        assert_eq!(expand("a → →", Some(' ')), None);
+        assert!(Macros::default().symbols(&Options::default()).is_empty());
+    }
+
+    #[test]
     fn single_upper_letter_only_capitalizes() {
         let mut m = Macros::default();
         assert!(m.insert("k", "không").is_ok());
@@ -264,7 +417,7 @@ mod tests {
     #[test]
     fn bad_entries_are_refused() {
         let mut m = Macros::default();
-        for name in ["", " ", "a b", "a1", "a.b", &"a".repeat(17)] {
+        for name in ["", " ", "a b", "a:b", ";)", &"a".repeat(17)] {
             assert_eq!(m.insert(name, "x"), Err(MacroError::Name), "{name}");
         }
         for text in ["", "  ", "a\nb", &"a".repeat(501)] {
@@ -279,13 +432,20 @@ mod tests {
     fn file_round_trips_and_counts_bad_lines() {
         let m = table();
         assert_eq!(Macros::from_lines(&m.to_lines()), (m, 0));
-        let file = "\u{feff};ghi chú\r\n\r\nVN: Việt Nam \nko:cũ\nko:không\ntg:12:30\n1a:số\nthiếu hai chấm\nx:\n";
+        let file = "\u{feff};ghi chú\r\n\r\nVN: Việt Nam \nko:cũ\nko:không\ntg:12:30\n1a:số\n:):vui\nthiếu hai chấm\nx:\n";
         let (m, refused) = Macros::from_lines(file);
-        assert_eq!(refused, 3);
+        assert_eq!(refused, 2);
         assert_eq!(
             m.iter().collect::<Vec<_>>(),
-            [("ko", "không"), ("tg", "12:30"), ("vn", "Việt Nam")]
+            [
+                ("1a", "số"),
+                (":)", "vui"),
+                ("ko", "không"),
+                ("tg", "12:30"),
+                ("vn", "Việt Nam")
+            ]
         );
+        assert_eq!(Macros::from_lines(&m.to_lines()), (m.clone(), 0));
         assert_eq!(m.get("ko"), Some("không"));
         assert_eq!(m.get("KO"), None);
     }

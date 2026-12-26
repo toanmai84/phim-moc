@@ -115,11 +115,11 @@ $page = @'
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
 <input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy">
-<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
+<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
 const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[];
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),phim:keys.join('')})};
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),phim:keys.join('')})};
 setInterval(show,50);
 const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
 // Trang tự sửa chữ sau mỗi phím, kể cả lúc đang ghép: ép viết hoa, chỉ nhận số, tự điền tiếp phần còn lại.
@@ -128,6 +128,8 @@ $('so').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g
 $('goiy').addEventListener('input',e=>{const b=e.target,n=b.value.length,g='việt nam';if(/^insert/.test(e.inputType)&&n&&g.startsWith(b.value)){b.value=g;b.setSelectionRange(n,g.length)}});
 // Khung chat: Enter gửi tin, nhưng Enter lúc đang ghép chữ thì thuộc về bộ gõ (cách Teams, Messenger… làm).
 for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
+// Khung chat dựng lại ô nhập sau mỗi lần gửi: ô cũ biến mất, ô mới nhận con trỏ ngay.
+const renew=b=>b.addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();sent.push(b.value.trim());const n=b.cloneNode();n.value='';b.blur();b.replaceWith(n);renew(n);n.focus()});renew($('moi'));
 // Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
 addEventListener('keydown',e=>{if(document.activeElement==document.body)keys.push(e.keyCode==229?'?':e.key)});
 addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
@@ -150,9 +152,11 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'),
         @('bam', 'Vieejt', 'text', 'Việt'),
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
+        @('moi', 'xin chaof⏎Vieejt⏎ok⏎', 'moi', 'xin chào|Việt|ok'), @('moi', 'This works⏎this nghieemj⏎dduwowngf⏎', 'moi', 'This works|thí nghiệm|đường'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em', 'ce', 'with this list of tests, bên em'),
         @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. This sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
+        @('ec', 'anh nois this is most of his work, vieejt ', 'ec', 'anh nói this is most of his work, việt '), @('ce', 'anh nois this is most of his work, vieejt', 'ce', 'anh nói this is most of his work, việt'),
         @('text', "There's a way. how to do ", 'text', "There's a way. how to do abc"), @('chat', 'This works⏎this nghieemj⏎', 'chat', 'This works|thí nghiệm'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {

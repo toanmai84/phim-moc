@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use phimmoc_config as config;
-use phimmoc_engine::Macros;
+use phimmoc_engine::{MAX_MACRO_NAME, Macros};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
@@ -132,7 +132,7 @@ pub(crate) fn import(window: HWND) {
     let mut report = format!("Đã thêm {added} mục, thay {changed} mục.");
     if refused > 0 {
         report += &format!(
-            "\n\nBỏ qua {refused} dòng không dùng được: chữ tắt chỉ gồm chữ cái, viết liền."
+            "\n\nBỏ qua {refused} dòng không dùng được: chữ tắt phải viết liền, không quá {MAX_MACRO_NAME} ký tự."
         );
     }
     say(window, &report, MB_ICONINFORMATION);

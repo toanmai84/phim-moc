@@ -75,7 +75,9 @@ use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
     TF_ES_READWRITE, TF_ES_SYNC, TF_SELECTION, TF_SELECTIONSTYLE,
 };
-use windows::Win32::UI::TextServices::{ITfMenu, ITfMenu_Impl, TF_LBMENUF_RADIOCHECKED};
+use windows::Win32::UI::TextServices::{
+    ITfMenu, ITfMenu_Impl, TF_LBMENUF_CHECKED, TF_LBMENUF_RADIOCHECKED,
+};
 use windows::Win32::UI::TextServices::{
     TF_LANGBARITEMINFO, TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_ON_KEYUP, TF_MOD_SHIFT, TF_PRESERVEDKEY,
     TF_PROFILETYPE_KEYBOARDLAYOUT,
@@ -95,9 +97,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, FindWindowW, GA_ROOT, GetAncestor, GetForegroundWindow, GetSystemMetrics,
-    GetWindowThreadProcessId, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow,
-    SetProcessDPIAware, WindowFromPoint,
+    DestroyIcon, FindWindowW, GA_ROOT, GW_CHILD, GetAncestor, GetForegroundWindow,
+    GetSystemMetrics, GetWindow, GetWindowRect, GetWindowThreadProcessId, SM_CXSCREEN, SM_CYSCREEN,
+    SW_SHOW, SetForegroundWindow, SetProcessDPIAware, WindowFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ES_AUTOHSCROLL, ES_PASSWORD};
 use windows::core::GUID;
@@ -1328,6 +1330,21 @@ fn run_trust_test_case(host: &mut Host, report: &mut Report) {
         "Việt Nam",
         &host.text(0),
     );
+    // Vặn âm lượng, chuyển bài, Num Lock, phím Fn của laptop giữa một từ: gõ tiếp từ đó.
+    for trust in [true, false] {
+        host.trust_test.set(trust);
+        host.reset();
+        for (c, vk) in "vieejt".chars().zip([0xAD, 0xAF, 0xB0, 0xB3, 0x90, 0xFF]) {
+            host.press(Key::Char(c));
+            tap(host, vk, &[]);
+        }
+        report.check(
+            "phím âm lượng giữa từ",
+            &keys_of("vieejt"),
+            "việt",
+            &host.text(0),
+        );
+    }
     host.trust_test.set(false);
     host.reset();
 }
@@ -1561,6 +1578,13 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
         ("os", "hệ điều hành"),
         ("nay", "ngày {ngày}"),
         ("mix", "mix"),
+        // Có dấu câu hay chữ số: không nằm gọn trong một từ.
+        ("g.h", "GitHub"),
+        ("->", "→"),
+        ("t7", "thứ Bảy"),
+        ("h2o", "nước"),
+        ("...", "…"),
+        ("1)", "(1)"),
     ];
     for (name, text) in entries {
         let saved = phimmoc_config::save_macro(name, text);
@@ -1587,6 +1611,17 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
             ("vna Vieejt vn2", "vna Việt vn2"),
             ("mix nayf ", "mix này "),
             ("vn\r", "Việt Nam\r"),
+            ("g.h ", "GitHub "),
+            ("Laays g.h, G.H.", "Lấy GitHub, GITHUB."),
+            ("a -> b->\r", "a → b→\r"),
+            ("T7 naof?", "Thứ Bảy nào?"),
+            ("uoongs h2o nhes ", "uống nước nhé "),
+            ("H2O. xong", "NƯỚC. xong"),
+            ("chowf... ddi", "chờ… đi"),
+            ("1) mootj ", "(1) một "),
+            // Một phần của chuỗi khác, hay gõ kéo dài.
+            ("ag.h ch2o --> ", "ag.h ch2o --> "),
+            ("chowf.... ddi", "chờ.... đi"),
         ] {
             host.reset();
             for k in keys_of(typed) {
@@ -1620,6 +1655,47 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
         );
     }
     host.trust_test.set(false);
+
+    // Tắt gõ tắt rồi bật lại: bằng menu của nút V/E, và bằng cài đặt đã lưu.
+    let typed = "vn -> t7 ";
+    for (by_menu, on, expected) in [
+        (true, false, typed),
+        (true, true, "Việt Nam → thứ Bảy "),
+        (false, false, typed),
+        (false, true, "Việt Nam → thứ Bảy "),
+    ] {
+        if by_menu {
+            if let Ok(button) = indicator(host) {
+                let _ = unsafe { button.OnMenuSelect(21) };
+            }
+            pump();
+            report.check(
+                "gõ tắt: lưu bật/tắt",
+                &[],
+                &format!("{:?}", Some(u32::from(on))),
+                &format!("{:?}", saved_dword(r"\Config", "UseMacros")),
+            );
+        } else {
+            let _ = phimmoc_config::save(phimmoc_config::use_macros_setting(on));
+            if !reload_settings(host, report) {
+                return;
+            }
+        }
+        let checked = menu_items(host)
+            .iter()
+            .any(|(id, flags, _)| *id == 21 && flags & TF_LBMENUF_CHECKED != 0);
+        report.check(
+            "gõ tắt: dấu chọn",
+            &[],
+            &on.to_string(),
+            &checked.to_string(),
+        );
+        host.reset();
+        for k in keys_of(typed) {
+            host.press(k);
+        }
+        report.check("gõ tắt: bật/tắt", &keys_of(typed), expected, &host.text(0));
+    }
 
     let off = phimmoc_config::save(phimmoc_config::spell_setting(false));
     for (name, _) in entries {
@@ -2664,17 +2740,32 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
     }
 }
 
-/// Click chuột trái thật vào toạ độ màn hình `(x, y)`, chỉ khi `window` đang ở tiền cảnh
-/// và điểm đó nằm trong chính cửa sổ ấy.
+/// Click chuột trái thật vào toạ độ màn hình `(x, y)`, chỉ khi cửa sổ thử đang ở tiền cảnh và điểm đó
+/// nằm trong chính nó. Chỉ cửa sổ bằng tiêu đề thì toạ độ tính từ góc ô nhập bên trong.
 fn run_click_window(target: &str, x: i32, y: i32) -> ExitCode {
-    let Some(Ok(h)) = target.strip_prefix("hwnd:").map(str::parse::<isize>) else {
-        return ExitCode::from(2);
-    };
-    let window = HWND(h as *mut _);
     // Toạ độ từ UI Automation là điểm ảnh thật: phải tắt co giãn DPI cho tiến trình này.
     unsafe {
         let _ = SetProcessDPIAware();
     }
+    let (window, x, y) = match target.strip_prefix("hwnd:").map(str::parse::<isize>) {
+        Some(Ok(h)) => (HWND(h as *mut _), x, y),
+        Some(Err(_)) => return ExitCode::from(2),
+        None => {
+            let title: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut corner = RECT::default();
+            let found = unsafe {
+                FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())).and_then(|window| {
+                    GetWindowRect(GetWindow(window, GW_CHILD)?, &mut corner)?;
+                    Ok(window)
+                })
+            };
+            let Ok(window) = found else {
+                println!("[click] không thấy ô nhập trong cửa sổ {target:?}");
+                return ExitCode::from(2);
+            };
+            (window, corner.left + x, corner.top + y)
+        }
+    };
     let previous = unsafe { GetForegroundWindow() };
     bring_to_front(window);
     wait_pumping(300);
@@ -3254,9 +3345,11 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "There's a way. how to do ",
         "This sinh ddoox. As em, these thif sao. now hoa ",
         "Music of the world. Tokyo is the capital, he was with them ",
+        // Ba từ đáng ngờ liền nhau, từ thứ tư mới cho biết: sửa cả ba.
+        "anh nois this is most of his work. Cuj theer is, George W. Bush ",
         // Gõ lỡ tay: thiếu dấu mũ, phím w tới sớm, thừa phím thanh.
         "Vietj Nam, chwua nhieuf. looxix (benhj) ngwoif,truwownfg",
-        "won't is_valid muons Hues hoxcj",
+        "won't is_valid muons Hues hoxcj VIeetj THanh, NGuyeenx",
     ];
     for s in sentences {
         run_case(&mut host, &mut report, "câu", &keys_of(s));

@@ -283,6 +283,9 @@ fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
         if let Some(special) = special_word(keys, options) {
             return special;
         }
+        if is_code(keys, options) {
+            return Err(keys.iter().collect());
+        }
     }
     let mut word = Word::default();
     for (i, &key) in keys.iter().enumerate() {
@@ -406,6 +409,59 @@ fn uoc_abbreviation(keys: &[char], options: &Options) -> Option<Result<Word, Str
 
 pub(crate) fn is_vowel_key(key: char) -> bool {
     syllable::is_vowel(key.to_ascii_lowercase())
+}
+
+/// Mã có chữ số mà ở VNI thì chữ số cũng là phím dấu: "U23", "A12", "A380", "ip15", "Dec10". Hai phím
+/// thanh khác nhau gõ liền là đang sửa dấu, trừ khi không dấu nào ra chữ Việt, hoặc đó chỉ là một
+/// nguyên âm viết hoa.
+fn is_code(keys: &[char], options: &Options) -> bool {
+    if options.input_method != InputMethod::Vni {
+        return false;
+    }
+    let start = keys.iter().position(char::is_ascii_digit);
+    let (letters, digits) = keys.split_at(start.unwrap_or(keys.len()));
+    let [first @ '1'..='5', second, ..] = digits else {
+        return false;
+    };
+    if first == second || !digits.iter().all(char::is_ascii_digit) {
+        return false;
+    }
+    if let [letter] = letters {
+        return letter.is_ascii_uppercase() && is_vowel_key(*letter);
+    }
+    let tone = |key: &char| match action_for(*key, options) {
+        Action::Tone(tone) => Some(tone),
+        _ => None,
+    };
+    // Còn phím mũ, móc phía sau thì từ chưa gõ xong ("duong127").
+    digits.iter().all(|d| matches!(d, '0'..='5'))
+        && ![first, second]
+            .into_iter()
+            .filter_map(tone)
+            .any(|tone| real::is_real_with_marks(letters, tone))
+}
+
+/// "A4", "E5", "O3" ở VNI: một nguyên âm mang thanh này không thành chữ Việt nào.
+pub(crate) fn is_sheet_size(keys: &[char], options: &Options) -> bool {
+    options.input_method == InputMethod::Vni
+        && matches!(
+            keys,
+            [
+                'A' | 'a' | 'E' | 'e' | 'I' | 'i' | 'O' | 'o' | 'U' | 'u',
+                '4'
+            ] | ['E' | 'e' | 'O' | 'o', '3']
+                | ['E', '1' | '5']
+        )
+}
+
+/// "Khí CO2", "lớp A2", "chip I5": ở VNI thì ra "CÒ", "À", "Ị". Đứng ngay sau một từ viết thường mới chắc,
+/// vì ở đó không ai viết hoa chữ Việt này; "Á", "Ả", "Ý" thì có ("châu Á", "tiếng Ả Rập", "nước Ý").
+pub(crate) fn is_label(keys: &[char], options: &Options) -> bool {
+    options.input_method == InputMethod::Vni
+        && matches!(
+            keys,
+            ['C' | 'N' | 'S', 'O', '2'] | ['E' | 'I' | 'O' | 'U', '1'..='5'] | ['A', '2' | '5']
+        )
 }
 
 /// Số tiền kiểu VNI: "000d9" → 000đ (chữ số ở VNI cũng thuộc từ). Gõ thêm "9" thì huỷ.

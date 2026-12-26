@@ -116,6 +116,9 @@ try {
     [void][PM.W]::Send((Item 131), 0x14F, $z, $z); Put 131 ''
     Check 'chưa chọn dòng nào thì không xoá được' ([PM.W]::IsWindowEnabled((Item 123))) 'False'
     foreach ($m in @('vn', 'Việt Nam'), @('Đc', 'được'), @('ko', 'khong'), @('ko', 'không')) { Put 121 $m[0]; Put 122 $m[1]; Click 1 }
+    Check 'gõ tắt mặc định bật' ([PM.W]::Send((Item 117), 0xF0, $z, $z)) 1
+    Click 117; $off = Value 'Config' 'UseMacros'; Click 117
+    Check 'tắt rồi bật gõ tắt' "$off $(Value 'Config' 'UseMacros')" '0 1'
     Check 'ba mục, "ko" được sửa' "$(Rows) $(Value 'Macros' 'ko') $(Value 'Macros' 'đc')" '3 không được'
     Check 'thêm xong thì hai ô trống' "$(Text 121)$(Text 122)" ''
     # Mũi tên xuống trong danh sách: chọn dòng đầu, hai ô nhập hiện nội dung của nó.
@@ -157,10 +160,10 @@ try {
     $said = Transfer 125 $file @(2)
     if (-not (Test-Path $file)) { throw "Không xuất ra đúng file: $said" }
     Check 'xuất ra file' "$($said -like 'Đã xuất 2 mục*') $([IO.File]::ReadAllLines($file)[1..2] -join '|')" 'True vn:Việt Nam|đc:được'
-    [IO.File]::WriteAllText($file, "vn:Việt Nam`r`nđc:đặc`r`nkg:kí lô gam`r`n1a:số`r`n")
+    [IO.File]::WriteAllText($file, "vn:Việt Nam`r`nđc:đặc`r`nkg:kí lô gam`r`nmột hai:số`r`n")
     $said = Transfer 124 $file @(7, 2)
     Check 'nhập, giữ mục đang có' "$(Rows) $(Value 'Macros' 'đc') $(Value 'Macros' 'kg')" '3 được kí lô gam'
-    Check 'báo cáo khi nhập' ($said -replace '\s+', ' ') 'Đã thêm 1 mục, thay 0 mục. Bỏ qua 1 dòng không dùng được: chữ tắt chỉ gồm chữ cái, viết liền.'
+    Check 'báo cáo khi nhập' ($said -replace '\s+', ' ') 'Đã thêm 1 mục, thay 0 mục. Bỏ qua 1 dòng không dùng được: chữ tắt phải viết liền, không quá 16 ký tự.'
     [void](Transfer 124 $file @(6, 2)); Check 'nhập, thay mục đang có' (Value 'Macros' 'đc') 'đặc'
     [IO.File]::WriteAllBytes($file, [byte[]](0x6B, 0x3A, 0xE8, 0x20))
     $said = Transfer 124 $file @(2); Check 'từ chối file không phải Unicode' "$($said -like 'Không đọc được file*') $(Rows)" 'True 3'

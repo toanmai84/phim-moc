@@ -85,7 +85,21 @@ fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
         match op {
             Op::Key(k) => {
                 let edit = engine.push_key(*k);
-                prop_assert!(edit.delete <= shown_before, "xoá quá phần engine đã chèn");
+                if edit.delete > shown_before {
+                    // Từ vừa xong cho biết từ trước nó là tiếng Anh ("ỏ" thành "or"): chỉ khi hết từ, và chỉ
+                    // thay chữ cái cùng dấu cách, dấu nháy giữa các từ, bằng đúng phím ASCII.
+                    prop_assert!(
+                        engine.current_word().is_empty(),
+                        "xoá quá phần engine đã chèn"
+                    );
+                    let length = text.chars().count();
+                    prop_assert!(edit.delete <= length, "xoá quá cả văn bản");
+                    let mut removed = text.chars().skip(length - edit.delete);
+                    let in_words =
+                        |c: char| c.is_alphabetic() || matches!(c, ' ' | '\u{a0}' | '\'' | '’');
+                    prop_assert!(removed.all(in_words), "xoá lấn ra ngoài các từ: {text:?}");
+                    prop_assert!(edit.insert.ends_with(*k));
+                }
                 edit.apply_to(&mut text);
             }
             Op::Backspace => match engine.backspace() {

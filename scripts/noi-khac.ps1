@@ -2,7 +2,7 @@
 # phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
 # đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
 # Cách chạy: .\scripts\noi-khac.ps1 [-X86] [-DaCai: thử bản đã cài thay cho dist\] (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
-param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
+param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -63,6 +63,16 @@ function Test-Ansi {
         Check "cửa sổ kiểu cũ $k ($([IO.File]::ReadAllText("$f.log")))" ([IO.File]::ReadAllText($f)) $want
     }
 }
+# Bấm chuột sang chỗ khác lúc từ còn gõ dở, ở ô nhập cổ điển: từ ở lại chỗ cũ, chữ sau vào chỗ mới.
+function Test-Click {
+    $f = Open-Host 'host-edit' 'bam'
+    foreach ($c in @('mot hai tieens', 'x ', 'x mot hai tiến'), @('mot vieet', 'nam ', 'nam mot viêt'), @('mot hai ', 'ddi ', 'đi mot hai ')) {
+        & $exe type-window PhimMocEditbam "⌦$($c[0])" $Gap keep | Out-Null; if ($LASTEXITCODE) { throw 'không gõ được vào ô' }
+        & $exe click-window PhimMocEditbam 6 14 | Out-Null; if ($LASTEXITCODE) { throw 'không click được vào ô' }
+        & $exe type-window PhimMocEditbam $c[1] $Gap keep | Out-Null; Start-Sleep -Milliseconds 700
+        Check "gõ dở `"$($c[0])`", bấm về đầu ô, gõ `"$($c[1])`"" ([IO.File]::ReadAllText($f)) $c[2]
+    }
+}
 if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 try {
     [void](Open-Host 'host-edit' 'ngonngu')
@@ -71,6 +81,7 @@ try {
         Write-Host "==> $kind"
         if ($kind -eq 'lenh') { Test-Console; continue }
         if ($kind -eq 'doi-cu') { Test-Ansi; continue }
+        if ($kind -eq 'bam-chuot') { Test-Click; continue }
         $f = Open-Host 'host-keys' $kind
         switch ($kind) {
             'game' {

@@ -141,7 +141,7 @@ fn report() -> String {
     };
     format!(
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nSố mục gõ tắt: {}\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
+         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
         windows_version(),
         on(saved.spell_check()),
         on(saved.bracket_vowels()),
@@ -149,6 +149,7 @@ fn report() -> String {
         on(saved.esc_undoes_marks()),
         saved.toggle_key().name().unwrap_or("không dùng"),
         on(!saved.vietnamese_in_password()),
+        on(saved.use_macros()),
         config::macros().iter().count(),
         on(phimmoc_keyboard::is_per_window()),
         signed_in.unwrap_or_else(|| "chưa ghi".into()),
