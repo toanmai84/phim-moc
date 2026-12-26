@@ -2,14 +2,14 @@
 # phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
 # đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
 # Cách chạy: .\scripts\noi-khac.ps1 [-X86] [-DaCai: thử bản đã cài thay cho dist\] (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
-param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
+param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'chua-cau', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $Kinds = @($Kinds -split ',' | ForEach-Object { $_.Trim() })
 $exe = "target\$(if ($X86) { 'i686' } else { 'x86_64' })-pc-windows-msvc\release\phimmoc-e2e.exe"
 $tmp = Join-Path $env:TEMP "phimmoc-noi-khac-$PID"; New-Item -ItemType Directory $tmp | Out-Null
-$script:failed = 0; $script:passed = 0
+$script:failed = 0; $script:passed = 0; $started = Get-Date
 function Check([string]$name, [string]$got, [string]$want) {
     if ($got -ceq $want) { $script:passed++; Write-Host "  đúng: $name -> $got" }
     else { $script:failed++; Write-Host "  SAI : $name -> '$got'`n        mong '$want'" }
@@ -24,6 +24,9 @@ delegate bool Each(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
 [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+// Phím gỗ V/E: ô Static trong suốt, bỏ qua chuột, không nhận focus.
+public static int Keys() { var n = 0; EnumWindows((h, l) => { var s = new System.Text.StringBuilder(99); GetClassNameW(h, s, 99); if (IsWindowVisible(h) && s.ToString() == "Static" && (GetWindowLong(h, -20) & 0x080800A0) == 0x080800A0) n++; return true; }, IntPtr.Zero); return n; }
 public static string Boxes() { var found = ""; EnumWindows((h, l) => { var s = new System.Text.StringBuilder(99); GetClassNameW(h, s, 99); if (IsWindowVisible(h) && s.ToString().Contains("MSCTFIME")) found += s + ";"; return true; }, IntPtr.Zero); return found; }
 '@
 function Get-Boxes { [PN.W]::Boxes() }
@@ -73,6 +76,30 @@ function Test-Click {
         Check "gõ dở `"$($c[0])`", bấm về đầu ô, gõ `"$($c[1])`"" ([IO.File]::ReadAllText($f)) $c[2]
     }
 }
+# Gõ, và đếm phím gỗ V/E nhiều nhất từng hiện cùng lúc trong và ngay sau khi gõ.
+function Send-Watching([string]$title, [string]$keys) {
+    $si = New-Object Diagnostics.ProcessStartInfo (Resolve-Path $exe).Path, "type-window `"$title`" `"$keys`" $Gap keep"
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($si); $most = 0
+    while (-not $p.HasExited) { $most = [Math]::Max($most, [PN.W]::Keys()); Start-Sleep -Milliseconds 15 }
+    if ($p.ExitCode) { throw "không gõ được vào $title" }
+    Start-Sleep -Milliseconds 300
+    $most
+}
+# Ô nhập cổ điển, bộ gõ không đọc được chữ qua TSF: chữa câu bằng cách hỏi thẳng ô ấy.
+function Test-Rescue {
+    $f = Open-Host 'host-edit' 'chua'
+    foreach ($c in @('⇄hoom nay ddi hocj⇆, ddepj ', 'hôm nay đi học, đẹp '), @('guwri em cais list⇆ nhes ', 'gửi em cái list nhé '), @('xin chaof⇆⇆ banj ', 'xin chào bạn '), @('⇄xin chaof⇆⇆ banj⇆', 'xin chào bạn')) {
+        $keys = Send-Watching 'PhimMocEditchua' "⌦$($c[0])"
+        Check "chữa câu `"$($c[0])`"" ([IO.File]::ReadAllText($f)) $c[1]
+        Check 'phím gỗ cạnh con trỏ' $keys 1
+    }
+}
+# Bài này đổi V/E bằng Ctrl+Shift, kể cả khi người dùng đã chọn phím khác; xong thì trả lại.
+$config = 'HKCU:\Software\PhimMoc\Config'
+if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
+$oldToggle = (Get-ItemProperty $config -ErrorAction SilentlyContinue).ToggleKey
+Set-ItemProperty $config -Name ToggleKey -Value 0 -Type DWord
 if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 try {
     [void](Open-Host 'host-edit' 'ngonngu')
@@ -82,10 +109,12 @@ try {
         if ($kind -eq 'lenh') { Test-Console; continue }
         if ($kind -eq 'doi-cu') { Test-Ansi; continue }
         if ($kind -eq 'bam-chuot') { Test-Click; continue }
+        if ($kind -eq 'chua-cau') { Test-Rescue; continue }
         $f = Open-Host 'host-keys' $kind
         switch ($kind) {
             'game' {
                 foreach ($k in 'wasd', 'ddaa', 'ssff', 'f', 'uw') { Send $kind "⌂$k"; Check "phím $k" ((Read-Log $f) -replace '^\[ghép\] ', '') (Plain $k); Check "không hiện ô chữ ở góc màn hình" (Get-Boxes) '' }
+                Check 'đổi V/E trong game: không hiện phím gỗ' (Send-Watching "PhimMocKeys-$kind" '⇄w⇄w') 0
                 Send $kind '⌂⇓'; Check 'giữ lì phím w' ((Read-Log $f) -replace '^\[ghép\] ', '') ((@("+57 'w'") * 20 + '-57') -join ' ')
             }
             'menu' {
@@ -100,7 +129,10 @@ try {
     if ($saved -and $saved -ne '042a') { & $exe language PhimMocEditngonngu $saved | Out-Null }
     $running | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" -Off }
+    if ($null -ne $oldToggle) { Set-ItemProperty $config -Name ToggleKey -Value $oldToggle -Type DWord } else { Remove-ItemProperty $config -Name ToggleKey }
     Start-Sleep -Milliseconds 300; Remove-Item $tmp -Recurse -ErrorAction SilentlyContinue
 }
+$crashes = & "$PSScriptRoot\sap.ps1" -Since $started
+if ($crashes) { $script:failed += $crashes }
 Write-Host "`n$script:passed ca đúng, $script:failed ca sai"
 if ($script:failed) { exit 1 }

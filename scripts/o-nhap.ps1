@@ -11,7 +11,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
 $tmp = Join-Path $env:TEMP "phimmoc-o-nhap-$PID"
 New-Item -ItemType Directory $tmp | Out-Null
-$script:failed = 0; $script:passed = 0
+$script:failed = 0; $script:passed = 0; $started = Get-Date
 
 function Send([string]$to, [string]$keys, [int]$gap = $Gap) {
     & $exe type-window $to $keys $gap keep | Out-Null
@@ -33,7 +33,9 @@ $plain = @(
     @('Vieejt Nam', 'Việt Nam'), @('Quynhf cuuws thuowr', 'Quỳnh cứu thuở'), @('yes, user ddejppp', 'yes, user đẹppp'),
     @('Vieejt⌫c', 'Việc'), @('Vieet ⌫j Nam', 'Việt Nam'), @('xin chaof⊠Vieejt', 'xin Việt'), @('xin chaofⒶTooi', 'Tôi'),
     @('Vieejt←←a', 'Viaệt'), @('xin chaof⇦Vieejt', 'xin Việt'), @('ANH em DDi', 'ANH em Đi'),
-    @('This option is ', 'This option is ')
+    @('This option is ', 'This option is '),
+    # ⇆ là Ctrl+Shift hai lần liền: chữa câu gõ lúc quên bật V, rồi gõ tiếp.
+    @('⇄hoom nay ddi hocj⇆, ddepj', 'hôm nay đi học, đẹp')
 )
 
 # Cửa sổ .NET: chạy trong tiến trình riêng, ghi chữ của ô đang có con trỏ ra file.
@@ -154,10 +156,12 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('moi', 'xin chaof⏎Vieejt⏎ok⏎', 'moi', 'xin chào|Việt|ok'), @('moi', 'This works⏎this nghieemj⏎dduwowngf⏎', 'moi', 'This works|thí nghiệm|đường'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
-        @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em', 'ce', 'with this list of tests, bên em'),
-        @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. This sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
+        @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em ', 'ce', 'with this list of tests, bên em '),
+        @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. Thí sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
         @('ec', 'anh nois this is most of his work, vieejt ', 'ec', 'anh nói this is most of his work, việt '), @('ce', 'anh nois this is most of his work, vieejt', 'ce', 'anh nói this is most of his work, việt'),
         @('text', "There's a way. how to do ", 'text', "There's a way. how to do abc"), @('chat', 'This works⏎this nghieemj⏎', 'chat', 'This works|thí nghiệm'),
+        @('ce', '⇄hoom nay ddi hocj⇆, ddepj', 'ce', 'hôm nay đi học, đẹp'), @('text', '⇄hoom nay ddi hocj⇆, ddepj ', 'text', 'hôm nay đi học, đẹp abc'), @('ec', '⇄hoom nay ddi hocj⇆, ddepj ', 'ec', 'hôm nay đi học, đẹp '),
+        @('ce', 'guwri em cais list⇆ nhes, cais list naof', 'ce', 'gửi em cái list nhé, cái list nào'), @('chat', '⇄xin chaof⇆⏎hoom nay⏎', 'chat', 'xin chào|hôm nay'), @('pw', '⇄vieejt⇆⇄', 'pw', 'vieejt'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
@@ -250,10 +254,10 @@ function Test-Settings {
             # Ô tìm một dòng của XAML xoá từ theo cách riêng của nó.
             if ($c[0] -match '⊠|⇦') { continue }
             # Ứng dụng này chỉ nạp được bộ gõ đã cài, không nạp bản trong dist\.
-            if ($c[0] -match '^This') {
+            if ($c[0] -match '^This|⇆') {
                 $dll = (Get-Process SystemSettings).Modules | Where-Object ModuleName -eq 'phimmoc_tsf.dll'
                 Write-Host "  [Settings] đang nạp $($dll.FileName) $($dll.FileVersionInfo.ProductVersion)"
-                if ([version]$dll.FileVersionInfo.ProductVersion -lt '1.2.0') { continue }
+                if ([version]$dll.FileVersionInfo.ProductVersion -lt $(if ($c[0] -match '⇆') { '2.0.0' } else { '1.2.0' })) { continue }
             }
             & $exe type-window "hwnd:$h" '→' $Gap keep | Out-Null
             $box.SetFocus(); Start-Sleep -Milliseconds 200
@@ -271,12 +275,14 @@ function Test-Settings {
 $config = 'HKCU:\Software\PhimMoc\Config'; $modes = 'HKCU:\Software\PhimMoc\Modes'
 if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
 $oldMethod = (Get-ItemProperty $config).InputMethod
+$oldToggle = (Get-ItemProperty $config).ToggleKey
 $oldModes = @{}
 foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
     $v = (Get-ItemProperty $modes -Name $e -ErrorAction SilentlyContinue).$e
     if ($null -ne $v) { $oldModes[$e] = $v; Remove-ItemProperty $modes -Name $e }
 }
 Set-ItemProperty $config -Name InputMethod -Value 0 -Type DWord
+Set-ItemProperty $config -Name ToggleKey -Value 0 -Type DWord
 & "$PSScriptRoot\dll-thu.ps1"
 $lang = $null
 try {
@@ -344,9 +350,12 @@ try {
 finally {
     & "$PSScriptRoot\dll-thu.ps1" -Off
     if ($lang -and $lang -ne '042a') { [void](Set-Language $lang) }
+    if ($null -eq $oldToggle) { Remove-ItemProperty $config -Name ToggleKey -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name ToggleKey -Value $oldToggle -Type DWord }
     if ($null -eq $oldMethod) { Remove-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name InputMethod -Value $oldMethod -Type DWord }
     foreach ($e in $oldModes.Keys) { Set-ItemProperty $modes -Name $e -Value $oldModes[$e] -Type DWord }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
+$crashes = & "$PSScriptRoot\sap.ps1" -Since $started
+if ($crashes) { $script:failed += $crashes }
 Write-Host "`n$script:passed ca đúng, $script:failed ca sai"
 if ($script:failed) { exit 1 }

@@ -10,6 +10,8 @@
 //!   `BracketVowels`: Telex, phím `[` `]` ra ơ, ư.
 //!   `QuickConsonants`: gõ nhanh phụ âm (cc ra ch, g cuối từ ra ng).
 //!   `EscUndoesMarks`: Esc trả lại nguyên phím của từ đang gõ. `UseMacros`: dùng gõ tắt.
+//!   `TwiceRescues`: bấm phím đổi V/E hai lần liền thì chữa câu vừa gõ sai chế độ.
+//!   `ShowModeAtCaret`: đổi V/E thì hiện phím gỗ V/E cạnh con trỏ.
 //!   Dùng chung mọi nơi.
 //! - `Macros\<chữ tắt>`: nội dung gõ tắt (chữ tắt viết thường).
 //! - `Modes\<tên exe>`: chế độ của từng ứng dụng, 1 = tiếng Anh, 0 = tiếng Việt. Chỉ có
@@ -46,6 +48,8 @@ pub const BRACKET_VOWELS: &str = "BracketVowels";
 pub const QUICK_CONSONANTS: &str = "QuickConsonants";
 pub const ESC_UNDOES_MARKS: &str = "EscUndoesMarks";
 pub const USE_MACROS: &str = "UseMacros";
+pub const TWICE_RESCUES: &str = "TwiceRescues";
+pub const SHOW_MODE_AT_CARET: &str = "ShowModeAtCaret";
 pub const TOGGLE_KEY: &str = "ToggleKey";
 pub const VIETNAMESE_IN_PASSWORD: &str = "VietnameseInPassword";
 
@@ -131,6 +135,14 @@ pub fn use_macros_setting(on: bool) -> Setting {
     (USE_MACROS, u32::from(on))
 }
 
+pub fn rescue_setting(on: bool) -> Setting {
+    (TWICE_RESCUES, u32::from(on))
+}
+
+pub fn show_mode_setting(on: bool) -> Setting {
+    (SHOW_MODE_AT_CARET, u32::from(on))
+}
+
 pub fn password_setting(vietnamese: bool) -> Setting {
     (VIETNAMESE_IN_PASSWORD, u32::from(vietnamese))
 }
@@ -156,6 +168,8 @@ pub fn parse_setting(text: &str) -> Option<Setting> {
         (QUICK_CONSONANTS, 1),
         (ESC_UNDOES_MARKS, 1),
         (USE_MACROS, 1),
+        (TWICE_RESCUES, 1),
+        (SHOW_MODE_AT_CARET, 1),
         (TOGGLE_KEY, 2),
         (VIETNAMESE_IN_PASSWORD, 1),
     ]
@@ -225,6 +239,16 @@ impl Config {
     /// Dùng gõ tắt; chưa lưu thì có. Tắt đi thì bảng gõ tắt vẫn còn nguyên.
     pub fn use_macros(&self) -> bool {
         self.read(USE_MACROS) != Some(0)
+    }
+
+    /// Bấm phím đổi V/E hai lần liền thì chữa câu vừa gõ; chưa lưu thì có.
+    pub fn twice_rescues(&self) -> bool {
+        self.read(TWICE_RESCUES) != Some(0)
+    }
+
+    /// Đổi V/E thì hiện phím gỗ cạnh con trỏ; chưa lưu thì có.
+    pub fn show_mode_at_caret(&self) -> bool {
+        self.read(SHOW_MODE_AT_CARET) != Some(0)
     }
 
     /// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).
@@ -343,9 +367,14 @@ mod tests {
             );
         }
         for on in [false, true] {
-            let setting = use_macros_setting(on);
-            let text = format!("{}={}", setting.0, setting.1);
-            assert_eq!(parse_setting(&text), Some(setting));
+            for setting in [
+                use_macros_setting(on),
+                rescue_setting(on),
+                show_mode_setting(on),
+            ] {
+                let text = format!("{}={}", setting.0, setting.1);
+                assert_eq!(parse_setting(&text), Some(setting));
+            }
         }
         for bad in [
             "InputMethod=3",

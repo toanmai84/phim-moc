@@ -6,11 +6,14 @@
 
 #![allow(non_snake_case)]
 
+mod boxes;
+mod bubble;
 mod click;
 mod icon;
 mod langbar;
 mod launch;
 mod register;
+mod rescue;
 mod service;
 mod thread;
 mod tk;

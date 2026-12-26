@@ -97,6 +97,11 @@ try {
     Check 'ô mật khẩu gõ thẳng theo mặc định' ([PM.W]::Send((Item 113), 0xF0, $z, $z)) 1
     Click 113; Check 'cho gõ tiếng Việt ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 1
     Click 113; Check 'gõ thẳng ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 0
+    foreach ($o in @(118, 'TwiceRescues', 'chữa câu khi bấm hai lần'), @(119, 'ShowModeAtCaret', 'phím gỗ cạnh con trỏ')) {
+        Check "$($o[2]): mặc định bật" ([PM.W]::Send((Item $o[0]), 0xF0, $z, $z)) 1
+        Click $o[0]; $off = Value 'Config' $o[1]; Click $o[0]
+        Check "$($o[2]): tắt rồi bật" "$off $(Value 'Config' $o[1])" '0 1'
+    }
     # Phím tắt đổi V/E.
     Check 'phím tắt mặc định Ctrl+Shift' ([PM.W]::Send((Item 112), 0x147, $z, $z)) 0
     foreach ($row in 1, 2, 0) {

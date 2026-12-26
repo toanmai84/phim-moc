@@ -79,6 +79,8 @@ const ID_BRACKET: i32 = 114;
 const ID_QUICK: i32 = 115;
 const ID_ESC: i32 = 116;
 const ID_USE_MACROS: i32 = 117;
+const ID_RESCUE: i32 = 118;
+const ID_SHOW_MODE: i32 = 119;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -156,6 +158,8 @@ fn load_options(window: HWND) {
     set_check(window, ID_QUICK, saved.quick_consonants());
     set_check(window, ID_ESC, saved.esc_undoes_marks());
     set_check(window, ID_USE_MACROS, saved.use_macros());
+    set_check(window, ID_RESCUE, saved.twice_rescues());
+    set_check(window, ID_SHOW_MODE, saved.show_mode_at_caret());
     set_check(window, ID_PASSWORD, !saved.vietnamese_in_password());
     let (_, row) = config::toggle_setting(saved.toggle_key());
     send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
@@ -470,6 +474,14 @@ fn command(window: HWND, id: i32, code: u32) {
             let setting = config::use_macros_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
+        ID_RESCUE => {
+            let setting = config::rescue_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
+        ID_SHOW_MODE => {
+            let setting = config::show_mode_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
         ID_PASSWORD => {
             let setting = config::password_setting(!is_checked(window, id));
             saved(window, config::save(setting));
@@ -656,7 +668,7 @@ struct View {
 const SETTINGS: View = View {
     class: CLASS,
     title: TITLE,
-    size: (812, 588),
+    size: (812, 636),
     icon: 1,
     proc: wndproc,
     build,
@@ -751,37 +763,52 @@ fn build(b: &Builder) -> Result<()> {
 
     b.add(
         button,
+        "Bấm phím hay nút V/E hai lần liền: chữa câu v&ừa gõ sai chế độ",
+        check,
+        ID_RESCUE,
+        (30, 244, 420, 21),
+    )?;
+    b.add(
+        button,
+        "Đổi V/E thì hiện phím gỗ V/E cạnh c&on trỏ",
+        check,
+        ID_SHOW_MODE,
+        (30, 268, 420, 21),
+    )?;
+
+    b.add(
+        button,
         "Gõ tắt",
         BS_GROUPBOX as u32 | group,
         -1,
-        (16, 248, 448, 290),
+        (16, 296, 448, 290),
     )?;
     b.add(
         button,
         "Dùng gõ tắt: th&ay chữ tắt khi bấm dấu cách, Enter hoặc dấu câu",
         check,
         ID_USE_MACROS,
-        (30, 265, 420, 21),
+        (30, 313, 420, 21),
     )?;
     b.add(
         label,
         "Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
         0,
         -1,
-        (30, 287, 420, 18),
+        (30, 335, 420, 18),
     )?;
     b.list(
         "Bảng gõ tắt",
         ID_LIST,
-        (30, 308, 420, 130),
+        (30, 356, 420, 130),
         [("Chữ tắt", 96), ("Nội dung", 300)],
     )?;
 
-    b.add(label, "Chữ tắ&t:", 0, -1, (30, 448, 90, 18))?;
-    b.add(label, "Nội &dung:", 0, -1, (128, 448, 300, 18))?;
+    b.add(label, "Chữ tắ&t:", 0, -1, (30, 496, 90, 18))?;
+    b.add(label, "Nội &dung:", 0, -1, (128, 496, 300, 18))?;
     let scroll = ES_AUTOHSCROLL as u32 | tab;
-    let name = b.add(edit, "", scroll, ID_NAME, (30, 468, 90, 24))?;
-    let text = b.add(edit, "", scroll, ID_TEXT, (128, 468, 322, 24))?;
+    let name = b.add(edit, "", scroll, ID_NAME, (30, 516, 90, 24))?;
+    let text = b.add(edit, "", scroll, ID_TEXT, (128, 516, 322, 24))?;
     send(name, EM_SETLIMITTEXT, MAX_MACRO_NAME, 0);
     send(text, EM_SETLIMITTEXT, MAX_MACRO_TEXT, 0);
     b.add(
@@ -789,18 +816,18 @@ fn build(b: &Builder) -> Result<()> {
         "Thê&m / Sửa",
         BS_DEFPUSHBUTTON as u32 | tab,
         ID_ADD,
-        (30, 500, 110, 28),
+        (30, 548, 110, 28),
     )?;
-    b.add(button, "&Xoá", tab, ID_DELETE, (148, 500, 70, 28))?;
-    b.add(button, "N&hập file…", tab, ID_IMPORT, (246, 500, 98, 28))?;
-    b.add(button, "Xuất fi&le…", tab, ID_EXPORT, (352, 500, 98, 28))?;
+    b.add(button, "&Xoá", tab, ID_DELETE, (148, 548, 70, 28))?;
+    b.add(button, "N&hập file…", tab, ID_IMPORT, (246, 548, 98, 28))?;
+    b.add(button, "Xuất fi&le…", tab, ID_EXPORT, (352, 548, 98, 28))?;
 
     b.add(
         button,
         "V/E của từng ứng dụng",
         BS_GROUPBOX as u32 | group,
         -1,
-        (480, 10, 316, 528),
+        (480, 10, 316, 576),
     )?;
     b.add(
         label,
@@ -812,29 +839,29 @@ fn build(b: &Builder) -> Result<()> {
     b.list(
         "V/E của từng ứng dụng",
         ID_APPS,
-        (494, 74, 288, 364),
+        (494, 74, 288, 412),
         [("Ứng dụng", 160), ("Chế độ", 106)],
     )?;
-    b.add(label, "Ứn&g dụng khác:", 0, -1, (494, 448, 280, 18))?;
+    b.add(label, "Ứn&g dụng khác:", 0, -1, (494, 496, 280, 18))?;
     b.add(
         w!("COMBOBOX"),
         "",
         (CBS_DROPDOWN | CBS_AUTOHSCROLL) as u32 | WS_VSCROLL.0 | tab,
         ID_APP,
-        (494, 468, 190, 240),
+        (494, 516, 190, 240),
     )?;
-    b.add(button, "Dùng &E", tab, ID_APP_ADD, (692, 467, 90, 26))?;
-    b.add(button, "Đổ&i V/E", tab, ID_APP_SWITCH, (494, 500, 90, 28))?;
-    b.add(button, "&Quên", tab, ID_APP_FORGET, (592, 500, 90, 28))?;
+    b.add(button, "Dùng &E", tab, ID_APP_ADD, (692, 515, 90, 26))?;
+    b.add(button, "Đổ&i V/E", tab, ID_APP_SWITCH, (494, 548, 90, 28))?;
+    b.add(button, "&Quên", tab, ID_APP_FORGET, (592, 548, 90, 28))?;
     b.add(
         button,
         "Kiểm tra &bộ gõ…",
         tab | group,
         ID_CHECK,
-        (16, 548, 140, 28),
+        (16, 596, 140, 28),
     )?;
-    b.add(button, "Giới thiệ&u…", tab, ID_ABOUT, (164, 548, 110, 28))?;
-    b.add(button, "Đó&ng", tab | group, ID_CLOSE, (706, 548, 90, 28))?;
+    b.add(button, "Giới thiệ&u…", tab, ID_ABOUT, (164, 596, 110, 28))?;
+    b.add(button, "Đó&ng", tab | group, ID_CLOSE, (706, 596, 90, 28))?;
     Ok(())
 }
 

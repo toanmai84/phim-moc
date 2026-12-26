@@ -1,8 +1,8 @@
 //! Property test: engine không panic và luôn giữ các bất biến với mọi chuỗi phím.
 
 use phimmoc_engine::{
-    Charset, Engine, InputMethod, LetterStyle, MAX_WORD_KEYS, Options, ToneStyle, convert_charset,
-    detect_charset, restyle,
+    Charset, Engine, InputMethod, LetterStyle, MAX_WORD_KEYS, Options, Rescuer, ToneStyle,
+    convert_charset, detect_charset, restyle,
 };
 use proptest::prelude::*;
 use unicode_normalization::UnicodeNormalization;
@@ -220,8 +220,10 @@ proptest! {
         cut in any::<bool>(),
         last in proptest::option::of("[a-z]{1,5}"),
         keys in "[a-zA-Z]{1,8}|this|of|been",
+        is_final in any::<bool>(),
     ) {
         let mut engine = Engine::new(o.clone());
+        engine.set_final(is_final);
         keys.chars().for_each(|k| drop(engine.push_key(k)));
         let alone = engine.restored(Some(' '));
         let shown = engine.current_word().to_string();
@@ -273,6 +275,34 @@ proptest! {
         let small = text.to_lowercase();
         let tcvn3 = convert_charset(&small, Charset::Unicode, Charset::Tcvn3);
         prop_assert_eq!(convert_charset(&tcvn3, Charset::Tcvn3, Charset::Unicode), small);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Chữa câu gõ sai chế độ: không panic, chỉ thay đoạn cuối, và bảo thêm lần nữa thì trả lại như cũ.
+    #[test]
+    fn rescue_can_be_undone(
+        o in options(),
+        text in "([a-zA-Z]{1,7}[0-9]?[ ,.\\-/\n]|(ddi|nhaf|hocj|the|is|lít|bét|ở) |\\PC){0,14}",
+        cut in any::<bool>(),
+    ) {
+        let mut rescuer = Rescuer::default();
+        if let Some(rescue) = rescuer.rescue(&text, cut, &o) {
+            let count = text.chars().count();
+            prop_assert!(rescue.delete <= count);
+            let kept: String = text.chars().take(count - rescue.delete).collect();
+            let fixed = kept.clone() + &rescue.insert;
+            prop_assert_ne!(&fixed, &text);
+            let back = rescuer.rescue(&fixed, cut, &o);
+            let restored = back.map(|back| {
+                let keep = fixed.chars().count() - back.delete;
+                fixed.chars().take(keep).chain(back.insert.chars()).collect::<String>()
+            });
+            prop_assert_eq!(restored, Some(text));
+            prop_assert_eq!(rescuer.rescue("", cut, &o), None);
+        }
     }
 }
 

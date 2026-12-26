@@ -113,11 +113,12 @@ fn draw(english: bool, size: usize) -> Vec<u32> {
     pixels
 }
 
+/// Hình V và hình E đã tô, kèm cỡ của chúng.
+type Drawings = Mutex<[Option<(usize, Arc<Vec<u32>>)>; 2]>;
+
 /// Như [`draw`], nhớ lại hình đã tô: taskbar hỏi lại mỗi lần đổi cửa sổ, mà tô mất vài phần mười mili giây.
-fn drawn(english: bool, size: usize) -> Arc<Vec<u32>> {
-    type Drawing = (usize, Arc<Vec<u32>>);
-    static LAST: Mutex<[Option<Drawing>; 2]> = Mutex::new([None, None]);
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+fn drawn(last: &Drawings, english: bool, size: usize) -> Arc<Vec<u32>> {
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
     let [v, e] = &mut *last;
     let slot = if english { e } else { v };
     match slot {
@@ -128,6 +129,12 @@ fn drawn(english: bool, size: usize) -> Arc<Vec<u32>> {
             pixels
         }
     }
+}
+
+/// Điểm ảnh của phím gỗ hiện cạnh con trỏ (xem [`crate::bubble`]).
+pub(crate) fn bubble_pixels(english: bool, size: usize) -> Arc<Vec<u32>> {
+    static LAST: Drawings = Mutex::new([None, None]);
+    drawn(&LAST, english, size)
 }
 
 /// Cỡ biểu tượng nhỏ trên taskbar. Hỏi theo DPI của taskbar chứ không của ứng dụng đang gõ: ứng dụng cũ
@@ -145,9 +152,10 @@ fn icon_side() -> i32 {
 
 /// Biểu tượng cỡ nhỏ của hệ thống. Người gọi (TSF) giải phóng bằng `DestroyIcon`.
 pub(crate) fn make_icon(english: bool) -> Result<HICON> {
+    static LAST: Drawings = Mutex::new([None, None]);
     let side = icon_side();
     let size = side as usize;
-    let pixels = drawn(english, size);
+    let pixels = drawn(&LAST, english, size);
     // Độ trong suốt nằm ở kênh alpha; mặt nạ cũ chỉ cần có, để toàn số 0.
     let mask = vec![0u8; size.div_ceil(16) * 2 * size];
     unsafe {

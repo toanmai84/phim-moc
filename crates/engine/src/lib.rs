@@ -26,8 +26,10 @@ mod macros;
 mod mend;
 mod quick;
 mod real;
+mod rescue;
 mod sentence;
 mod syllable;
+mod words;
 
 pub use charset::{Charset, convert_charset, detect_charset};
 pub use letters::{LetterStyle, restyle};
@@ -35,6 +37,7 @@ pub use macros::{
     MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, Symbols, ends_macro, fill_time, glues_word,
     is_function_name,
 };
+pub use rescue::{Rescue, Rescuer};
 pub use sentence::Earlier;
 
 /// Số phím tối đa của một từ. Quá số này engine ngừng xử lý từ đó
@@ -135,6 +138,10 @@ pub struct Engine {
     after_letter: bool,
     /// Các từ đứng trước trong câu, để nhận ra câu tiếng Anh.
     sentence: sentence::Sentence,
+    /// Các từ tiếng Anh mà người dùng đã phải tự sửa.
+    taught: words::Taught,
+    /// Ô nhập không cho sửa lại từ đã chốt (xem [`Engine::set_final`]).
+    is_final: bool,
 }
 
 impl Engine {
@@ -153,6 +160,12 @@ impl Engine {
         self.options = options;
         self.reset();
         self.forget_sentence();
+    }
+
+    /// Từ chốt rồi là không sửa lại được (Excel, Notepad++, Telegram…): nền tảng bỏ qua kết quả của
+    /// [`end_word`](Self::end_word), nên chỉ để nguyên phím từ nào đã đủ chắc là tiếng Anh.
+    pub fn set_final(&mut self, is_final: bool) {
+        self.is_final = is_final;
     }
 
     /// Chuỗi đang hiển thị của từ hiện tại.
@@ -306,7 +319,11 @@ impl Engine {
             return None;
         }
         let english = self.knows_english()
-            && (self.sentence.wants_raw(&self.keys) || self.sentence.is_initial(&self.keys, next))
+            && (self
+                .sentence
+                .wants_raw(&self.keys, &self.shown, next, self.is_final)
+                || self.sentence.is_initial(&self.keys, next)
+                || self.is_taught())
             || self.is_vni_code();
         // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
         let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
@@ -322,6 +339,36 @@ impl Engine {
                 && compose::is_made_up(&self.keys, &self.options);
             (english || made_up).then(|| self.current_keys())
         })
+    }
+
+    /// Lần trước gõ từ này, người dùng đã phải tự trả nó về tiếng Anh.
+    fn is_taught(&self) -> bool {
+        self.taught.has(&self.keys, self.sentence.word_before())
+            && !self.sentence.is_typed_again(&self.keys)
+    }
+
+    /// Người dùng vừa nhờ chữa câu. Nếu đó là một từ tiếng Anh lẻ thì từ sau gõ nó sẽ giữ nguyên phím; bảo trả
+    /// lại như cũ thì quên. Từ mà chữ Việt cùng phím ngày nào cũng gõ thì không nhớ. Chỉ nhớ trong bộ nhớ, tới
+    /// khi bỏ engine này.
+    pub fn heed(&mut self, rescue: &Rescue) {
+        match &rescue.lesson {
+            Some((word, true)) => self.taught.learn(word),
+            Some((word, false)) => self.taught.forget(&word.chars().collect::<Vec<_>>()),
+            None => {}
+        }
+    }
+
+    /// Từ vừa gõ xong hiện chữ `text`: rút ra điều người dùng vừa dạy.
+    fn learn_from(&mut self, text: &str) {
+        if text.is_ascii() {
+            // "Lisst" → list, hay bỏ hết dấu bằng phím tắt.
+            let undone = self.literal || !text.chars().eq(self.keys.iter().copied());
+            if undone && !self.keys.is_empty() {
+                self.taught.learn(text);
+            }
+        } else if self.sentence.is_typed_again(&self.keys) {
+            self.taught.forget(&self.keys);
+        }
     }
 
     /// Kiểu VNI: chữ số là của một mã ("A4", "lớp A2"), không phải phím dấu.
@@ -370,8 +417,9 @@ impl Engine {
         if self.overflow {
             self.forget_sentence();
         } else if !self.keys.is_empty() {
-            let text = restored.unwrap_or(&self.shown);
-            earlier = self.sentence.finish(&self.keys, text, &self.options);
+            let text = restored.unwrap_or(&self.shown).to_owned();
+            self.learn_from(&text);
+            earlier = self.sentence.finish(&self.keys, &text, &self.options);
         }
         self.sentence.separate(next);
         earlier
@@ -627,6 +675,98 @@ mod tests {
         (0..4).for_each(|_| drop(engine.backspace()));
         engine.push_key('f');
         assert_eq!(engine.current_word(), "hò");
+    }
+
+    /// Phải tự sửa "lít" về "list" một lần thì lần sau khỏi sửa.
+    #[test]
+    fn a_word_corrected_once_is_remembered() {
+        let options = Options::default();
+        for (typed, wanted) in [
+            (
+                "lisst cuar anh, cais list ddos ",
+                "list của anh, cái list đó ",
+            ),
+            ("ddawtj rooom. moowr room ", "đặt room. mở room "),
+            ("xem Lisst ddi, xem list ", "xem List đi, xem list "),
+            // Chữ Việt ngày nào cũng gõ thì không nhớ.
+            ("beeen nayf, been kia ", "been này, bên kia "),
+            ("lisst ddos, mootj list xawng ", "list đó, một lít xăng "),
+            // Không sửa thì như cũ.
+            ("gửi list ", "gửi lít "),
+        ] {
+            assert_eq!(convert(typed, &options), wanted, "{typed}");
+        }
+        // Xoá đi gõ lại đúng từ đó: người dùng muốn chữ Việt, và từ nay lại là chữ Việt.
+        let mut engine = Engine::new(options);
+        let mut text = String::new();
+        let mut typed = |engine: &mut Engine, keys: &str| {
+            for key in keys.chars() {
+                engine.push_key(key).apply_to(&mut text);
+            }
+            text.clone()
+        };
+        assert_eq!(typed(&mut engine, "lisst "), "list ");
+        assert_eq!(typed(&mut engine, "cais list "), "list cái list ");
+        engine.read_before("list cái ", false, Some("list"));
+        assert_eq!(typed(&mut engine, "list ").split(' ').nth(3), Some("lít"));
+        engine.read_before("cái ", false, None);
+        assert_eq!(typed(&mut engine, "list ").split(' ').nth(4), Some("lít"));
+    }
+
+    #[test]
+    fn a_field_that_cannot_be_corrected_gets_no_bold_guesses() {
+        let typed = |line: &str, is_final: bool| {
+            let mut engine = Engine::default();
+            engine.set_final(is_final);
+            let mut out = String::new();
+            for key in line.chars() {
+                if engine.accepts_key(key) {
+                    engine.push_key(key);
+                    continue;
+                }
+                let word = engine.restored(Some(key));
+                out += word.as_deref().unwrap_or(engine.current_word());
+                out.push(key);
+                engine.end_word(key);
+                engine.reset();
+            }
+            out
+        };
+        // Đoán hớ thì chờ từ sau để sửa; không sửa được thì đừng đoán.
+        let line = "thank you for your email, been em ";
+        assert_eq!(typed(line, false), "thank you for your email, been em ");
+        assert_eq!(typed(line, true), "thank you for your email, bên em ");
+        // Câu Anh rõ ràng thì đâu cũng giữ nguyên.
+        for line in [
+            "the list is on the last page of this book. ",
+            "I know where the file is. ",
+        ] {
+            assert_eq!(typed(line, true), line);
+        }
+    }
+
+    #[test]
+    fn a_rescued_word_is_remembered_until_it_is_put_back() {
+        let options = Options::default();
+        let mut engine = Engine::new(options.clone());
+        let mut rescuer = Rescuer::default();
+        let typed = |engine: &mut Engine| {
+            engine.read_before("cái ", false, None);
+            let mut text = String::new();
+            for key in "list".chars() {
+                engine.push_key(key).apply_to(&mut text);
+            }
+            let word = engine.restored(None).unwrap_or(text);
+            engine.reset();
+            word
+        };
+        assert_eq!(typed(&mut engine), "lít");
+        let rescue = rescuer.rescue("gửi em cái lít", false, &options);
+        rescue.iter().for_each(|rescue| engine.heed(rescue));
+        assert_eq!(typed(&mut engine), "list");
+        let back = rescuer.rescue("gửi em cái list", false, &options);
+        back.iter().for_each(|rescue| engine.heed(rescue));
+        assert_eq!(typed(&mut engine), "lít");
     }
 
     #[test]

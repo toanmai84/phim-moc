@@ -65,6 +65,10 @@ $cases = @(
     @('chaof Vieetj,⌫⌫n nhes', 'chào Viện nhé'),
     @('chaof ⇄hello⇄ banj', 'chào hello bạn'),
     @('nguowif ⇄Vieejt⇄ Nam', 'người Vieejt Nam'),
+    # ⇆ là Ctrl+Shift hai lần liền: chữa câu gõ sai chế độ rồi gõ tiếp luôn. Từ đã nhớ chỉ thành tiếng Anh khi gõ xong từ.
+    @('⇄hoom nay toi ddi hocj⇆, ddepj', 'hôm nay toi đi học, đẹp'),
+    @('guwri em cais list⇆ nhes, cais list naof', 'gửi em cái list nhé, cái list nào'),
+    @('xin chaof⇆⇆ banj', 'xin chào bạn'),
     # Lỗi người dùng các bộ gõ khác hay báo: Quỳnh, lưu gõ w cuối, thuở, đẹppp, từ tiếng Anh.
     @('Quynhf cuuws thuowr dduwocj', 'Quỳnh cứu thuở được'),
     @('yes, user ddejppp', 'yes, user đẹppp'),
@@ -152,7 +156,7 @@ function Get-Normalized([string]$s) {
     return ($s -replace "`r`n|`r", "`n").TrimEnd("`n") -replace [char]0xA0, ' '
 }
 
-$script:failed = 0
+$script:failed = 0; $started = Get-Date
 function Test-App([string]$name, [IntPtr]$hwnd) {
     $title = "hwnd:$hwnd"
     # Chromium chỉ dựng cây UI Automation khi được hỏi lần đầu: chờ thấy ô soạn thảo.
@@ -432,9 +436,11 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
     Start-Sleep 5
     # Bỏ các ca dòng lệnh không hỗ trợ: nhiều dòng, Ctrl+A, bôi đen, → ở cuối dòng (chép ký
     # tự của lệnh trước). Bơm ký tự lúc đang gõ dở: Terminal tự bỏ ký tự đó, không đưa tới
-    # bộ gõ (đã ghi vết), nên cũng không thử. Terminal không cho đọc lại chữ: không sửa được từ đầu câu.
+    # bộ gõ (đã ghi vết), nên cũng không thử. Terminal không cho đọc lại chữ: không sửa được từ đầu câu,
+    # và bấm Ctrl+Shift hai lần thì chỉ là đổi đi đổi lại.
+    $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→⇆]|\SⓊ| ⌫|^This option' }) + , @('xin chaof⇆ banj', 'xin chào bạn')
     foreach ($gap in $Gaps) {
-    foreach ($c in ($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→]|\SⓊ| ⌫|^This option' })) {
+    foreach ($c in $terminal) {
         $before = @(Get-Content $out -Encoding UTF8).Count
         & $exe type-window $title ($c[0] + '⏎') $gap keep
         if ($LASTEXITCODE -ne 0) { Write-Host '  [Terminal] dừng: không gõ được'; $script:failed++; break }
@@ -553,6 +559,8 @@ if ($Apps -contains 'Explorer') {
     else { Set-ItemProperty $settings -Name InputMethod -Value $savedMethod -Type DWord }
 }
 
+$crashes = & "$PSScriptRoot\sap.ps1" -Since $started
+if ($crashes) { $script:failed += $crashes }
 if ($script:failed -gt 0) { Write-Host "`nTHẤT BẠI: $script:failed ca sai"; exit 1 }
 if ($screenOff) { Write-Host "`nCác ca đã thử đều đúng, nhưng CHƯA thử click chuột (Windows không vẽ được màn hình)."; exit 0 }
 Write-Host "`nGÕ THẬT ĐỀU ĐÚNG ✔"

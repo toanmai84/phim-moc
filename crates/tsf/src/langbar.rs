@@ -5,9 +5,9 @@
 //! `GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT` (đã có trong `register.rs`).
 //! - Biểu tượng: phím gỗ sáng chữ **V** khi gõ tiếng Việt, gỗ sẫm chữ **E** khi gõ
 //!   tiếng Anh ([`crate::icon`]).
-//! - Click trái: đổi chế độ, giống phím tắt.
+//! - Click trái: đổi chế độ, giống phím tắt. Bấm đúp: chữa câu vừa gõ.
 //! - Click phải: menu chọn kiểu gõ (Telex, Telex đơn giản, VNI), kiểu đặt dấu thanh
-//!   (oà / òa), bật/tắt gõ tắt và bật/tắt tiếng Việt.
+//!   (oà / òa), bật/tắt gõ tắt, bật/tắt tiếng Việt và chữa câu vừa gõ sai chế độ.
 
 use std::cell::Cell;
 
@@ -41,12 +41,12 @@ use phimmoc_engine::{InputMethod, ToneStyle};
 
 use crate::icon::make_icon;
 use crate::service::{
-    Shared, choose_input_method, choose_tone_style, choose_use_macros, input_method, toggle_mode,
-    tone_style, uses_macros,
+    Shared, choose_input_method, choose_tone_style, choose_use_macros, input_method, rescue_key,
+    show_mode, toggle_by_hand, toggle_mode, tone_style, uses_macros,
 };
 use crate::thread::ThreadBound;
 use crate::trace::trace;
-use crate::{CLSID_PHIMMOC, guard, launch};
+use crate::{CLSID_PHIMMOC, guard, launch, rescue};
 
 /// Mã duy nhất cho sink của khay ngôn ngữ (mỗi nút chỉ nhận một sink).
 const SINK_COOKIE: u32 = 1;
@@ -85,6 +85,8 @@ const MENU_VIETNAMESE: u32 = 10;
 /// Mã mục đặt dấu thanh kiểu cũ (bật/tắt).
 const MENU_OLD_TONE: u32 = 20;
 const OLD_TONE_TEXT: &str = "Đặt dấu kiểu cũ (òa, úy)";
+/// Mã mục chữa câu vừa gõ, như bấm phím đổi V/E hai lần liền.
+const MENU_RESCUE: u32 = 11;
 /// Mã mục bật/tắt gõ tắt.
 const MENU_USE_MACROS: u32 = 21;
 const USE_MACROS_TEXT: &str = "Dùng gõ tắt";
@@ -111,6 +113,16 @@ fn vietnamese_text(key: ToggleKey) -> String {
     match key.name() {
         Some(key) => format!("Tiếng Việt ({key})"),
         None => "Tiếng Việt".into(),
+    }
+}
+
+/// Mục chữa câu, kèm cách làm bằng phím.
+fn rescue_text(state: &Shared) -> String {
+    let text = "Chữa câu vừa gõ";
+    match rescue_key(state).map(ToggleKey::name) {
+        Some(Some(key)) => format!("{text} ({key} hai lần)"),
+        Some(None) => format!("{text} (bấm đúp nút này)"),
+        None => text.into(),
     }
 }
 
@@ -190,7 +202,7 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
             // Giữ riêng một bản: lúc menu đang mở, nút này có thể bị gỡ khỏi khay.
             let state = &self.state.get()?.clone();
             if click == TF_LBI_CLK_LEFT {
-                toggle_mode(state, None);
+                toggle_by_hand(state, None);
             } else if click == TF_LBI_CLK_RIGHT {
                 // Khay ngôn ngữ của Windows 8+ không gọi InitMenu: tự hiện menu.
                 if let Some(id) = popup_menu(state, *pt) {
@@ -245,6 +257,7 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
             let flags = if english { 0 } else { TF_LBMENUF_CHECKED };
             let key = state.borrow().toggle_key;
             add(MENU_VIETNAMESE, flags, &vietnamese_text(key))?;
+            add(MENU_RESCUE, 0, &rescue_text(state))?;
             if launch::settings_path().is_some() {
                 add(0, TF_LBMENUF_SEPARATOR, "")?;
                 for (id, text) in WINDOWS {
@@ -311,6 +324,10 @@ impl ITfSource_Impl for LangBarButton_Impl {
 fn menu_command(state: &Shared, id: u32) {
     if id == MENU_VIETNAMESE {
         toggle_mode(state, None);
+    } else if id == MENU_RESCUE {
+        if rescue::run(state, None) {
+            show_mode(state);
+        }
     } else if id == MENU_SETTINGS {
         launch::open_settings("");
     } else if id == MENU_CONVERT {
@@ -442,6 +459,12 @@ fn popup_menu(state: &Shared, pt: POINT) -> Option<u32> {
             flags,
             MENU_VIETNAMESE as usize,
             &HSTRING::from(vietnamese_text(state.borrow().toggle_key)),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_RESCUE as usize,
+            &HSTRING::from(rescue_text(state)),
         );
         if launch::settings_path().is_some() {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());

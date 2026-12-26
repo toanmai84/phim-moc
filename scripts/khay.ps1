@@ -1,5 +1,6 @@
 ﻿# Bấm chuột phải nút V trên taskbar khi đang gõ dở một từ trong ô kiểu cũ (không biết phóng to màn hình):
-# menu phải hiện đúng chỗ con trỏ, không tự chọn mục nào, và từ đang gõ vẫn vào đủ ô nhập.
+# menu phải hiện đúng chỗ con trỏ, không tự chọn mục nào, và từ đang gõ vẫn vào đủ ô nhập. Rồi bấm đúp nút ấy
+# để chữa câu gõ sai chế độ.
 # Cần tiền cảnh khoảng 15 giây, đừng đụng chuột và bàn phím.
 # Cách chạy: .\scripts\khay.ps1 [-E2e phimmoc-e2e.exe]
 param([string]$E2e = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe')
@@ -52,6 +53,20 @@ try {
     if ($r) { Check 'menu nằm ngay trên con trỏ' "$($r.a),$($r.d)" "$($p.x),$($p.y)" }
     Check 'không tự đổi kiểu gõ' (Method) $before
     Check 'từ đang gõ vào đủ ô' ([IO.File]::ReadAllText("$file.txt")) 'việt'
+    # Bấm trái nút V/E: một lần là đổi chế độ, bấm đúp là chữa câu vừa gõ.
+    function Press([string]$keys, [int]$clicks) {
+        if ($keys) { & $exe type-window "hwnd:$h" $keys 20 keep | Out-Null }
+        & $exe tray-menu "$file.bmp" "hwnd:$h" ('◉' * $clicks) | Out-Null
+        if ($LASTEXITCODE) { Write-Host '  SAI : không bấm được nút V/E'; $script:failed++ }
+        Start-Sleep -Milliseconds 300
+        [IO.File]::ReadAllText("$file.txt")
+    }
+    Check 'bấm đúp nút V: chữa từ tiếng Anh' (Press '⌦guwri em cais list' 2) 'gửi em cái list'
+    Check 'bấm đúp lần nữa: trả lại như cũ' (Press '' 2) 'gửi em cái lít'
+    [void](Press '⌦' 1)
+    Check 'bấm đúp nút E: chữa câu Việt' (Press 'hoom nay ddi hocj' 2) 'hôm nay đi học'
+    & $exe type-window "hwnd:$h" ' nhes ' 20 keep | Out-Null; Start-Sleep -Milliseconds 300
+    Check 'chữa xong gõ tiếp bằng V' ([IO.File]::ReadAllText("$file.txt")) 'hôm nay đi học nhé '
 } finally {
     if (-not $edit.HasExited) { $edit.Kill() }
     & "$PSScriptRoot\dll-thu.ps1" -Off

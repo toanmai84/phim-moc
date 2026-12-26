@@ -9,12 +9,13 @@
 //! Không dùng `SendInput`, không cần cửa sổ ở tiền cảnh: không đụng tới bàn phím
 //! hay cửa sổ khác của người dùng. Cần DLL đã đăng ký (xem `scripts/e2e.ps1`).
 //!
-//! Cách chạy: `phimmoc-e2e [số ca ngẫu nhiên] [hạt giống]`, hoặc `phimmoc-e2e stress` (đo độ trễ
-//! và rò tài nguyên).
+//! Cách chạy: `phimmoc-e2e [số ca ngẫu nhiên] [hạt giống]`, hoặc `phimmoc-e2e stress [phần]` (đo độ trễ
+//! và rò tài nguyên; phần: `do-tre`, `ro`, `ngam`, `go-tat`).
 
 #![allow(clippy::expect_used)]
 
 mod ansi;
+mod rescue;
 mod stress;
 
 use std::process::ExitCode;
@@ -27,8 +28,9 @@ use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARA
 use windows::Win32::Foundation::{POINT, POINTL, RECT};
 use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
+    CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+    SRCCOPY, SelectObject,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -1019,6 +1021,14 @@ fn indicator(host: &Host) -> Result<ITfLangBarItemButton> {
     unsafe { mgr.GetItem(&GUID_LBI_INPUTMODE)?.cast() }
 }
 
+/// Chữ trên nút V/E: chế độ thật của bộ gõ.
+fn label(host: &Host) -> String {
+    indicator(host)
+        .and_then(|b| unsafe { b.GetText() })
+        .map(|t| String::from_utf16_lossy(&t))
+        .unwrap_or_else(|_| "(không có nút)".into())
+}
+
 /// Nút V/E phải khớp chế độ đang gõ, có icon, và click vào thì đổi chế độ.
 fn run_indicator_case(host: &mut Host, report: &mut Report) {
     host.reset();
@@ -1388,12 +1398,6 @@ fn saved_dword(subkey: &str, name: &str) -> Option<u32> {
 /// Chọn phím tắt đổi V/E: Ctrl+Space đổi được và không để lại dấu cách; phím tắt không chọn
 /// thì không đổi, và Ctrl+Space vẫn tới ứng dụng.
 fn run_toggle_key_case(host: &mut Host, report: &mut Report) {
-    let label = |host: &Host| {
-        indicator(host)
-            .and_then(|b| unsafe { b.GetText() })
-            .map(|t| String::from_utf16_lossy(&t))
-            .unwrap_or_else(|_| "(không có nút)".into())
-    };
     let choose = |host: &mut Host, code: u32| {
         let saved = unsafe {
             RegSetKeyValueW(
@@ -1493,12 +1497,6 @@ fn run_toggle_key_case(host: &mut Host, report: &mut Report) {
 /// Chế độ V/E được nhớ cho ứng dụng: text service mới (như khi mở lại ứng dụng) phải bắt
 /// đầu bằng chế độ người dùng chọn lần trước.
 fn run_app_memory_case(host: &mut Host, report: &mut Report) {
-    let label = |host: &Host| {
-        indicator(host)
-            .and_then(|b| unsafe { b.GetText() })
-            .map(|t| String::from_utf16_lossy(&t))
-            .unwrap_or_else(|_| "(không có nút)".into())
-    };
     host.reset();
     for (mode, saved, typed) in [("E", 1, "Vieejt"), ("V", 0, "Việt")] {
         host.press(Key::Toggle);
@@ -1854,14 +1852,6 @@ fn run_packet_case(host: &mut Host, report: &mut Report) {
 /// Đổi ngôn ngữ qua lại (Alt+Shift) giữa lúc gõ: sang English thì nút V/E biến mất
 /// và phím đi thẳng; quay lại thì nút hiện lại, gõ tiếng Việt tiếp được, chế độ giữ nguyên.
 fn run_language_switch_case(host: &mut Host, report: &mut Report) {
-    let label = |host: &Host| match indicator(host) {
-        Ok(b) => unsafe {
-            b.GetText()
-                .map(|t| String::from_utf16_lossy(&t))
-                .unwrap_or_default()
-        },
-        Err(_) => "(không có nút)".to_string(),
-    };
     for round in 0..3 {
         host.reset();
         for k in keys_of("Vieej") {
@@ -1973,22 +1963,35 @@ fn tray_v_pixels() -> usize {
 
 /// Màu mặt phím V (RGB 227,176,113, xem `tsf/src/icon.rs`); nút E không có màu này.
 fn is_v_wood(p: u32) -> bool {
-    let near = |shift: u32, want: u32| ((p >> shift) & 0xff).abs_diff(want) <= 6;
-    near(16, 227) && near(8, 176) && near(0, 113)
+    is_near(p, [227, 176, 113])
+}
+
+fn is_e_wood(p: u32) -> bool {
+    is_near(p, [112, 74, 48])
+}
+
+fn is_near(pixel: u32, want: [u32; 3]) -> bool {
+    let parts = [pixel >> 16 & 0xff, pixel >> 8 & 0xff, pixel & 0xff];
+    parts.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 6)
 }
 
 /// Chụp vùng `width` x `height` ở góc dưới phải màn hình: (điểm ảnh 0x00RRGGBB, rộng,
 /// cao, x gốc, y gốc).
 fn capture_bottom_right(width: i32, height: i32) -> (Vec<u32>, i32, i32, i32, i32) {
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let (cw, ch) = (w.min(width), h.min(height));
+    let px = capture((w - cw, h - ch), (cw, ch));
+    (px, cw, ch, w - cw, h - ch)
+}
+
+/// Chụp một vùng màn hình, kể cả cửa sổ trong suốt.
+fn capture((x, y): (i32, i32), (cw, ch): (i32, i32)) -> Vec<u32> {
     unsafe {
-        let w = GetSystemMetrics(SM_CXSCREEN);
-        let h = GetSystemMetrics(SM_CYSCREEN);
-        let (cw, ch) = (w.min(width), h.min(height));
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
         let bmp = CreateCompatibleBitmap(screen, cw, ch);
         let old = SelectObject(mem, bmp.into());
-        let _ = BitBlt(mem, 0, 0, cw, ch, Some(screen), w - cw, h - ch, SRCCOPY);
+        let _ = BitBlt(mem, 0, 0, cw, ch, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
         SelectObject(mem, old);
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -2015,7 +2018,7 @@ fn capture_bottom_right(width: i32, height: i32) -> (Vec<u32>, i32, i32, i32, i3
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
-        (px, cw, ch, w - cw, h - ch)
+        px
     }
 }
 
@@ -2059,6 +2062,8 @@ fn run_tray_menu(path: &str, target: Option<HWND>, keys: &str) -> ExitCode {
         },
     };
     eprintln!("[menu khay] dựng xong cửa sổ");
+    // Mỗi `◉` là một lần bấm chuột trái (đổi V/E) thay cho mở menu.
+    let clicks = keys.matches('◉').count();
     bring_to_front(front);
     if let Some(h) = host.as_mut() {
         h.switch_to(0);
@@ -2068,7 +2073,7 @@ fn run_tray_menu(path: &str, target: Option<HWND>, keys: &str) -> ExitCode {
     let wood: Vec<(i32, i32)> = px
         .iter()
         .enumerate()
-        .filter(|(_, p)| is_v_wood(**p))
+        .filter(|(_, p)| is_v_wood(**p) || clicks > 0 && is_e_wood(**p))
         .map(|(i, _)| (i as i32 % cw, i as i32 / cw))
         .collect();
     if wood.len() < 20 || unsafe { GetForegroundWindow() } != front {
@@ -2101,6 +2106,21 @@ fn run_tray_menu(path: &str, target: Option<HWND>, keys: &str) -> ExitCode {
             },
         },
     };
+    if clicks > 0 {
+        let press = |flags| {
+            unsafe { SendInput(&[mouse(flags)], std::mem::size_of::<INPUT>() as i32) };
+            wait_pumping(40);
+        };
+        press(MOUSEEVENTF_MOVE);
+        for _ in 0..clicks {
+            press(MOUSEEVENTF_LEFTDOWN);
+            press(MOUSEEVENTF_LEFTUP);
+            wait_pumping(60);
+        }
+        wait_pumping(400);
+        println!("[menu khay] đã bấm trái {clicks} lần tại ({x},{y})");
+        return ExitCode::SUCCESS;
+    }
     // Menu chạy vòng lặp riêng ngay trên luồng này (TrackPopupMenu) cho tới khi đóng:
     // chụp màn hình và bấm Esc phải làm từ luồng khác.
     // Đã chọn một mục thì để nguyên cửa sổ mà mục đó mở ra.
@@ -2651,6 +2671,16 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
                 (VK_SPACE.0, true),
                 (VK_LCONTROL.0, true),
             ]),
+            // Ctrl+Shift hai lần liền: chữa câu vừa gõ.
+            '⇆' => {
+                let once = [
+                    (VK_LCONTROL.0, false),
+                    (VK_LSHIFT.0, false),
+                    (VK_LSHIFT.0, true),
+                    (VK_LCONTROL.0, true),
+                ];
+                Some(once.repeat(2))
+            }
             '←' => Some(tap(VK_LEFT.0)),
             '→' => Some(tap(VK_RIGHT.0)),
             '⏎' => Some(tap(VK_RETURN.0)),
@@ -2665,13 +2695,13 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             _ => None,
         };
         if let Some(seq) = special {
-            if !press_sequence_timed(window, &seq, gap_ms.max(30)) {
+            if !press_sequence_timed(window, &seq, if ch == '⇆' { 45 } else { gap_ms.max(30) }) {
                 println!("[gõ thật] cửa sổ mất tiền cảnh, dừng để không gõ nhầm");
                 ok = false;
                 break;
             }
             // Để bộ dò Ctrl+Shift (nếu nhầm) kịp đổi chế độ trước phím sau.
-            if ch == '⇦' {
+            if matches!(ch, '⇦' | '⇆') {
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
             continue;
@@ -3141,7 +3171,13 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
     }
 }
 
-const LIFETIMES: [&str; 3] = ["luồng thoát", "luồng TSF thoát", "gỡ COM"];
+const LIFETIMES: [&str; 5] = [
+    "luồng thoát",
+    "luồng TSF thoát",
+    "luồng thoát lúc phím gỗ đang hiện",
+    "ứng dụng thoát lúc phím gỗ đang hiện",
+    "gỡ COM",
+];
 
 /// Ứng dụng dọn dẹp ẩu không được sập vì bộ gõ. Mỗi ca chạy trong một tiến trình riêng
 /// (`phimmoc-e2e lifetime <ca>`), vì hỏng ở đây là chết cả tiến trình.
@@ -3156,6 +3192,18 @@ fn run_lifetime_cases(report: &mut Report) {
             .map_or_else(|e| e.to_string(), |s| s.to_string());
         report.check(case, &[], "exit code: 0", &status);
     }
+}
+
+/// Đổi chế độ rồi bỏ mặc mọi thứ ngay lúc phím gỗ V/E đang hiện. Trả về: nó có hiện thật không.
+fn leave_with_mode_shown() -> Result<bool> {
+    let mut host = Host::new()?;
+    bring_to_front(host.main);
+    host.switch_language()?;
+    host.switch_to(0);
+    host.press(Key::Toggle);
+    wait_pumping(150);
+    std::mem::forget(host);
+    Ok(rescue::bubble().is_some())
 }
 
 fn run_lifetime(case: &str) -> ExitCode {
@@ -3190,6 +3238,14 @@ fn run_lifetime(case: &str) -> ExitCode {
         })
         .join()
         .is_ok_and(|r| r.is_ok()),
+        "luồng thoát lúc phím gỗ đang hiện" => {
+            let shown = std::thread::spawn(|| leave_with_mode_shown().is_ok_and(|shown| shown));
+            shown.join().is_ok_and(|shown| shown)
+        }
+        "ứng dụng thoát lúc phím gỗ đang hiện" => {
+            let shown = leave_with_mode_shown().is_ok_and(|shown| shown);
+            std::process::exit(i32::from(!shown));
+        }
         // `CoUninitialize` cuối cùng của tiến trình gỡ mọi DLL của COM, không hỏi
         // `DllCanUnloadNow`; TSF và bộ đếm giờ thì vẫn có thể gọi vào bộ gõ.
         "gỡ COM" => {
@@ -3291,7 +3347,7 @@ fn main() -> ExitCode {
     // SAFETY: đặt trước khi tạo luồng hay nạp DLL nào đọc biến môi trường.
     unsafe { std::env::set_var("PHIMMOC_SETTINGS_KEY", test_settings_key()) };
     let code = if std::env::args().nth(1).as_deref() == Some("stress") {
-        stress::run()
+        stress::run(std::env::args().nth(2).as_deref())
     } else {
         run_all(random_cases, seed)
     };
@@ -3301,6 +3357,8 @@ fn main() -> ExitCode {
 }
 
 fn run_all(random_cases: usize, seed: u64) -> ExitCode {
+    // Mô hình tham chiếu không biết chữa câu: các ca khác bấm Ctrl+Shift hai lần liền chỉ là đổi hai lần.
+    let _ = phimmoc_config::save(phimmoc_config::rescue_setting(false));
     let mut host = match Host::new() {
         Ok(h) => h,
         Err(e) => {
@@ -3541,6 +3599,8 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     run_trust_test_case(&mut host, &mut report);
     run_app_memory_case(&mut host, &mut report);
     run_toggle_key_case(&mut host, &mut report);
+    rescue::run(&mut host, &mut report);
+    rescue::run_bubble(&mut host, &mut report);
     run_password_case(&mut host, &mut report);
     run_read_only_case(&mut host, &mut report);
     run_packet_case(&mut host, &mut report);

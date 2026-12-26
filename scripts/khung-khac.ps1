@@ -12,7 +12,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $Kinds = @($Kinds -split ',' | ForEach-Object { $_.Trim() })
 $exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
 $tmp = Join-Path $env:TEMP "phimmoc-khung-$PID"; New-Item -ItemType Directory $tmp | Out-Null
-$script:failed = 0; $script:passed = 0
+$script:failed = 0; $script:passed = 0; $started = Get-Date
 Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class Khung {
@@ -234,5 +234,7 @@ try {
     & "$PSScriptRoot\dll-thu.ps1" -Off
     Start-Sleep -Milliseconds 800; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
+$crashes = & "$PSScriptRoot\sap.ps1" -Since $started
+if ($crashes) { $script:failed += $crashes }
 Write-Host "`n$script:passed ca đúng, $script:failed ca sai$(if ($skipped) { ", bỏ qua: $($skipped -join ', ')" })"
 if ($script:failed -or -not $script:passed) { exit 1 }

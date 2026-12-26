@@ -74,6 +74,8 @@ lấy chữ thường: ass → as.
 PHÍM TẮT
 • Ctrl+Shift (bấm rồi thả) hoặc nút V/E trên thanh tác vụ: đổi tiếng Việt / tiếng Anh. Đổi được \
 trong cài đặt.
+• Bấm phím hay nút đó hai lần liền: chữa câu vừa gõ sai chế độ (hoom nay → hôm nay), rồi gõ tiếp luôn. Bấm \
+hai lần nữa thì trả lại như cũ.
 • Chuột phải vào nút V/E: chọn kiểu gõ, chuyển mã, cài đặt.
 • Alt+Shift hoặc Win+Space: chuyển giữa Phím Mộc và bàn phím khác của Windows.
 
@@ -141,13 +143,15 @@ fn report() -> String {
     };
     format!(
         "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
+         Phím đổi V/E: {}\r\nBấm hai lần để chữa câu: {}\r\nPhím gỗ cạnh con trỏ: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
         windows_version(),
         on(saved.spell_check()),
         on(saved.bracket_vowels()),
         on(saved.quick_consonants()),
         on(saved.esc_undoes_marks()),
         saved.toggle_key().name().unwrap_or("không dùng"),
+        on(saved.twice_rescues()),
+        on(saved.show_mode_at_caret()),
         on(!saved.vietnamese_in_password()),
         on(saved.use_macros()),
         config::macros().iter().count(),

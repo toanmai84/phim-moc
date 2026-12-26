@@ -18,8 +18,8 @@ use std::rc::Rc;
 
 use phimmoc_config::{self as settings, ToggleKey};
 use phimmoc_engine::{
-    Earlier, Engine, InputMethod, MAX_MACRO_NAME, MAX_WORD_KEYS, Macros, Options, Symbols,
-    ToneStyle, ends_macro, fill_time, glues_word, is_function_name,
+    Earlier, Engine, InputMethod, MAX_MACRO_NAME, MAX_WORD_KEYS, Macros, Options, Rescue, Rescuer,
+    Symbols, ToneStyle, ends_macro, fill_time, glues_word, is_function_name,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Globalization::{CP_UTF8, GetACP};
@@ -32,11 +32,11 @@ use windows::Win32::UI::Input::Ime::{
     ImmGetDefaultIMEWnd, ImmReleaseContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicode,
-    VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
-    VK_LWIN, VK_MEDIA_PLAY_PAUSE, VK_MENU, VK_NUMLOCK, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET,
-    VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SPACE,
+    GetAsyncKeyState, GetDoubleClickTime, GetFocus, GetKeyState, GetKeyboardState, INPUT, INPUT_0,
+    INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    SendInput, ToUnicode, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LCONTROL,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MEDIA_PLAY_PAUSE, VK_MENU, VK_NUMLOCK, VK_NUMPAD0, VK_NUMPAD9,
+    VK_PACKET, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SPACE,
     VK_VOLUME_MUTE,
 };
 use windows::Win32::UI::TextServices::*;
@@ -50,7 +50,7 @@ use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, imple
 
 use crate::thread::ThreadBound;
 use crate::trace::trace;
-use crate::{click, guard, langbar, launch, tk};
+use crate::{bubble, click, guard, langbar, launch, rescue, tk};
 
 /// Phím tắt chuyển tiếng Việt / tiếng Anh: bấm Ctrl+Shift rồi thả, không kèm phím khác
 /// (giống Unikey). Ctrl+Shift+T, Ctrl+Shift+click… không tính.
@@ -91,6 +91,9 @@ impl ToggleChord {
 #[derive(Debug, Default)]
 struct ChordPoll {
     armed: bool,
+    /// Đang giữ cả hai phím, và số lần đã giữ cả hai kể từ lúc bấm phím đầu tiên.
+    both: bool,
+    times: u32,
     /// Đã có phím khác bấm kèm Ctrl+Shift (Ctrl+Shift+T, Ctrl+Shift+→…): không đổi chế độ
     /// cho tới khi thả hết, kể cả khi phím kia được thả trước.
     spoiled: bool,
@@ -100,8 +103,8 @@ struct ChordPoll {
 enum PollStep {
     /// Còn đang giữ phím, đọc tiếp.
     Continue,
-    /// Đã thả hết sau một lần Ctrl+Shift sạch: đổi chế độ.
-    Fire,
+    /// Đã thả hết sau một hay nhiều lần Ctrl+Shift sạch (giữ Ctrl, bấm Shift hai lần): đổi chế độ.
+    Fire(u32),
     /// Đã thả hết, không có gì để làm.
     Done,
 }
@@ -116,13 +119,15 @@ impl ChordPoll {
             }
         } else if ctrl && shift && !self.spoiled {
             self.armed = true;
+            self.times += u32::from(!self.both);
         }
+        self.both = ctrl && shift;
         if ctrl || shift {
             return PollStep::Continue;
         }
-        self.spoiled = false;
-        if std::mem::take(&mut self.armed) {
-            PollStep::Fire
+        let done = std::mem::take(self);
+        if done.armed {
+            PollStep::Fire(done.times)
         } else {
             PollStep::Done
         }
@@ -184,8 +189,8 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
             stop_poll(&state);
             let fired_by_events = std::mem::take(&mut state.borrow_mut().chord_fired);
             trace!("poll {step:?} (đã đổi qua sự kiện: {fired_by_events})");
-            if step == PollStep::Fire && !fired_by_events {
-                toggle_mode(&state, None);
+            if let (PollStep::Fire(times), false) = (step, fired_by_events) {
+                (0..times.min(2)).for_each(|_| toggle_by_hand(&state, None));
             }
         }
         Ok(())
@@ -262,7 +267,7 @@ struct Word {
 #[derive(Default)]
 pub(crate) struct State {
     thread_mgr: Option<ITfThreadMgr>,
-    client_id: u32,
+    pub(crate) client_id: u32,
     key_sink_advised: bool,
     /// Mã đăng ký của [`FocusSink`].
     focus_cookie: Option<u32>,
@@ -274,6 +279,13 @@ pub(crate) struct State {
     poll_timer: usize,
     /// Tổ hợp Ctrl+Shift đang giữ đã đổi chế độ qua sự kiện phím: bộ dò thứ hai bỏ qua.
     chord_fired: bool,
+    /// Lúc bấm phím hay nút đổi V/E lần trước, nếu từ đó chưa có phím nào khác (mili giây).
+    toggled_at: Option<u64>,
+    /// Bấm hai lần liền thì chữa câu vừa gõ.
+    twice_rescues: bool,
+    /// Hiện phím gỗ V/E cạnh con trỏ mỗi khi đổi.
+    show_mode: bool,
+    pub(crate) rescuer: Rescuer,
     /// Chế độ tiếng Anh: không biến đổi phím nào. Mỗi ứng dụng nhớ riêng (`settings`).
     pub(crate) english: bool,
     /// Người dùng cho bỏ dấu cả ở ô mật khẩu.
@@ -352,6 +364,18 @@ impl State {
     fn composition(&self) -> Option<ITfComposition> {
         self.word.composition.borrow().clone()
     }
+
+    /// `text`: chữ đứng trước con trỏ; xem [`Rescuer::rescue`].
+    pub(crate) fn rescue(&mut self, text: &str, cut: bool) -> Option<Rescue> {
+        self.rescuer.rescue(text, cut, self.engine.options())
+    }
+
+    /// Đã thay chữ trong ô nhập xong.
+    pub(crate) fn rescued(&mut self, rescue: &Rescue) {
+        self.engine.heed(rescue);
+        self.recent = None;
+        self.last_char = None;
+    }
 }
 
 pub(crate) type Shared = Rc<RefCell<State>>;
@@ -407,6 +431,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             drop(sink);
             late::flush();
             stop_poll(state);
+            bubble::hide();
             if let (Some(tm), Some(cookie)) = (&thread_mgr, focus) {
                 if let Ok(source) = tm.cast::<ITfSource>() {
                     let _ = unsafe { source.UnadviseSink(cookie) };
@@ -505,7 +530,10 @@ impl ITfThreadFocusSink_Impl for FocusSink_Impl {
             // đổi chế độ của ứng dụng này.
             let state = self.state.get()?;
             stop_poll(state);
-            state.borrow_mut().toggle = ToggleChord::default();
+            bubble::hide();
+            let mut s = state.borrow_mut();
+            s.toggle = ToggleChord::default();
+            s.rescuer.forget();
             Ok(())
         })
     }
@@ -588,6 +616,7 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
         let last = key_char(vk, lparam).filter(|c| !c.is_control());
         let command = command_down();
         let mut s = state.borrow_mut();
+        s.toggled_at = None;
         if s.composed.is_empty() {
             // Hết một từ quá dài đã được chốt từng khúc (xem `LONG_PIECE`).
             s.engine.reset();
@@ -944,19 +973,30 @@ impl ITfEditSession_Impl for CorrectSession_Impl {
                 let put: Vec<u16> = change.put.encode_utf16().collect();
                 return unsafe { range.SetText(ec, 0, &put) };
             }
-            let ctx_comp: ITfContextComposition = d.context.cast()?;
-            let sink: ITfCompositionSink = CompositionSink {
-                state: ThreadBound::new(d.state.clone()),
-            }
-            .into();
-            let started = unsafe { ctx_comp.StartComposition(ec, &range, &sink)? };
-            let mut s = d.state.borrow_mut();
-            s.word.composition.replace(Some(started));
-            s.word.context.replace(Some(d.context.clone()));
-            s.composed = change.whole;
-            Ok(())
+            open_word(&d.state, &d.context, ec, &range, change.whole)
         })
     }
+}
+
+/// Mở lại `range` thành từ đang gõ, với chữ mới `text`: lần sửa sau mới ghi vào ô.
+pub(crate) fn open_word(
+    state: &Shared,
+    ctx: &ITfContext,
+    ec: u32,
+    range: &ITfRange,
+    text: String,
+) -> Result<()> {
+    let compositions: ITfContextComposition = ctx.cast()?;
+    let sink: ITfCompositionSink = CompositionSink {
+        state: ThreadBound::new(state.clone()),
+    }
+    .into();
+    let started = unsafe { compositions.StartComposition(ec, range, &sink)? };
+    let mut s = state.borrow_mut();
+    s.word.composition.replace(Some(started));
+    s.word.context.replace(Some(ctx.clone()));
+    s.composed = text;
+    Ok(())
 }
 
 /// Con trỏ nhập chữ, nếu không có vùng nào đang bôi đen.
@@ -974,7 +1014,7 @@ fn caret(ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
 
 /// Ứng dụng không cho sửa văn bản (chỉ đọc, ô đặc biệt…): bỏ từ đang gõ, chốt
 /// phần đã hiện (nếu có) và trả phím lại cho ứng dụng, để không bao giờ mất phím.
-fn update_or_give_up(state: &Shared, ctx: &ITfContext, commit: bool) -> bool {
+pub(crate) fn update_or_give_up(state: &Shared, ctx: &ITfContext, commit: bool) -> bool {
     if update(state, ctx, commit).is_ok() {
         return true;
     }
@@ -1057,7 +1097,7 @@ impl ITfEditSession_Impl for CaretCheck_Impl {
 /// Ô nhập không biết TSF (EDIT cổ điển, phần mềm cũ): Windows giả lập IMM32 cho nó và đánh
 /// dấu context là "tạm thời" (cờ 0x4). Chromium cũng tự nhận là "tạm thời" nhưng kèm
 /// `NOHIDDENTEXT` (0xc) và hiểu TSF thật: phát lại phím cho nó thì Enter bị mất.
-fn is_imm32(ctx: &ITfContext) -> bool {
+pub(crate) fn is_imm32(ctx: &ITfContext) -> bool {
     unsafe { ctx.GetStatus() }.is_ok_and(|s| {
         s.dwStaticFlags & (TF_SS_TRANSITORY | TS_SS_NOHIDDENTEXT) == TF_SS_TRANSITORY
     })
@@ -1071,7 +1111,7 @@ fn is_read_only(ctx: &ITfContext) -> bool {
 /// Context do chính Windows dựng lên cho cửa sổ không biết TSF. Windows Terminal tự khai context
 /// thật của nó là "tạm thời" y như vậy, chỉ khác ở hai bit cao này (đo trên Windows 11, không có
 /// trong tài liệu). Không thấy bit nào thì coi là ô nhập thật: gõ được tiếng Việt như thường.
-fn is_emulated(ctx: &ITfContext) -> bool {
+pub(crate) fn is_emulated(ctx: &ITfContext) -> bool {
     const BY_WINDOWS: u32 = 0xC000_0000;
     unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & BY_WINDOWS != 0)
 }
@@ -1363,7 +1403,7 @@ fn focus_takes_no_text(ctx: &ITfContext, repeat: bool) -> bool {
 
 /// Cửa sổ còn sống và thuộc tiến trình này. Windows 11 có lúc báo cho luồng mới một con trỏ nhập chữ
 /// nằm ở cửa sổ đã huỷ của tiến trình khác.
-fn belongs_here(window: HWND) -> bool {
+pub(crate) fn belongs_here(window: HWND) -> bool {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
     process == unsafe { GetCurrentProcessId() }
@@ -1522,7 +1562,7 @@ fn drops_early_enter() -> bool {
 }
 
 /// Tên lớp của cửa sổ đang nhận phím.
-fn focused_class() -> String {
+pub(crate) fn focused_class() -> String {
     let mut name = [0u16; 128];
     let n = unsafe { GetClassNameW(GetFocus(), &mut name) }.max(0) as usize;
     String::from_utf16_lossy(name.get(..n).unwrap_or_default())
@@ -1798,6 +1838,8 @@ fn apply_settings(state: &Shared) {
     {
         let mut s = state.borrow_mut();
         s.vietnamese_in_password = saved.vietnamese_in_password();
+        s.twice_rescues = saved.twice_rescues();
+        s.show_mode = saved.show_mode_at_caret();
         s.esc_undoes_marks = saved.esc_undoes_marks();
     }
     let key = saved.toggle_key();
@@ -1897,8 +1939,50 @@ pub(crate) fn choose_tone_style(state: &Shared, style: ToneStyle) {
     use_options(state, |o| o.tone_style = style);
 }
 
+/// Người dùng vừa bấm phím tắt hay nút đổi V/E. Hai lần liền nhau, không gõ gì ở giữa, là nhờ chữa câu vừa gõ;
+/// không có gì để chữa thì chỉ là đổi đi đổi lại.
+pub(crate) fn toggle_by_hand(state: &Shared, ctx: Option<&ITfContext>) {
+    /// Bấm một tổ hợp hai phím chậm hơn bấm chuột.
+    const TWICE_MS: u32 = 600;
+    let twice = {
+        let now = unsafe { GetTickCount64() };
+        let wait = u64::from(unsafe { GetDoubleClickTime() }.max(TWICE_MS));
+        let mut s = state.borrow_mut();
+        let last = s.toggled_at.replace(now).filter(|_| s.twice_rescues);
+        let twice = last.is_some_and(|last| now.saturating_sub(last) <= wait);
+        if twice {
+            s.toggled_at = None;
+        }
+        twice
+    };
+    if !(twice && rescue::run(state, ctx)) {
+        toggle_mode(state, ctx);
+    }
+    show_mode(state);
+}
+
+/// Phím mà bấm hai lần liền thì chữa câu vừa gõ, nếu đang bật.
+pub(crate) fn rescue_key(state: &Shared) -> Option<ToggleKey> {
+    let s = state.borrow();
+    s.twice_rescues.then_some(s.toggle_key)
+}
+
+/// Cho người dùng thấy chế độ hiện tại ngay cạnh con trỏ.
+pub(crate) fn show_mode(state: &Shared) {
+    if state.borrow().show_mode {
+        bubble::show(state);
+    }
+}
+
 /// Chốt từ đang gõ rồi đổi chế độ Việt / Anh, nhớ cho ứng dụng này.
 pub(crate) fn toggle_mode(state: &Shared, ctx: Option<&ITfContext>) {
+    settle_word(state, ctx);
+    let english = !state.borrow().english;
+    set_english(state, english);
+}
+
+/// Chốt từ đang gõ, trước khi đổi chế độ.
+pub(crate) fn settle_word(state: &Shared, ctx: Option<&ITfContext>) {
     follow_context(state, ctx);
     if let Some(ctx) = ctx {
         drop_if_caret_moved(state, ctx);
@@ -1912,15 +1996,29 @@ pub(crate) fn toggle_mode(state: &Shared, ctx: Option<&ITfContext>) {
             None => end_composition_async(state),
         }
     }
-    let english = {
+}
+
+pub(crate) fn set_english(state: &Shared, english: bool) {
+    {
         let mut s = state.borrow_mut();
-        s.english = !s.english;
+        s.english = english;
         s.recent = None;
-        s.english
-    };
+    }
     launch::save_app_english(english);
     trace!("đổi chế độ: tiếng Anh = {english}");
     langbar::notify(state);
+}
+
+/// Ô đang nhận phím, khi không có sự kiện phím nào cho biết.
+pub(crate) fn focused_context(state: &Shared) -> Option<ITfContext> {
+    let thread_mgr = state.borrow().thread_mgr.clone()?;
+    unsafe { thread_mgr.GetFocus().ok()?.GetTop().ok() }
+}
+
+/// Chữ trong ô này là của người dùng, và bộ gõ được phép sửa.
+pub(crate) fn takes_text(state: &Shared, ctx: &ITfContext) -> bool {
+    let hidden = !state.borrow().vietnamese_in_password && is_password(state, ctx);
+    !keyboard_disabled(ctx) && !is_read_only(ctx) && !hidden
 }
 
 impl ITfKeyEventSink_Impl for KeySink_Impl {
@@ -1997,7 +2095,7 @@ impl ITfKeyEventSink_Impl for KeySink_Impl {
             if is_ctrl_space(state, pic.as_ref(), wparam.0 as u32) {
                 // Giữ phím lâu thì phím tự lặp: vẫn nuốt nhưng chỉ đổi một lần.
                 if !is_repeat(lparam) {
-                    toggle_mode(state, pic.as_ref());
+                    toggle_by_hand(state, pic.as_ref());
                 }
                 return Ok(true.into());
             }
@@ -2028,18 +2126,18 @@ fn overtakes(wparam: WPARAM) -> bool {
 }
 
 /// Một phím được thả (từ OnTestKeyUp hoặc OnKeyUp; gọi cả hai cho cùng một lần thả thì
-/// chỉ đổi chế độ một lần, vì `key_up` đã gỡ chốt). Không bao giờ "ăn" phím thả: ứng
+/// chỉ đổi chế độ một lần, vì `key_up` đã gỡ chốt). Giữ Ctrl rồi bấm Shift hai lần là đổi hai lần. Không bao giờ "ăn" phím thả: ứng
 /// dụng vẫn phải biết Ctrl/Shift đã được nhả.
 fn key_released(state: &Shared, ctx: Option<&ITfContext>, wparam: WPARAM) -> Result<BOOL> {
     let fire = {
         let mut s = state.borrow_mut();
-        let fire = s.toggle.key_up(wparam.0 as u32) && !s.chord_fired;
+        let fire = s.toggle.key_up(wparam.0 as u32);
         s.chord_fired |= fire;
         fire
     };
     trace!("  release {} fire={fire}", key_label(wparam));
     if fire {
-        toggle_mode(state, ctx);
+        toggle_by_hand(state, ctx);
     }
     Ok(false.into())
 }
@@ -2124,6 +2222,8 @@ impl ITfEditSession_Impl for EditSession_Impl {
                     let before = text_before(&range, ec);
                     let mut s = d.state.borrow_mut();
                     s.reads_text |= !before.is_empty();
+                    // Không đọc được chữ đứng trước thì cũng không quay lại sửa được.
+                    s.engine.set_final(before.is_empty());
                     match s.last_char {
                         Some(c) if !s.reads_text => c.to_string(),
                         _ => before,
@@ -2444,7 +2544,25 @@ mod tests {
         assert_eq!(p.step(true, false, false), PollStep::Continue);
         assert_eq!(p.step(true, true, false), PollStep::Continue);
         assert_eq!(p.step(true, false, false), PollStep::Continue);
-        assert_eq!(p.step(false, false, false), PollStep::Fire);
+        assert_eq!(p.step(false, false, false), PollStep::Fire(1));
+    }
+
+    #[test]
+    fn holding_ctrl_and_pressing_shift_twice_counts_twice() {
+        let mut p = ChordPoll::default();
+        for shift in [true, true, false, true, true, false] {
+            assert_eq!(p.step(true, shift, false), PollStep::Continue);
+        }
+        assert_eq!(p.step(false, false, false), PollStep::Fire(2));
+        p.step(true, true, false);
+        assert_eq!(p.step(false, false, false), PollStep::Fire(1));
+        let mut c = ToggleChord::default();
+        c.key_down(CTRL, false, mods(false, false));
+        for _ in 0..2 {
+            c.key_down(SHIFT, false, mods(true, false));
+            assert!(c.key_up(SHIFT));
+        }
+        assert!(!c.key_up(CTRL));
     }
 
     #[test]
@@ -2469,7 +2587,7 @@ mod tests {
         assert_eq!(p.step(false, false, false), PollStep::Done);
         // Lần bấm Ctrl+Shift sạch sau đó vẫn đổi được.
         p.step(true, true, false);
-        assert_eq!(p.step(false, false, false), PollStep::Fire);
+        assert_eq!(p.step(false, false, false), PollStep::Fire(1));
     }
 
     #[test]

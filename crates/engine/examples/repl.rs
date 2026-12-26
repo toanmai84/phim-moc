@@ -4,13 +4,15 @@
 //! cargo run -p phimmoc-engine --example repl            # Telex
 //! cargo run -p phimmoc-engine --example repl -- vni     # VNI
 //! cargo run -p phimmoc-engine --example repl -- simple  # Simple Telex
+//! cargo run -p phimmoc-engine --example repl -- telex sua  # Chữa câu gõ sai chế độ
+//! cargo run -p phimmoc-engine --example repl -- telex chot # Ô không cho sửa lại từ đã chốt (Excel)
 //! ```
 //! Gõ một dòng rồi Enter để xem kết quả. Dòng trống hoặc Ctrl+Z để thoát. Trong dòng, `⌫` là phím
 //! xoá lùi: xoá về từ đã gõ xong rồi gõ tiếp thì từ đó mở lại, như trong ô nhập thật.
 
 use std::io::{self, BufRead, Write};
 
-use phimmoc_engine::{Engine, InputMethod, Options, convert, glues_word};
+use phimmoc_engine::{Engine, InputMethod, Options, Rescuer, convert, glues_word};
 
 fn main() -> io::Result<()> {
     let input_method = match std::env::args().nth(1).as_deref() {
@@ -22,6 +24,7 @@ fn main() -> io::Result<()> {
         input_method,
         ..Options::default()
     };
+    let way = std::env::args().nth(2);
     println!("Phím Mộc — {input_method:?}. Dòng trống để thoát.");
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -30,7 +33,11 @@ fn main() -> io::Result<()> {
         if line.is_empty() {
             break;
         }
-        let shown = if line.contains('⌫') {
+        let shown = if way.as_deref() == Some("chot") {
+            one_way(&line, &options)
+        } else if way.is_some() {
+            rescued(&line, &options)
+        } else if line.contains('⌫') {
             with_backspace(&line, &options)
         } else {
             convert(&line, &options)
@@ -39,6 +46,37 @@ fn main() -> io::Result<()> {
         stdout.flush()?;
     }
     Ok(())
+}
+
+fn one_way(line: &str, options: &Options) -> String {
+    let mut engine = Engine::new(options.clone());
+    engine.set_final(true);
+    let mut out = String::new();
+    for key in line.chars() {
+        if engine.accepts_key(key) {
+            engine.push_key(key);
+            continue;
+        }
+        let word = engine.restored(Some(key));
+        out += word.as_deref().unwrap_or(engine.current_word());
+        out.push(key);
+        engine.end_word(key);
+        engine.reset();
+    }
+    out + engine.current_word()
+}
+
+fn rescued(line: &str, options: &Options) -> String {
+    match Rescuer::default().rescue(line, false, options) {
+        Some(rescue) => {
+            let keep = line.chars().count().saturating_sub(rescue.delete);
+            line.chars()
+                .take(keep)
+                .chain(rescue.insert.chars())
+                .collect()
+        }
+        None => line.to_owned(),
+    }
 }
 
 fn with_backspace(line: &str, options: &Options) -> String {

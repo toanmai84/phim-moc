@@ -4,6 +4,8 @@
 //! Gặp đúng các từ này thì giữ nguyên cả hai chữ. Chỉ nhận từ mà bản một chữ không có nghĩa: gõ
 //! "carr" để được "car", "off" để được "of", "tesst" để được "test" vẫn như cũ.
 
+use std::cmp::Ordering;
+
 /// Chỉ khi cả từ đúng bằng mục này: gõ thêm chữ khác ("passte" → paste) thì lại là huỷ dấu.
 const WHOLE: &[&str] = &[
     "amass", "arr", "bass", "boss", "buff", "chess", "cuff", "duff", "gauss", "geoff", "guess",
@@ -419,8 +421,6 @@ const STARTS: &[&str] = &[
     "sassy",
     "saussur",
     "serra",
-    "serran",
-    "serrat",
     "session",
     "sierra",
     "sissy",
@@ -550,7 +550,7 @@ pub(crate) fn is_one_of(words: &[&str], keys: &[char]) -> bool {
 /// Từ vừa gõ xong chắc chắn là tiếng Anh dù ghép được thành âm tiết tiếng Việt. "USA" chỉ khi viết
 /// hoa cả: "usa" là cách gõ "úa", "ddr" là "đr". "ARN", "mARN" (sách sinh học) cũng vậy: "marn" là "mản".
 pub(crate) fn is_common_word(keys: &[char]) -> bool {
-    is_one_of(NOT_VIETNAMESE, keys)
+    is_in_order(NOT_VIETNAMESE, keys)
         || matches!(keys, ['U', 'S', 'A'] | ['D', 'D', 'R'])
         || matches!(keys, ['A', 'R', 'N'] | ['m' | 'r' | 't', 'A', 'R', 'N'])
 }
@@ -558,17 +558,57 @@ pub(crate) fn is_common_word(keys: &[char]) -> bool {
 /// Các phím đã gõ là một trong những từ trên có chữ đúp (không kể hoa thường).
 pub(crate) fn has_double_letters(keys: &[char]) -> bool {
     // "Loss" viết hoa chữ đầu là đang gõ "Los" (Los Angeles).
-    keys == ['l', 'o', 's', 's']
-        || is_one_of(WHOLE, keys)
-        || STARTS
-            .iter()
-            .any(|w| keys.get(..w.len()).is_some_and(|k| is_one_of(&[w], k)))
+    keys == ['l', 'o', 's', 's'] || is_in_order(WHOLE, keys) || has_start(keys)
+}
+
+/// Các phím bắt đầu bằng một mục của [`STARTS`]. Hàm này chạy ở mọi phím: bảng xếp theo thứ tự và không mục
+/// nào là phần đầu của mục khác, nên chỉ cần xem mục đứng ngay trước.
+fn has_start(keys: &[char]) -> bool {
+    let after = STARTS.partition_point(|word| compare(word, keys) != Ordering::Greater);
+    let start = after.checked_sub(1).and_then(|at| STARTS.get(at));
+    start.is_some_and(|word| {
+        let same = |(w, k): (char, &char)| k.eq_ignore_ascii_case(&w);
+        word.len() <= keys.len() && word.chars().zip(keys).all(same)
+    })
+}
+
+/// Như [`is_one_of`], cho bảng đã xếp theo thứ tự.
+fn is_in_order(words: &[&str], keys: &[char]) -> bool {
+    words.binary_search_by(|word| compare(word, keys)).is_ok()
+}
+
+fn compare(word: &str, keys: &[char]) -> Ordering {
+    word.chars().cmp(keys.iter().map(char::to_ascii_lowercase))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::NOT_VIETNAMESE;
+    use super::{NOT_VIETNAMESE, STARTS, WHOLE, has_double_letters, is_common_word};
     use crate::{Options, convert};
+
+    #[test]
+    fn the_tables_can_be_searched_by_halves() {
+        for table in [WHOLE, STARTS, NOT_VIETNAMESE] {
+            assert!(table.is_sorted_by(|a, b| a < b), "{table:?}");
+        }
+        for pair in STARTS.windows(2) {
+            assert!(!pair[1].starts_with(pair[0]), "{pair:?}");
+        }
+        let keys = |word: &str| word.chars().collect::<Vec<_>>();
+        for word in STARTS {
+            assert!(has_double_letters(&keys(word)));
+            assert!(has_double_letters(&keys(&(word.to_uppercase() + "zz"))));
+        }
+        for word in WHOLE {
+            assert!(has_double_letters(&keys(word)));
+        }
+        for word in NOT_VIETNAMESE {
+            assert!(is_common_word(&keys(word)));
+        }
+        for word in ["", "a", "aff", "zzz", "đi", "vieets"] {
+            assert!(!has_double_letters(&keys(word)), "{word}");
+        }
+    }
 
     /// Mọi chữ Việt mà các từ trong bảng ghép thành, để người thêm từ mới phải nhìn thấy nó.
     #[test]
