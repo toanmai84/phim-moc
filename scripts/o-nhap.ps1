@@ -2,7 +2,7 @@
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '')
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -44,10 +44,11 @@ param([string]$Kind, [string]$Out)
 [Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US'
 Add-Type -AssemblyName System.Windows.Forms, PresentationFramework, PresentationCore, WindowsBase
 function Save([string]$t) { [IO.File]::WriteAllText($Out, $t) }
-if ($Kind -eq 'WPF') {
+if ($Kind -like 'WPF*') {
     $w = New-Object Windows.Window; $w.Title = 'PhimMocNet'; $w.Width = 500; $w.Height = 200
     $b = New-Object Windows.Controls.TextBox; $w.Content = $b
-    $b.Add_TextChanged({ Save $b.Text })
+    # "Cham": ô tìm kiếm lọc lại cả danh sách sau mỗi phím.
+    $b.Add_TextChanged({ if ($Kind -like '*Cham') { Start-Sleep -Milliseconds 70 }; Save $b.Text })
     $w.Add_Activated({ [void]$b.Focus() })
     [void]$w.ShowDialog()
 } elseif ($Kind -in 'ListView', 'TreeView', 'ListBox', 'ComboBox') {
@@ -60,13 +61,29 @@ if ($Kind -eq 'WPF') {
     else { if ($Kind -eq 'ComboBox') { $b.DropDownStyle = 'DropDownList' }; $names | ForEach-Object { [void]$b.Items.Add($_) }; $b.Add_SelectedIndexChanged({ Save "$($b.SelectedItem)" }) }
     $w.Controls.Add($b)
     [void]$w.ShowDialog()
+} elseif ($Kind -eq 'DataGridView') {
+    # Bảng của phần mềm bán hàng, kế toán: gõ chữ đầu là mở ô, Enter là lưu ô rồi xuống dòng.
+    $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
+    $b = New-Object Windows.Forms.DataGridView; $b.Dock = 'Fill'; $b.ColumnCount = 1; $b.RowCount = 6; $b.AllowUserToAddRows = $false
+    $b.Add_CellValueChanged({ Save (@($b.Rows | ForEach-Object { $_.Cells[0].Value } | Where-Object { $_ }) -join '|') })
+    $w.Controls.Add($b)
+    [void]$w.ShowDialog()
+} elseif ($Kind -eq 'DoiTen') {
+    # F2 đổi tên mục đang chọn, như File Explorer: tên cũ bôi đen, gõ đè lên rồi Enter ngay.
+    $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
+    $b = New-Object Windows.Forms.ListView; $b.Dock = 'Fill'; $b.View = 'List'; $b.LabelEdit = $true; $b.HideSelection = $false
+    [void]$b.Items.Add('ten cu.txt'); $b.Items[0].Selected = $true; $b.Items[0].Focused = $true
+    $b.Add_KeyDown({ if ($_.KeyCode -eq 'F2') { $b.Items[0].BeginEdit() } })
+    $b.Add_AfterLabelEdit({ Save "$($_.Label)" })
+    $w.Controls.Add($b)
+    [void]$w.ShowDialog()
 } else {
     $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
     $b = if ($Kind -eq 'RichTextBox') { New-Object Windows.Forms.RichTextBox } else { New-Object Windows.Forms.TextBox }
     $b.Dock = 'Fill'; $w.Controls.Add($b)
     # TextBox đời cũ không tự hiểu Ctrl+A.
-    if ($Kind -eq 'TextBox') { $b.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'A') { $b.SelectAll(); $_.SuppressKeyPress = $true } }) }
-    $b.Add_TextChanged({ Save $b.Text })
+    if ($Kind -like 'TextBox*') { $b.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'A') { $b.SelectAll(); $_.SuppressKeyPress = $true } }) }
+    $b.Add_TextChanged({ if ($Kind -like '*Cham') { Start-Sleep -Milliseconds 70 }; Save $b.Text })
     [void]$w.ShowDialog()
 }
 '@
@@ -84,12 +101,25 @@ function Test-Net([string]$kind) {
             }
             return
         }
+        if ($kind -eq 'DataGridView') {
+            Send 'PhimMocNet' 'Vieejt Nam⏎xin chaof⏎ddi⏎uwr⏎'
+            Check $kind 'Vieejt Nam⏎xin chaof⏎ddi⏎uwr⏎' ([IO.File]::ReadAllText($out)) 'Việt Nam|xin chào|đi|ử'
+            return
+        }
+        if ($kind -eq 'DoiTen') {
+            foreach ($c in @('Vieejt', 'Việt'), @('baos caos quys', 'báo cáo quý'), @('ddaay', 'đây')) {
+                Send 'PhimMocNet' "✎$($c[0])⏎"
+                Check $kind $c[0] ([IO.File]::ReadAllText($out)) $c[1]
+            }
+            return
+        }
         foreach ($c in $plain) {
             # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước nên không mở lại hay sửa lại từ đã chốt được.
-            if ($c[0] -match ' ⌫|^This' -and $kind -ne 'WPF') { continue }
+            if ($c[0] -match ' ⌫|^This' -and $kind -notlike 'WPF*') { continue }
             # TextBox đời cũ cũng không có Ctrl+Backspace.
-            if ($c[0] -match '⊠' -and $kind -eq 'TextBox') { continue }
+            if ($c[0] -match '⊠' -and $kind -like 'TextBox*') { continue }
             Send 'PhimMocNet' ('⌦' + $c[0] + '→')
+            if ($kind -like '*Cham') { for ($i = 0; $i -lt 20 -and [IO.File]::ReadAllText($out) -cne $c[1]; $i++) { Start-Sleep -Milliseconds 150 } }
             Check $kind $c[0] ([IO.File]::ReadAllText($out)) $c[1]
             if ($p.HasExited) { $script:failed++; Write-Host "  [$kind] SAI : ứng dụng bị tắt giữa chừng"; break }
         }
@@ -117,11 +147,11 @@ $page = @'
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
 <input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy">
-<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
+<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><textarea id=cham></textarea><div id=lag contenteditable></div><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
 const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[];
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),phim:keys.join('')})};
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),phim:keys.join('')})};
 setInterval(show,50);
 const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
 // Trang tự sửa chữ sau mỗi phím, kể cả lúc đang ghép: ép viết hoa, chỉ nhận số, tự điền tiếp phần còn lại.
@@ -132,6 +162,10 @@ $('goiy').addEventListener('input',e=>{const b=e.target,n=b.value.length,g='vi�
 for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
 // Khung chat dựng lại ô nhập sau mỗi lần gửi: ô cũ biến mất, ô mới nhận con trỏ ngay.
 const renew=b=>b.addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();sent.push(b.value.trim());const n=b.cloneNode();n.value='';b.blur();b.replaceWith(n);renew(n);n.focus()});renew($('moi'));
+// Trang nặng: khựng 400 ms sau khi gửi tin ("cham"), hoặc 70 ms sau mỗi phím ("lag"). Chữ gõ dồn không được rơi, không đảo chỗ.
+const busy=ms=>{const t=performance.now();while(performance.now()-t<ms);};
+for(const[i,ms]of[['cham',400],['lag',0]])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='cham'?b.value:b.innerText).trim());if(i=='cham')b.value='';else b.innerText='';busy(ms)});
+$('lag').addEventListener('input',()=>busy(70));
 // Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
 addEventListener('keydown',e=>{if(document.activeElement==document.body)keys.push(e.keyCode==229?'?':e.key)});
 addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
@@ -151,10 +185,12 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
         @('ce', 'xin chaof! Tooi?', 'ce', 'xin chào! Tôi?'), @('ce', 'Vieejt ⌫, Nam', 'ce', 'Việt, Nam'),
-        @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'),
+        @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'), @('goiy', 'vieejt ⌫mowis', 'goiy', 'việt mới'),
         @('bam', 'Vieejt', 'text', 'Việt'),
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('moi', 'xin chaof⏎Vieejt⏎ok⏎', 'moi', 'xin chào|Việt|ok'), @('moi', 'This works⏎this nghieemj⏎dduwowngf⏎', 'moi', 'This works|thí nghiệm|đường'),
+        @('cham', 'xin chaof⏎Vieejt Nam⏎ok⏎ddi hocj⏎', 'cham', 'xin chào|Việt Nam|ok|đi học'), @('cham', 'yes⏎ddaay⏎uwf⏎as⏎', 'cham', 'yes|đây|ừ|á'),
+        @('lag', 'Quynhf cuuws thuowr⏎ddi hocj⏎', 'lag', 'Quỳnh cứu thuở|đi học'), @('lag', 'Vieejt⌫c hnafg khoogn⏎', 'lag', 'Việc hàng không'), @('lag', 'xin Vieet ⌫j Nam tieengs ⌫⌫⌫m⏎', 'lag', 'xin Việt Nam tiếm'), @('lag', 'Vieetj⌫⌫⌫nh Vieet ⌫⌫⌫⌫⌫xin⏎', 'lag', 'Vnh xin'),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em ', 'ce', 'with this list of tests, bên em '),
         @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. Thí sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
@@ -193,7 +229,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 Send "hwnd:$h" 'Ⓐ⎋'
             } else {
                 for ($i = 0; $i -lt 20 -and -not $win.FindFirst('Descendants', $lbl); $i++) { Start-Sleep -Milliseconds 200 }
-                Send "hwnd:$h" $t[1]
+                Send "hwnd:$h" $t[1] $(if ($t[0] -eq 'lag') { 35 } else { $Gap })
                 $el = $win.FindFirst('Descendants', $lbl); $p = $null
                 [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
                 # Edge vừa mở trên máy chậm có lúc khựng gần 1 giây ở phím đầu tiên (đã ghi vết), các phím sau vẫn
@@ -283,13 +319,13 @@ foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.ex
 }
 Set-ItemProperty $config -Name InputMethod -Value 0 -Type DWord
 Set-ItemProperty $config -Name ToggleKey -Value 0 -Type DWord
-& "$PSScriptRoot\dll-thu.ps1"
+if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" } # -DaCai: thử bản đã cài, để so với bản đang phát triển
 $lang = $null
 try {
     $lang = Set-Language '042a'
     if (-not $lang) { throw 'không chuyển được sang Phím Mộc' }
-    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox') { Test-Net $k } }
-    if ($Apps -contains 'WPF') { Write-Host '==> WPF'; Test-Net 'WPF' }
+    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox', 'DataGridView', 'DoiTen', 'TextBoxCham') { if (-not $Only -or $k -in ($Only -split ',')) { Test-Net $k } } }
+    if ($Apps -contains 'WPF') { Write-Host '==> WPF'; foreach ($k in 'WPF', 'WPFCham') { if (-not $Only -or $k -in ($Only -split ',')) { Test-Net $k } } }
     if ($Apps -contains 'Settings') { Test-Settings }
     if ($Apps -contains 'Excel') { Test-Office 'Excel' 'Excel.Application' 'EXCEL' {
         param($x)
@@ -302,11 +338,15 @@ try {
             # Excel không cho đọc chữ đứng trước, nên từ đầu câu tiếng Anh không sửa lại được.
             @('Vieejt Nam⏎', 'Việt Nam', 1), @('Vieets⏎', 'Viết', 1), @('Vieetj⌫⌫⌫nh⏎', 'Vnh', 1), @('Quynhf cuuws⏎', 'Quỳnh cứu', 1), @('Quyts⏎', 'Quýt', 1), @('This option is⏎', 'Thí option is', 1),
             @('NGUWOWIF⏎', 'NGƯỜI', 2), @("=sum(1${sep}2)⏎", '3', 2), @("=if(1>0${sep}5${sep}6)⏎", '5', 2), @("=max(4${sep}9)⏎", '9', 2),
-            @('user yes⏎', 'user yes', 3), @('Vieejt✎⌫c⏎', 'Việc', 3), @('Tooi⇥', 'Tôi', 4)
+            @('user yes⏎', 'user yes', 3), @('Vieejt✎⌫c⏎', 'Việc', 3), @('Tooi⇥', 'Tôi', 4),
+            # Tên ô trong công thức không phải chữ Việt, chữ trong nháy kép thì có; ô sau lại là chữ thường.
+            @('=as5+2⏎', '2', 5), @("=if(as1=0${sep}\""DDungs\""${sep}\""Sai\"")⏎", 'Đúng', 5), @('=sum(as1:ax3)+7⌫8⏎', '8', 5), @('as quys⏎', 'á quý', 5)
         )) {
             $sheet.Cells.Item($row, $c[2]).Select() | Out-Null
             Send $to $c[0]
-            Check 'Excel' $c[0] $sheet.Cells.Item($row, $c[2]).Text $c[1]
+            $cell = $sheet.Cells.Item($row, $c[2])
+            if ($cell.Text -like '#*') { Write-Host "  [Excel] công thức hỏng: $($cell.Formula)" }
+            Check 'Excel' $c[0] $cell.Text $c[1]
             $at = $x.ActiveCell
             $moved = if ($c[0].EndsWith('⇥')) { $at.Column -eq $c[2] + 1 -and $at.Row -eq $row } else { $at.Row -eq $row + 1 -and $at.Column -eq $c[2] }
             if (-not $moved) { $script:failed++; Write-Host "  [Excel] SAI : $($c[0]) không sang ô kế (đang ở $($at.Address($false, $false)))"; Send $to '⎋' }

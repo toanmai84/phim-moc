@@ -19,6 +19,7 @@
 mod charset;
 mod compose;
 mod english;
+mod formula;
 #[cfg(test)]
 mod golden;
 mod letters;
@@ -138,6 +139,8 @@ pub struct Engine {
     after_letter: bool,
     /// Các từ đứng trước trong câu, để nhận ra câu tiếng Anh.
     sentence: sentence::Sentence,
+    /// Dòng đang gõ có phải công thức bảng tính không.
+    formula: formula::Formula,
     /// Các từ tiếng Anh mà người dùng đã phải tự sửa.
     taught: words::Taught,
     /// Ô nhập không cho sửa lại từ đã chốt (xem [`Engine::set_final`]).
@@ -257,6 +260,7 @@ impl Engine {
             self.literal = true;
         }
         self.keys.push(key);
+        self.literal |= self.formula.claims(&self.keys, None);
         self.recompute()
     }
 
@@ -269,7 +273,8 @@ impl Engine {
     pub fn backspace(&mut self) -> Option<Edit> {
         if self.overflow || self.keys.is_empty() {
             // Ứng dụng tự xoá chữ đứng trước: không còn biết ở đó có gì.
-            self.forget_sentence();
+            self.sentence = sentence::Sentence::default();
+            self.formula.pop();
             return None;
         }
         let mut target = self.shown.clone();
@@ -318,6 +323,9 @@ impl Engine {
         if self.literal {
             return None;
         }
+        if self.formula.claims(&self.keys, next) {
+            return self.has_marks().then(|| self.current_keys());
+        }
         let english = self.knows_english()
             && (self
                 .sentence
@@ -325,18 +333,19 @@ impl Engine {
                 || self.sentence.is_initial(&self.keys, next)
                 || self.is_taught())
             || self.is_vni_code();
+        let composed = compose::compose(&self.keys, &self.options);
         // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
         let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
         // Xoá từ đã được sửa rồi gõ lại y như vậy: người dùng muốn đúng các phím đó.
         if ends && !english && !self.sentence.is_typed_again(&self.keys) {
-            if let Some(keys) = mend::mend(&self.keys, &self.options) {
+            if let Some(keys) = mend::mend_composed(&self.keys, &composed, &self.options) {
                 return Some(compose::transform(&keys, &self.options));
             }
         }
-        compose::raw_if_unfinished(&self.keys, next, &self.options).or_else(|| {
+        compose::raw_if_unfinished(&self.keys, &composed, next, &self.options).or_else(|| {
             let made_up = self.knows_english()
                 && !self.sentence.is_typed_again(&self.keys)
-                && compose::is_made_up(&self.keys, &self.options);
+                && compose::is_made_up(&self.keys, &composed);
             (english || made_up).then(|| self.current_keys())
         })
     }
@@ -382,7 +391,8 @@ impl Engine {
     /// Chữ đứng trước từ đang gõ, để nhận ra câu tiếng Anh. `cut`: chữ bị cắt ngang ở đầu.
     /// `keys`: phím gốc của từ ngay trước, nếu còn nhớ.
     pub fn read_before(&mut self, text: &str, cut: bool, keys: Option<&str>) {
-        self.forget_sentence();
+        self.sentence = sentence::Sentence::default();
+        self.formula = formula::Formula::read(text, cut);
         self.after_small = text
             .strip_suffix([' ', '\u{a0}'])
             .and_then(|text| text.rsplit(|c: char| !c.is_alphabetic()).next())
@@ -410,6 +420,14 @@ impl Engine {
 
     /// Như [`end_word`](Self::end_word), khi đã có sẵn kết quả của [`restored`](Self::restored).
     fn end_word_as(&mut self, next: char, restored: Option<&str>) -> Option<Earlier> {
+        let in_formula = self.formula.claims(&self.keys, Some(next));
+        self.keys.iter().for_each(|&key| self.formula.push(key));
+        self.formula.push(next);
+        if in_formula {
+            // Tên ô, tên hàm không nói lên câu văn quanh đó là tiếng gì.
+            self.sentence = sentence::Sentence::default();
+            return None;
+        }
         if !self.knows_english() {
             return None;
         }
@@ -428,6 +446,7 @@ impl Engine {
     /// Không biết chữ đứng trước là gì.
     pub fn forget_sentence(&mut self) {
         self.sentence = sentence::Sentence::default();
+        self.formula = formula::Formula::default();
     }
 
     /// Phím dấu của VNI là chữ số: từ tiếng Anh không bao giờ bị bỏ dấu.
