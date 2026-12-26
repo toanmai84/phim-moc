@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        bai: [firefox, java, gtk, writer, qt-tk]
+        bai: [putty, putty-cu]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -33,11 +33,7 @@ jobs:
       - name: ung dung
         shell: pwsh
         run: |
-          switch ('${{ matrix.bai }}') {
-            'gtk' { C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-python-gobject' | Select-Object -Last 3 }
-            'writer' { choco install libreoffice-fresh -y --no-progress | Select-Object -Last 5 }
-            'qt-tk' { python -m pip install -q PySide6-Essentials }
-          }
+          switch ('${{ matrix.bai }}') { 'putty' { choco install putty.portable -y --no-progress | Select-Object -Last 3 } 'putty-cu' { choco install putty.portable --version 0.74 -y --no-progress | Select-Object -Last 3 } }
           exit 0
       - name: cai
         run: |
@@ -49,14 +45,22 @@ jobs:
       - name: thu
         run: |
           $ErrorActionPreference = 'Continue'
-          switch ('${{ matrix.bai }}') {
-            'firefox' { & .\scripts\khung-khac.ps1 -Kinds firefox-doan, firefox-dong, firefox-ce }
-            'java' { & .\scripts\khung-khac.ps1 -Kinds swing-doan, swing-dong -Java "$env:JAVA_HOME_21_X64\bin\java.exe" }
-            'gtk' { & .\scripts\khung-khac.ps1 -Kinds gtk3-doan, gtk3-dong, gtk4-doan, gtk4-dong -Gtk C:\msys64\ucrt64\bin\python.exe }
-            'writer' { & .\scripts\khung-khac.ps1 -Kinds writer-doan }
-            'qt-tk' { & .\scripts\khung-khac.ps1 -Kinds qt-doan, qt-dong, tk-doan, tk-dong -Python (Get-Command python).Source }
+          if ('${{ matrix.bai }}' -eq 'doi-cu') { & .\scripts\noi-khac.ps1 -Kinds doi-cu; $ma = $LASTEXITCODE }
+          else {
+            Add-Type -Namespace A -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowUnicode(IntPtr h);'
+            $e = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
+            $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 9999; $l.Start()
+            $exe = (Get-ChildItem C:\ProgramData\chocolatey\lib\putty.portable -Recurse -Filter putty.exe)[0].FullName
+            "putty $((Get-Item $exe).VersionInfo.ProductVersion)"
+            $p = Start-Process $exe '-raw 127.0.0.1 -P 9999' -PassThru; $c = $l.AcceptTcpClient(); Start-Sleep 3; $p.Refresh()
+            $h = $p.MainWindowHandle; "cua so $h unicode=$([A.W]::IsWindowUnicode($h))"
+            "tieu de: [$($p.MainWindowTitle)] ngon ngu truoc: $(& $e language $p.MainWindowTitle 042a) ma $LASTEXITCODE sau: $(& $e language $p.MainWindowTitle 042a)"
+            & $e type-window "hwnd:$h" "Vieejt Nam dduwowngf $([char]0x23CE)" 30 keep; "ma $LASTEXITCODE"; Start-Sleep 2
+            $b = New-Object byte[] 999; $n = if ($c.Available) { $c.GetStream().Read($b, 0, 999) } else { 0 }
+            $s = [Text.Encoding]::UTF8.GetString($b, 0, $n); "nhan: [$($s.Trim())] byte: $([BitConverter]::ToString($b, 0, $n))"
+            Stop-Process -Id $p.Id -Force
+            $ma = if ($s.Trim() -ceq "Vi$([char]0x1EC7)t Nam $([char]0x111)$([char]0x1B0)$([char]0x1EDD)ng") { 0 } else { 1 }
           }
-          $ma = $LASTEXITCODE
           "LOI NOI BO: [$((Get-ItemProperty HKCU:\Software\PhimMoc -ErrorAction SilentlyContinue).Faults)]"
           exit $ma
       - name: anh man hinh
