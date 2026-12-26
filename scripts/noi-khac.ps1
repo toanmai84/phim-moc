@@ -68,7 +68,7 @@ function Test-Click {
     $f = Open-Host 'host-edit' 'bam'
     foreach ($c in @('mot hai tieens', 'x ', 'x mot hai tiến'), @('mot vieet', 'nam ', 'nam mot viêt'), @('mot hai ', 'ddi ', 'đi mot hai ')) {
         & $exe type-window PhimMocEditbam "⌦$($c[0])" $Gap keep | Out-Null; if ($LASTEXITCODE) { throw 'không gõ được vào ô' }
-        & $exe click-window PhimMocEditbam 6 14 | Out-Null; if ($LASTEXITCODE) { throw 'không click được vào ô' }
+        & $exe click-window PhimMocEditbam 2 14 | Out-Null; if ($LASTEXITCODE) { throw 'không click được vào ô' }
         & $exe type-window PhimMocEditbam $c[1] $Gap keep | Out-Null; Start-Sleep -Milliseconds 700
         Check "gõ dở `"$($c[0])`", bấm về đầu ô, gõ `"$($c[1])`"" ([IO.File]::ReadAllText($f)) $c[2]
     }
