@@ -134,24 +134,27 @@ fn transform_word(keys: &[char], options: &Options) -> String {
 }
 
 /// Từ vừa gõ xong mà phải trả lại nguyên phím thì trả về các phím đó (xem
-/// [`syllable::is_unfinished`]).
+/// [`syllable::is_unfinished`]). `composed`: kết quả của [`compose`] với chính các phím đó.
 pub(crate) fn raw_if_unfinished(
     keys: &[char],
+    composed: &Result<Word, String>,
     next: Option<char>,
     options: &Options,
 ) -> Option<String> {
     let (bracket, word) =
         after_bracket(keys, options).map_or((None, keys), |(b, rest)| (Some(b), rest));
+    // Bỏ dấu ngoặc đứng đầu thì là một chữ khác.
+    let own = bracket.map(|_| compose(word, options));
     let telex = options.input_method != InputMethod::Vni;
     let unfinished = options.spell_check
         && (telex && next.is_some_and(|c| english::is_name_before(word, c))
-            || compose(word, options).is_ok_and(|w| {
-                syllable::is_unfinished(&w)
+            || own.as_ref().unwrap_or(composed).as_ref().is_ok_and(|w| {
+                syllable::is_unfinished(w)
                     || telex
-                        && (syllable::is_camel_case(&w)
-                            || is_late_stroke(word, &w) && !real::has_rime(&w) && !is_known(&w)
+                        && (syllable::is_camel_case(w)
+                            || is_late_stroke(word, w) && !real::has_rime(w) && !is_known(w)
                             || english::is_common_word(word)
-                            || is_abbreviation(word, &w))
+                            || is_abbreviation(word, w))
             }));
     unfinished.then(|| bracket.into_iter().chain(word.iter().copied()).collect())
 }
@@ -236,8 +239,8 @@ fn has_late_vowel(keys: &[char]) -> bool {
 
 /// Ghép được thành âm tiết đúng vần nhưng không có thật ("ghân", "mớc", "pỉa"), lại gõ theo thứ tự lạ:
 /// là chữ nước ngoài (Ghana, Moscow, Pisa). Gõ theo thứ tự thường thì người dùng cố ý gõ chữ đó.
-pub(crate) fn is_made_up(keys: &[char], options: &Options) -> bool {
-    is_oddly_ordered(keys) && compose(keys, options).is_ok_and(|word| !is_known(&word))
+pub(crate) fn is_made_up(keys: &[char], composed: &Result<Word, String>) -> bool {
+    is_oddly_ordered(keys) && composed.as_ref().is_ok_and(|word| !is_known(word))
 }
 
 /// Âm tiết có thật, hoặc âm tiết có thật kéo dài mà vẫn đúng vần: "ừu" (ừ), "đủu" (đủ).

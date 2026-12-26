@@ -297,7 +297,8 @@ const AFTER: &[(&str, &[&str])] = &[
     (
         "gas",
         &[
-            "bình", "bếp", "hết", "khí", "lò", "lửa", "mùi", "van", "đổi", "ống",
+            "bình", "bơm", "bếp", "hơi", "hết", "khí", "lò", "lửa", "mùi", "nạp", "rò", "thay",
+            "van", "xì", "xả", "đổ", "đổi", "ống",
         ],
     ),
     ("host", &["local", "server", "web"]),
@@ -454,6 +455,10 @@ const BEFORE: &[(&str, &[&str])] = &[
     ("sex", &["appeal", "education", "toy", "toys"]),
     ("six", &["pack", "sigma"]),
     ("tax", &["free", "refund"]),
+    (
+        "turn",
+        &["around", "down", "into", "off", "on", "out", "over", "up"],
+    ),
     ("visa", &["card", "credit", "debit", "mastercard"]),
 ];
 
@@ -1713,6 +1718,10 @@ mod tests {
             ("traajn AFF Cup hoom qua ", "trận AFF Cup hôm qua "),
             ("ddi Las Vegas chowi ", "đi Las Vegas chơi "),
             ("tajo tajo - top list - xong ", "tạo tạo - top list - xong "),
+            ("ddi ddoor gas roofi thay gas ", "đi đổ gas rồi thay gas "),
+            ("nhows turn off ddefn ", "nhớ turn off đèn "),
+            ("He hasn't come ", "He hasn't come "),
+            ("cawts turn murn ", "cắt tủn mủn "),
         ]);
     }
 

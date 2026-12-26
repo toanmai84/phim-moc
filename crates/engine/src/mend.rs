@@ -9,17 +9,70 @@ use crate::real;
 use crate::syllable::{self, Letter, Mark, Word};
 use crate::{InputMethod, Options, english};
 
-/// Tên và từ nước ngoài hay gặp mà thêm một dấu mũ thì thành chữ Việt (hiển, triết, rếu…).
+/// Tên và từ nước ngoài hay gặp mà thêm một dấu mũ, hay đổi chỗ hai phím, thì thành chữ Việt (hiển, triết,
+/// rếu, cúp…).
 const FOREIGN: &[&str] = &[
-    "deux", "dieux", "hiern", "lesch", "leur", "reus", "sechs", "triens", "triest", "viest", "yeux",
+    "cohost", "cpus", "deux", "dieux", "donar", "donas", "donax", "gains", "gaits", "geist",
+    "hiern", "honer", "lesch", "leur", "lyas", "reus", "sechs", "tmux", "totes", "triens",
+    "triest", "tyus", "viest", "xmas", "yeux",
 ];
+
+/// Phụ âm đầu của tiếng Anh: "snags" không phải "sangs", "Stoj" không phải "sotj".
+const FOREIGN_INITIALS: &[&str] = &["gn", "kn", "sn", "sp", "st", "tr"];
 
 /// Kéo dài một chữ kiểu trò chuyện: "quasa" → quáa. Chữ `a`, `e` thứ hai đáng lẽ là dấu mũ, nhưng "quấ",
 /// "dậ", "nhế" không có thật.
 const DRAWN_OUT: &[&str] = &["afa", "aja", "asa", "daja", "nhese", "quasa"];
 
+/// Thiếu dấu mũ thì có hai chữ ("nguoif": người, nguồi), nhưng trong văn bản thật chữ này gặp nhiều hơn chữ kia
+/// từ hai chục lần trở lên (đếm trên 1,5 triệu chữ).
+const LIKELY: &[&str] = &[
+    "buổi",
+    "buồn",
+    "buồng",
+    "chuột",
+    "chuộc",
+    "cuống",
+    "cuộc",
+    "cưỡng",
+    "dưới",
+    "dường",
+    "dược",
+    "được",
+    "lưỡng",
+    "lược",
+    "lượt",
+    "muối",
+    "muốn",
+    "mười",
+    "người",
+    "nước",
+    "ruồi",
+    "rước",
+    "suốt",
+    "sướng",
+    "thuộc",
+    "thường",
+    "thưởng",
+    "trường",
+    "tuổi",
+    "uống",
+    "vuốt",
+    "vượt",
+    "xưởng",
+];
+
 /// Các phím đáng lẽ phải gõ. `None`: từ không có lỗi, hoặc không chắc người dùng muốn chữ gì.
 pub(crate) fn mend(keys: &[char], options: &Options) -> Option<Vec<char>> {
+    mend_composed(keys, &compose::compose(keys, options), options)
+}
+
+/// Như [`mend`], khi đã có sẵn kết quả của [`compose::compose`].
+pub(crate) fn mend_composed(
+    keys: &[char],
+    composed: &Result<Word, String>,
+    options: &Options,
+) -> Option<Vec<char>> {
     if !options.spell_check {
         return None;
     }
@@ -35,20 +88,92 @@ pub(crate) fn mend(keys: &[char], options: &Options) -> Option<Vec<char>> {
         // Dấu mũ gõ đúp thì thành hai chữ rời.
         return keys.last().map(|&last| [keys, &[last]].concat());
     }
-    if !may_need_mending(keys)
+    if !asks_for_marks(keys)
         || !is_evenly_cased(keys)
         || english::is_common_word(keys)
         || english::is_one_of(FOREIGN, keys)
     {
         return None;
     }
-    match compose::compose(keys, options) {
-        // Chữ đang có dấu mũ, móc mà không dính tới `w` thì không thiếu gì: khỏi tra bảng vần.
-        Ok(word) if has_marked_vowel(&word) && !has_w(keys) || real::has_rime(&word) => None,
-        Ok(word) => with_missing_mark(keys, &word, options).or_else(|| with_late_w(keys, options)),
+    let word = match composed {
         // Đang hiện nguyên phím, hoặc đã huỷ dấu.
-        Err(_) => with_late_w(keys, options).or_else(|| without_extra_tone(keys, options)),
+        Err(_) => {
+            return with_late_w(keys, options)
+                .or_else(|| without_extra_tone(keys, options))
+                .or_else(|| with_keys_in_order(keys, options));
+        }
+        Ok(word) => word,
+    };
+    // Vần có thật thì để yên, dù âm tiết chưa ai viết ("ngoè", "roá"): đó là chữ cố ý gõ. Trừ khi `w` tới sớm:
+    // "nhwu" (nhưu) → như.
+    if real::has_rime(word) {
+        let odd = has_w(keys) && !real::is_attested(word);
+        return odd.then(|| with_late_w(keys, options)).flatten();
     }
+    // Chữ đang có dấu mũ, móc mà không dính tới `w` thì không thiếu gì.
+    if has_marked_vowel(word) && !has_w(keys) {
+        return with_keys_in_order(keys, options);
+    }
+    with_missing_mark(keys, word, options)
+        .or_else(|| with_late_w(keys, options))
+        .or_else(|| with_keys_in_order(keys, options))
+}
+
+/// "khoogn" → không, "hagnf" → hàng, "ngyaf" → ngày: hai phím cạnh nhau tới ngược thứ tự. Chỉ khi đúng một cách
+/// đổi chỗ ra chữ có thật, có dấu, gõ theo thứ tự thường: tên nước ngoài ("Heine", "Kahan") đổi chỗ thì cũng ra
+/// chữ Việt, nhưng thứ tự phím lạ.
+fn with_keys_in_order(keys: &[char], options: &Options) -> Option<Vec<char>> {
+    let vowel = keys.iter().position(|&k| is_vowel_key(k))?;
+    if keys.len() < 4 || keys.iter().all(char::is_ascii_uppercase) || undoes_a_mark(keys) {
+        return None;
+    }
+    // Gõ nhanh phụ âm ("cc" là "ch") thì đổi chỗ kiểu gì cũng ra chữ.
+    let options = &Options {
+        quick_consonants: false,
+        ..options.clone()
+    };
+    let tones = tones(keys);
+    let foreign = english::is_one_of(FOREIGN_INITIALS, &keys[..vowel]);
+    let mut found: Option<(Vec<char>, String)> = None;
+    for at in 1..keys.len() {
+        let (a, b) = (keys[at - 1], keys[at]);
+        // `w` tới sớm đã có `with_late_w` lo; "laws" không phải "lwas", "form" không phải "ofrm".
+        let is_w = |k: char| k.eq_ignore_ascii_case(&'w');
+        let early_w = at <= vowel && (is_w(a) || is_w(b)) || at == vowel + 1 && is_w(b);
+        let crosses = is_vowel_key(a) != is_vowel_key(b);
+        if crosses && (at == 1 || tones == 0 || foreign && at == vowel) {
+            continue;
+        }
+        // "bios", "Dior", "goings".
+        let i_and_o =
+            |x: char, y: char| x.eq_ignore_ascii_case(&'i') && y.eq_ignore_ascii_case(&'o');
+        if a.eq_ignore_ascii_case(&b) || early_w || i_and_o(a, b) || i_and_o(b, a) {
+            continue;
+        }
+        let mut full = keys.to_vec();
+        full.swap(at - 1, at);
+        // Chữ hoa đứng yên chỗ của nó.
+        if a.is_ascii_uppercase() != b.is_ascii_uppercase() {
+            full[at - 1].make_ascii_uppercase();
+            full[at].make_ascii_lowercase();
+        }
+        // "Gray" không phải "gary": phím thanh không tự dưng mà có.
+        if self::tones(&full) != tones
+            || compose::is_oddly_ordered(&full)
+            || !is_attested(&full, options)
+        {
+            continue;
+        }
+        let text = compose::transform(&full, options);
+        if text.is_ascii() {
+            continue;
+        }
+        match &found {
+            Some((_, other)) if *other != text => return None,
+            _ => found = Some((full, text)),
+        }
+    }
+    found.map(|(full, _)| full)
 }
 
 /// "VIệt", "THanh" → Việt, Thanh: nhả Shift chậm một nhịp. Chữ không dấu thì phải mở đầu bằng phụ âm hai
@@ -91,24 +216,13 @@ fn with_shift_released(keys: &[char], options: &Options) -> Option<Vec<char>> {
     })
 }
 
-/// Đủ phím để sửa không: phần lớn các từ dừng ngay ở đây, khỏi phải ghép lại từ các phím.
-fn may_need_mending(keys: &[char]) -> bool {
-    let vowel = |k: &char| is_vowel_key(*k) || k.eq_ignore_ascii_case(&'w');
-    let Some(at) = keys.iter().position(vowel) else {
-        return false;
+/// Có phím để bỏ dấu không: chữ "đ", dấu mũ, dấu móc hay phím thanh. Không có thì không có gì để sửa.
+fn asks_for_marks(keys: &[char]) -> bool {
+    let doubled = |pair: &[char]| {
+        pair[0].eq_ignore_ascii_case(&pair[1])
+            && matches!(pair[0].to_ascii_lowercase(), 'a' | 'e' | 'o' | 'd')
     };
-    let (initial, rest) = keys.split_at(at);
-    // "chwua", và "giwof": chữ i của phụ âm đầu "gi".
-    let early_w =
-        !initial.is_empty() && matches!(rest, ['w' | 'W', ..] | ['i' | 'I', 'w' | 'W', ..]);
-    let twice = |key: char| rest.iter().filter(|k| k.eq_ignore_ascii_case(&key)).count() > 1;
-    match rest.iter().filter(|&&k| is_tone_key(k)).count() {
-        _ if early_w => true,
-        0 => false,
-        // Đã có phím dấu mũ, dấu móc: không thiếu gì.
-        1 => !has_w(rest) && !['a', 'e', 'o'].into_iter().any(twice),
-        _ => true,
-    }
+    has_w(keys) || tones(keys) > 0 || keys.windows(2).any(doubled)
 }
 
 fn has_w(keys: &[char]) -> bool {
@@ -131,6 +245,21 @@ fn is_attested(keys: &[char], options: &Options) -> bool {
     compose::compose(keys, options).is_ok_and(|word| real::is_attested(&word))
 }
 
+/// Gõ đúp "w" hay phím thanh, gõ ba lần "a", "e", "o", "d" là cố ý huỷ dấu: "nguowwif" là muốn "nguowif".
+fn undoes_a_mark(keys: &[char]) -> bool {
+    let same = |keys: &[char]| keys.windows(2).all(|k| k[0].eq_ignore_ascii_case(&k[1]));
+    let is_w = |k: char| k.eq_ignore_ascii_case(&'w');
+    keys.windows(2)
+        .any(|k| same(k) && (is_w(k[0]) || is_tone_key(k[0])))
+        || keys.windows(3).any(same)
+}
+
+/// Số phím thanh sau nguyên âm đầu tiên.
+fn tones(keys: &[char]) -> usize {
+    let rest = keys.iter().skip_while(|&&k| !is_vowel_key(k));
+    rest.filter(|&&k| is_tone_key(k)).count()
+}
+
 /// Phím thanh duy nhất, đứng sau nguyên âm (hay `w`) đầu tiên. Không có, hoặc có hơn một: `None`.
 fn only_tone(keys: &[char]) -> Option<usize> {
     let vowel = keys
@@ -151,7 +280,12 @@ fn with_missing_mark(keys: &[char], word: &Word, options: &Options) -> Option<Ve
     if has_marked_vowel(word) {
         return None;
     }
-    let mut found = None;
+    let likely = |keys: &[char]| {
+        let text = compose::transform(keys, options).to_lowercase();
+        LIKELY.contains(&text.as_str())
+    };
+    let mut found: Option<Vec<char>> = None;
+    let mut unsure = false;
     for (i, &key) in keys.iter().enumerate() {
         let marks: &[char] = match key.to_ascii_lowercase() {
             'a' | 'e' => &[key],
@@ -161,12 +295,16 @@ fn with_missing_mark(keys: &[char], word: &Word, options: &Options) -> Option<Ve
         for &mark in marks {
             let mut full = keys.to_vec();
             full.insert(i + 1, mark);
-            if is_attested(&full, options) && found.replace(full).is_some() {
-                return None;
+            if !is_attested(&full, options) {
+                continue;
             }
+            if likely(&full) {
+                return Some(full);
+            }
+            unsure |= found.replace(full).is_some();
         }
     }
-    found
+    found.filter(|_| !unsure)
 }
 
 /// "chwua" → chưa, "nwuocs" → nước, "lwams" → lắm: tay trái nhanh hơn tay phải một nhịp. Tiếng Anh cũng có
@@ -190,7 +328,8 @@ fn with_late_w(keys: &[char], options: &Options) -> Option<Vec<char>> {
 }
 
 /// "roofif" → rồi: gõ dấu hai lần. "hoxcj" → học: dấu đầu gõ nhầm. Không từ tiếng Anh nào kết thúc bằng
-/// "j"; "f" và "x" thì phải đúng là dấu đã có. Gõ đúp ngay ("rooff") là huỷ dấu.
+/// "j"; "f" và "x" thì phải đúng là dấu đã có. "s" và "r" thì tiếng Anh hay có hai ("tests", "error"), trừ khi
+/// giữa chúng là "n", "ng", "nh": "tieesngs" → tiếng. Gõ đúp ngay ("rooff") là huỷ dấu.
 fn without_extra_tone(keys: &[char], options: &Options) -> Option<Vec<char>> {
     let (&last, head) = keys.split_last()?;
     let first = only_tone(head)?;
@@ -198,7 +337,8 @@ fn without_extra_tone(keys: &[char], options: &Options) -> Option<Vec<char>> {
     if first + 1 == head.len() || keys.iter().all(char::is_ascii_uppercase) {
         return None;
     }
-    let kept = if last.eq_ignore_ascii_case(&head[first]) {
+    let same = last.eq_ignore_ascii_case(&head[first]);
+    let kept = if same {
         head.to_vec()
     } else {
         let mut kept = keys.to_vec();
@@ -207,7 +347,11 @@ fn without_extra_tone(keys: &[char], options: &Options) -> Option<Vec<char>> {
     };
     let clear = match last.to_ascii_lowercase() {
         'j' => true,
-        'f' | 'x' => last.eq_ignore_ascii_case(&head[first]),
+        'f' | 'x' => same,
+        's' | 'r' => {
+            let between: String = head[first + 1..].iter().collect();
+            same && matches!(between.to_ascii_lowercase().as_str(), "n" | "ng" | "nh")
+        }
         _ => false,
     };
     (clear && is_attested(&kept, options)).then_some(kept)
@@ -279,9 +423,53 @@ mod tests {
 
     #[test]
     fn a_word_with_two_readings_is_left_alone() {
-        for word in ["muons", "cuocj", "truongf", "luongs"] {
+        for word in ["luongs", "cuois", "thuocs", "huongs"] {
             assert_eq!(typed(word, &Options::default()), word);
         }
+    }
+
+    #[test]
+    fn the_word_everyone_writes_wins_over_a_rare_one() {
+        check(&[
+            ("nguoif", "người"),
+            ("Truongf", "Trường"),
+            ("cuocj", "cuộc"),
+            ("muons", "muốn"),
+            ("nuocs", "nước"),
+            ("dduocj", "được"),
+            ("tuoir", "tuổi"),
+        ]);
+    }
+
+    #[test]
+    fn two_keys_typed_in_the_wrong_order_are_put_back() {
+        check(&[
+            ("khoogn", "không"),
+            ("ddagn", "đang"),
+            ("nhuwgn", "nhưng"),
+            ("hagnf", "hàng"),
+            ("tieesgn", "tiếng"),
+            ("teiengs", "tiếng"),
+            ("ngyaf", "ngày"),
+            ("Nagyf", "Ngày"),
+            ("cahof", "chào"),
+            ("hnafg", "hàng"),
+            ("nugowif", "người"),
+            ("Vietej", "Việt"),
+            // Chữ hiếm gõ đúng thứ tự thì để yên.
+            ("ngoef", "ngoè"),
+            ("roas", "roá"),
+        ]);
+    }
+
+    #[test]
+    fn a_doubled_w_is_a_deliberate_undo() {
+        check(&[
+            ("nhwu", "như"),
+            ("uww", "uw"),
+            ("xuwwa", "xuwa"),
+            ("nguowwif", "nguowif"),
+        ]);
     }
 
     #[test]
@@ -311,6 +499,10 @@ mod tests {
             ("hoxcj", "học"),
             ("taxtj", "tạt"),
             ("thixchj", "thịch"),
+            // Xoá lùi giữa từ rồi gõ lại phần sau.
+            ("tieesngs", "tiếng"),
+            ("toasns", "toán"),
+            ("tuowrngr", "tưởng"),
         ]);
     }
 
@@ -345,6 +537,27 @@ mod tests {
             "VieTj",
             "just",
             "Hiern",
+            "Gray",
+            "Brown",
+            "Heine",
+            "Seine",
+            "Chinese",
+            "Drama",
+            "form",
+            "whom",
+            "three",
+            "knee",
+            "Swan",
+            "laws",
+            "Dior",
+            "bios",
+            "snags",
+            "Stoj",
+            "Donax",
+            "NSUTF",
+            "tests",
+            "roosts",
+            "error",
             "Asa",
             "leur",
             "AFAMF",

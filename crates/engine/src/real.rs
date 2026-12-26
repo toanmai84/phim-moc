@@ -199,11 +199,17 @@ const MAX_VARIANTS: usize = 27;
 
 /// Có chữ nào mang vần này không, với phụ âm đầu nào cũng được: "iet", "uan", "enh" thì không.
 pub(crate) fn has_rime(word: &Word) -> bool {
+    static USED: OnceLock<Vec<bool>> = OnceLock::new();
+    let used = USED.get_or_init(|| {
+        let taken = |column| {
+            ROWS.iter()
+                .any(|(_, row)| tones_at(row, Some(column)).is_some_and(|t| t != 0))
+        };
+        (0..RIMES.split(' ').count()).map(taken).collect()
+    });
     let mut letters = word.letters.clone();
     syllable::settle(&mut letters);
-    let column = column(&letters);
-    ROWS.iter()
-        .any(|(_, row)| tones_at(row, column).is_some_and(|t| t != 0))
+    column(&letters).is_some_and(|column| used[column])
 }
 
 /// Cột của vần này trong [`RIMES`].

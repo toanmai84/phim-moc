@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ES_READONLY, GWL_STYLE, GetWindowLongW, IsWindowUnicode, SendMessageW,
+    ES_READONLY, GWL_STYLE, GetWindowLongW, IsWindowUnicode, SendMessageW, WM_GETTEXTLENGTH,
 };
 
 use crate::rescue::{is_break, tail};
@@ -34,6 +34,22 @@ pub(crate) fn rescue(state: &Shared) -> Option<bool> {
     field.replace(tail(&field.text, rescue.delete), &rescue.insert);
     state.borrow_mut().rescued(&rescue);
     Some(rescue.vietnamese)
+}
+
+/// Lấy `text` ra khỏi ô đang nhận phím, nếu cả ô chỉ có đúng chừng ấy và con trỏ đứng ở cuối.
+pub(crate) fn take_back(text: &str) -> bool {
+    let window = unsafe { GetFocus() };
+    let Some(field) = Field::of(window, &focused_class()) else {
+        return false;
+    };
+    let whole = matches!(field.kind, Kind::Edit)
+        && field.text == text
+        && field.end == text.len()
+        && ask(window, WM_GETTEXTLENGTH, 0) == field.end;
+    if whole {
+        field.replace(text, "");
+    }
+    whole
 }
 
 #[derive(Clone, Copy)]

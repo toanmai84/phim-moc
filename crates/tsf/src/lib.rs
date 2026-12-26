@@ -6,12 +6,16 @@
 
 #![allow(non_snake_case)]
 
+mod behind;
 mod boxes;
 mod bubble;
 mod click;
+mod grid;
 mod icon;
 mod langbar;
+mod late;
 mod launch;
+mod queue;
 mod register;
 mod rescue;
 mod service;

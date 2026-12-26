@@ -529,7 +529,7 @@ const NUMBERED: &[&str] = &[
 const BEFORE_UNDERSCORE: &[&str] = &["as", "has", "is", "last", "max", "os", "us"];
 
 /// Trước dấu nháy: "won't", "there's". Chữ Việt cùng phím ("ươn", "thể") gõ theo thứ tự khác.
-const BEFORE_APOSTROPHE: &[&str] = &["here", "how", "there", "won"];
+const BEFORE_APOSTROPHE: &[&str] = &["hasn", "here", "how", "there", "won"];
 
 /// Ký tự kế tiếp cho thấy các phím đúng là một từ tiếng Anh.
 pub(crate) fn is_name_before(keys: &[char], next: char) -> bool {

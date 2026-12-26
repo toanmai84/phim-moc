@@ -16,6 +16,7 @@
 
 mod ansi;
 mod rescue;
+mod slow;
 mod stress;
 
 use std::process::ExitCode;
@@ -3271,6 +3272,10 @@ fn main() -> ExitCode {
         let arg = |n| std::env::args().nth(n).unwrap_or_default();
         return ansi::run_host(&arg(2), &arg(3));
     }
+    if std::env::args().nth(1).as_deref() == Some("host-cham") {
+        let arg = |n| std::env::args().nth(n).unwrap_or_default();
+        return slow::run_host(&arg(2), &arg(3));
+    }
     if std::env::args().nth(1).as_deref() == Some("host-keys") {
         let arg = |n| std::env::args().nth(n).unwrap_or_default();
         return run_host_keys(&arg(2), &arg(3));
@@ -3435,7 +3440,9 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         ("Vieet a⌫⌫j", "Việt"),
         ("hoa-⌫s", "hoá"),
         // Từ đã trả lại nguyên phím lúc chốt.
-        ("nguoif ⌫⌫wf", "người"),
+        ("nguoi ⌫wf", "người"),
+        // "nguoif" đã được tự sửa thành "người" lúc bấm dấu cách.
+        ("nguoif ⌫⌫i", "người"),
         ("yes ⌫⌫u", "yeu"),
         ("moot ⌫j nam", "một nam"),
         ("xin data keep ⌫⌫t", "xin data keet"),

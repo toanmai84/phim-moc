@@ -9,30 +9,23 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HHOOK, MSG, PM_REMOVE, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_GETMESSAGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_NULL,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    CallNextHookEx, MSG, PostMessageW, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_NULL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
 };
 
 use crate::guard;
+use crate::queue::{MessageHook, taken};
 use crate::service::{Shared, State, leave_for_click};
 use crate::trace::trace;
 
 /// Đang canh ô `field`; bỏ đi là thôi canh. Không giữ `state` sống: luồng có thể kết thúc giữa lúc đang canh,
 /// khi đó không được thả các đối tượng COM trong ấy.
 struct Watch {
-    hook: HHOOK,
+    _hook: MessageHook,
     field: HWND,
     state: Weak<RefCell<State>>,
-}
-
-impl Drop for Watch {
-    fn drop(&mut self) {
-        let _ = unsafe { UnhookWindowsHookEx(self.hook) };
-    }
 }
 
 thread_local! {
@@ -49,10 +42,8 @@ pub(crate) fn watch(state: &Shared) {
         if watch.as_ref().is_some_and(|w| w.field == field) {
             return;
         }
-        let thread = unsafe { GetCurrentThreadId() };
-        let hook = unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(on_message), None, thread) };
-        *watch = hook.ok().map(|hook| Watch {
-            hook,
+        *watch = MessageHook::new(Some(on_message)).map(|hook| Watch {
+            _hook: hook,
             field,
             state: Rc::downgrade(state),
         });
@@ -64,14 +55,12 @@ pub(crate) fn stop() {
 }
 
 unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && wparam.0 == PM_REMOVE.0 as usize {
-        // SAFETY: với mã không âm, Windows đưa vào một MSG hợp lệ và cho sửa; vẫn kiểm tra null.
-        if let Some(msg) = unsafe { (lparam.0 as *mut MSG).as_mut() } {
-            let _ = guard(|| {
-                hold_click(msg);
-                Ok(())
-            });
-        }
+    // SAFETY: đúng tham số Windows đưa cho hàm này.
+    if let Some(msg) = unsafe { taken(code, wparam, lparam) } {
+        let _ = guard(|| {
+            hold_click(msg);
+            Ok(())
+        });
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
