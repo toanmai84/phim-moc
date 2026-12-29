@@ -4,13 +4,14 @@
 use phimmoc_config::{self as config};
 use phimmoc_engine::{InputMethod, ToneStyle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::CreateFontIndirectW;
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{PCWSTR, w};
 
-use crate::{Builder, ID_CLOSE, View, convert, focus, item, send, set_text, warn};
+use crate::layout::{Form, Item, Kind, Page, Width, button, row};
+use crate::window::{View, common_proc, load_icon, mouse_monitor, say};
+use crate::{ID_CLOSE, convert, focus, item, send, set_text, warn};
 
 const ID_TITLE: i32 = 300;
 const ID_VERSION: i32 = 301;
@@ -18,20 +19,25 @@ const ID_TEXT: i32 = 302;
 const ID_COPY: i32 = 303;
 const ID_NOTE: i32 = 304;
 const ID_RELEASES: i32 = 305;
+const ID_ICON: i32 = 306;
 
 /// Trang tải các bản phát hành. Chương trình không tự kết nối mạng: chỉ nhờ trình duyệt mở trang này.
-const RELEASES: PCWSTR = w!("https://github.com/toanmai84/phim-moc/releases");
+const RELEASES: PCWSTR = w!("https://github.com/toanmai84/phim-moc/releases/latest");
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(crate) const VIEW: View = View {
     class: w!("PhimMocAbout"),
     title: w!("Giới thiệu – Phím Mộc"),
-    size: (620, 540),
     icon: 1,
     proc: wndproc,
-    build,
-    ready: |window| focus(window, ID_CLOSE),
+    form,
+    monitor: mouse_monitor,
+    dress,
+    ready: |window| {
+        set_text(item(window, ID_TEXT), &TEXT.replace('\n', "\r\n"));
+        focus(window, ID_CLOSE);
+    },
 };
 
 const TEXT: &str = "\
@@ -46,6 +52,7 @@ gõ nhanh.
 TÍNH NĂNG
 • Kiểu gõ Telex, Telex đơn giản và VNI; đặt dấu kiểu mới (oà, uý) hoặc kiểu cũ (òa, úy).
 • Kiểm tra chính tả: từ tiếng Anh giữ nguyên phím đã gõ (windows, email, user).
+• Sửa chữ viết sai theo từ đứng cạnh: suy nghỉ → suy nghĩ, sử lý → xử lý.
 • Quay lại sửa từ vừa gõ: Vieet, dấu cách, xoá lùi, j → Việt.
 • Gõ tắt, nhập và xuất bảng gõ tắt cùng kiểu file với UniKey. Viết {ngày}, {giờ} trong nội dung để \
 chèn ngày giờ lúc gõ. Thêm chữ tắt giống hệt nội dung (mix, mix) để giữ nguyên từ tiếng Anh đó.
@@ -80,13 +87,18 @@ hai lần nữa thì trả lại như cũ.
 • Alt+Shift hoặc Win+Space: chuyển giữa Phím Mộc và bàn phím khác của Windows.
 
 QUYỀN RIÊNG TƯ
-Phím Mộc không kết nối mạng và không lưu chữ bạn gõ. Trên máy chỉ có cài đặt, bảng gõ tắt và tên \
+Phím Mộc không kết nối mạng và không lưu chữ bạn gõ. Để nhận ra câu tiếng Anh và sửa chữ viết \
+sai, nó xem vài từ đứng cạnh chữ đang gõ, và nhớ 16 lần sửa gần nhất cùng những chữ bạn không cho sửa; \
+tất cả chỉ nằm trong bộ nhớ của ứng dụng đó, đóng ứng dụng là mất.
+
+Trên máy chỉ có cài đặt, bảng gõ tắt và tên \
 các ứng dụng bạn từng đổi V/E, nằm trong registry của tài khoản bạn (HKCU\\Software\\PhimMoc). Nếu \
 bộ gõ gặp lỗi bên trong, nó cũng ghi ở đó ngày giờ, tên ứng dụng và vị trí lỗi trong mã nguồn. Gỡ \
 Phím Mộc thì phần này cũng được xoá, trừ khi bạn chọn giữ lại.
 
-Một chương trình nhỏ chạy cùng Windows để nhớ bàn phím bạn đang chọn (VIE hay ENG) qua mỗi lần khoá \
-màn hình hay khởi động lại. Nó chỉ hỏi Windows đang dùng bàn phím nào, không đọc chữ bạn gõ.
+Khi bạn đăng nhập và khi mở khoá màn hình, một chương trình nhỏ chọn lại Phím Mộc (Windows hay tự đổi sang \
+ENG đúng lúc đó), canh khoảng một phút rồi thoát. Nó hỏi Windows đang dùng bàn phím nào và lần cuối có ai \
+chạm vào bàn phím hay chuột là lúc nào; không biết phím nào được bấm, không ghi lại gì.
 
 Nút Xem bản mới chỉ mở trang tải bằng trình duyệt của bạn. Phím Mộc không tự kiểm tra hay tự cập nhật.
 
@@ -126,7 +138,6 @@ fn report() -> String {
         ToneStyle::Old => "kiểu cũ",
         ToneStyle::Modern => "kiểu mới",
     };
-    let [signed_in, unlocked] = phimmoc_keyboard::last_sign_in();
     let on = |on: bool| if on { "bật" } else { "tắt" };
     let problems: Vec<&str> = phimmoc_keyboard::find_problems()
         .iter()
@@ -142,96 +153,79 @@ fn report() -> String {
         problems.join(" ")
     };
     format!(
-        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nBấm hai lần để chữa câu: {}\r\nPhím gỗ cạnh con trỏ: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\nLần đăng nhập gần nhất: {}\r\nLần mở khoá gần nhất: {}\r\nLỗi nội bộ gần đây: {faults}\r\n",
+        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}, sửa chữ viết sai: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
+         Phím đổi V/E: {}\r\nBấm hai lần để chữa câu: {}\r\nPhím gỗ cạnh con trỏ: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\n{}\r\nLỗi nội bộ gần đây: {faults}\r\n",
         windows_version(),
         on(saved.spell_check()),
+        on(saved.fix_spelling()),
         on(saved.bracket_vowels()),
         on(saved.quick_consonants()),
         on(saved.esc_undoes_marks()),
-        saved.toggle_key().name().unwrap_or("không dùng"),
+        saved
+            .toggle_key()
+            .name()
+            .unwrap_or_else(|| "không dùng".into()),
         on(saved.twice_rescues()),
         on(saved.show_mode_at_caret()),
         on(!saved.vietnamese_in_password()),
         on(saved.use_macros()),
         config::macros().iter().count(),
         on(phimmoc_keyboard::is_per_window()),
-        signed_in.unwrap_or_else(|| "chưa ghi".into()),
-        unlocked.unwrap_or_else(|| "chưa ghi".into()),
+        phimmoc_keyboard::describe(),
     )
 }
 
-fn build(b: &Builder) -> Result<()> {
-    let tab = WS_TABSTOP.0;
-    let (button, label) = (w!("BUTTON"), w!("STATIC"));
-
-    let picture = b.add(label, "", SS_ICON | SS_CENTERIMAGE, -1, (16, 14, 64, 64))?;
-    let size = b.px(64);
-    unsafe {
-        let name = PCWSTR(std::ptr::without_provenance(1));
-        if let Ok(icon) = LoadImageW(Some(b.instance), name, IMAGE_ICON, size, size, LR_SHARED) {
-            send(picture, STM_SETICON, icon.0 as usize, 0);
-        }
-    }
-    let title = b.add(label, "Phím Mộc", 0, ID_TITLE, (96, 12, 360, 34))?;
-    let mut big = b.face;
-    big.lfHeight *= 2;
-    big.lfWeight = 600;
-    send(
-        title,
-        WM_SETFONT,
-        unsafe { CreateFontIndirectW(&big) }.0 as usize,
-        1,
+fn form() -> Form {
+    let version = format!(
+        "Bộ gõ tiếng Việt cho Windows. Tác giả: Mai Mỹ Toàn\r\nBạn đang dùng bản {VERSION}. Bấm Xem bản mới… để xem bản mới nhất trên GitHub."
     );
-    let version =
-        format!("Bộ gõ tiếng Việt cho Windows. Phiên bản {VERSION}. Tác giả: Mai Mỹ Toàn");
-    b.add(label, &version, 0, ID_VERSION, (96, 52, 508, 20))?;
+    Form {
+        width: 620,
+        pages: vec![Page {
+            title: "",
+            rows: vec![
+                row([
+                    Item::new(Kind::Icon(ICON), ID_ICON, ""),
+                    Item::new(Kind::Title, ID_TITLE, "Phím Mộc").wide(Width::Fill(130)),
+                    button(ID_RELEASES, "&Xem bản mới…"),
+                ]),
+                row([Item::new(Kind::Label(2), ID_VERSION, &version).wide(Width::Fill(120))]),
+                row([Item::new(Kind::Text(80, 380, true), ID_TEXT, "")]).after(8),
+            ],
+        }],
+        footer: vec![row([
+            button(ID_COPY, "&Chép thông tin để báo lỗi"),
+            Item::new(Kind::Label(1), ID_NOTE, "").wide(Width::Fill(110)),
+            Item::new(Kind::DefaultButton, ID_CLOSE, "Đón&g"),
+        ])],
+    }
+}
 
-    let style = (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32 | WS_VSCROLL.0 | tab;
-    let text = b.add(w!("EDIT"), "", style, ID_TEXT, (16, 92, 588, 380))?;
+fn dress(window: HWND, px: &dyn Fn(i32) -> i32) {
+    if let Some(icon) = load_icon(1, px(ICON)) {
+        let old = send(item(window, ID_ICON), STM_SETICON, icon.0 as usize, 0);
+        let _ = unsafe { DestroyIcon(HICON(old as _)) };
+    }
     // Cột của bảng cách gõ, tính theo đơn vị hộp thoại (1/4 bề rộng chữ trung bình).
     let stops = [44u32, 104, 140];
     send(
-        text,
+        item(window, ID_TEXT),
         windows::Win32::UI::Controls::EM_SETTABSTOPS,
         stops.len(),
         stops.as_ptr() as isize,
     );
-    set_text(text, &TEXT.replace('\n', "\r\n"));
-
-    b.add(
-        button,
-        "&Chép thông tin để báo lỗi",
-        tab,
-        ID_COPY,
-        (16, 494, 190, 28),
-    )?;
-    b.add(label, "", 0, ID_NOTE, (216, 499, 280, 18))?;
-    b.add(
-        button,
-        "&Xem bản mới…",
-        tab,
-        ID_RELEASES,
-        (474, 14, 130, 28),
-    )?;
-    let close = BS_DEFPUSHBUTTON as u32 | tab;
-    b.add(button, "Đó&ng", close, ID_CLOSE, (514, 494, 90, 28))?;
-    Ok(())
 }
 
 const STM_SETICON: u32 = 0x0170;
-const SS_ICON: u32 = 0x3;
-const SS_CENTERIMAGE: u32 = 0x200;
+/// Cạnh của biểu tượng đứng trước tên.
+const ICON: i32 = 48;
 
 extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_COMMAND {
         match ((w.0 & 0xffff) as i32, (w.0 >> 16) as u32) {
             (ID_COPY, BN_CLICKED) => {
                 if convert::set_clipboard(window, &report()) {
-                    set_text(
-                        item(window, ID_NOTE),
-                        "Đã chép: phiên bản và cài đặt chung.",
-                    );
+                    say(window, ID_NOTE, "Đã chép: phiên bản và cài đặt chung.");
                 } else {
                     warn(window, "Ứng dụng khác đang giữ khay nhớ tạm. Hãy thử lại.");
                 }
@@ -259,7 +253,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
         }
         return LRESULT(0);
     }
-    crate::common_proc(window, msg, w, l)
+    common_proc(window, msg, w, l)
 }
 
 #[cfg(test)]

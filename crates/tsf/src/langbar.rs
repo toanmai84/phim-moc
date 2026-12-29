@@ -119,7 +119,7 @@ fn vietnamese_text(key: ToggleKey) -> String {
 /// Mục chữa câu, kèm cách làm bằng phím.
 fn rescue_text(state: &Shared) -> String {
     let text = "Chữa câu vừa gõ";
-    match rescue_key(state).map(ToggleKey::name) {
+    match rescue_key(state).map(|key| key.name()) {
         Some(Some(key)) => format!("{text} ({key} hai lần)"),
         Some(None) => format!("{text} (bấm đúp nút này)"),
         None => text.into(),
@@ -127,7 +127,7 @@ fn rescue_text(state: &Shared) -> String {
 }
 
 fn tooltip(english: bool, method: InputMethod, key: ToggleKey) -> String {
-    let key = key.name().unwrap_or("bấm nút này");
+    let key = key.name().unwrap_or_else(|| "bấm nút này".into());
     if english {
         format!("Phím Mộc: tiếng Anh ({key} để đổi)")
     } else {

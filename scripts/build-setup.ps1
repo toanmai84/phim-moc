@@ -18,7 +18,7 @@ $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-feature=+crt-static', "--remap-path-prefix=$env:USERPROFILE=~",
     "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$PWD=phimmoc") -join [char]0x1f
 try {
-    Invoke-Cargo build --release --target $x64 --target $x86 -p phimmoc-tsf -p phimmoc-e2e -p phimmoc-settings
+    Invoke-Cargo build --locked --release --target $x64 --target $x86 -p phimmoc-tsf -p phimmoc-e2e -p phimmoc-settings
     # Ký trên bản sao: sửa file trong target\ thì cargo không biết và lần sau dùng nhầm.
     . "$PSScriptRoot\ky-so.ps1"
     $cert = Get-PhimMocCert
@@ -30,7 +30,7 @@ try {
     $inner = "$pack\x64\phimmoc_tsf.dll", "$pack\x86\phimmoc_tsf.dll", "$pack\phimmoc-settings.exe"
     if ($cert) { Set-PhimMocSignature $cert $inner }
     $env:PHIMMOC_DLL_X64, $env:PHIMMOC_DLL_X86, $env:PHIMMOC_SETTINGS_EXE = $inner | ForEach-Object { (Resolve-Path $_).Path }
-    Invoke-Cargo build --release --target $x64 -p phimmoc-setup
+    Invoke-Cargo build --locked --release --target $x64 -p phimmoc-setup
 } finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
     Remove-Item Env:PHIMMOC_DLL_X64, Env:PHIMMOC_DLL_X86, Env:PHIMMOC_SETTINGS_EXE -ErrorAction SilentlyContinue
@@ -46,6 +46,8 @@ foreach ($f in "target\$x64\release\phimmoc_tsf.dll", "target\$x86\release\phimm
         Write-Host "THẤT BẠI: $f còn cần thư viện Visual C++"; exit 1
     }
 }
+& "$PSScriptRoot\khong-mang.ps1"
+if ($LASTEXITCODE) { exit 1 }
 New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item "target\$x64\release\phimmoc-setup.exe" dist\phimmoc-setup.exe
 if ($cert) { Set-PhimMocSignature $cert 'dist\phimmoc-setup.exe'; Write-Host "Đã ký: $($cert.Subject)" }

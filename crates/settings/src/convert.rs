@@ -13,9 +13,11 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, Result, w};
+use windows::core::{HSTRING, w};
 
-use crate::{Builder, ID_CLOSE, View, focus, item, send, set_text, text_of, warn};
+use crate::layout::{Form, Item, Kind, Page, Width, button, label, row};
+use crate::window::{View, common_proc, mouse_monitor, say};
+use crate::{ID_CLOSE, focus, item, send, set_text, text_of, warn};
 
 const ID_FROM: i32 = 200;
 const ID_TO: i32 = 201;
@@ -50,62 +52,61 @@ const CF_UNICODETEXT: u32 = 13;
 pub(crate) const VIEW: View = View {
     class: w!("PhimMocConvert"),
     title: w!("Chuyển mã văn bản – Phím Mộc"),
-    size: (640, 500),
     icon: 1,
     proc: wndproc,
-    build,
+    form,
+    monitor: mouse_monitor,
+    dress: |_, _| {},
     ready,
 };
 
-fn build(b: &Builder) -> Result<()> {
-    let tab = WS_TABSTOP.0;
-    let (button, label, edit, combo) = (w!("BUTTON"), w!("STATIC"), w!("EDIT"), w!("COMBOBOX"));
-    let pick = CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | tab;
-    let text = (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0 | tab;
-
-    b.add(label, "&Từ:", 0, -1, (16, 18, 30, 18))?;
-    let from = b.add(combo, "", pick, ID_FROM, (48, 14, 160, 200))?;
-    b.add(label, "&Sang:", 0, -1, (220, 18, 38, 18))?;
-    let to = b.add(combo, "", pick, ID_TO, (260, 14, 160, 200))?;
-    b.add(label, "K&iểu chữ:", 0, -1, (432, 18, 58, 18))?;
-    let style = b.add(combo, "", pick, ID_STYLE, (492, 14, 132, 200))?;
-    let choices = |list: HWND, names: &[&str]| {
-        for &name in names {
-            let name = HSTRING::from(name);
-            send(list, CB_ADDSTRING, 0, name.as_ptr() as isize);
-        }
-        send(list, CB_SETCURSEL, 0, 0);
-    };
-    let charsets = CHARSETS.map(|(_, name)| name);
-    choices(from, &["Tự nhận"]);
-    choices(from, &charsets);
-    choices(to, &charsets);
-    choices(style, &STYLES.map(|(_, name)| name));
-
-    b.add(label, "Đoạn &nguồn:", 0, -1, (16, 50, 300, 18))?;
-    let source = b.add(edit, "", text, ID_SOURCE, (16, 70, 608, 160))?;
-    b.add(label, "&Kết quả:", 0, -1, (16, 240, 300, 18))?;
-    let readonly = text | ES_READONLY as u32;
-    let result = b.add(edit, "", readonly, ID_RESULT, (16, 260, 608, 160))?;
-    for field in [source, result] {
-        // 0: dài tối đa có thể (mặc định chỉ dán được khoảng 30 nghìn chữ).
-        send(field, EM_SETLIMITTEXT, 0, 0);
+fn form() -> Form {
+    let pick = |id| Item::new(Kind::Pick, id, "");
+    Form {
+        width: 640,
+        pages: vec![Page {
+            title: "",
+            rows: vec![
+                row([
+                    label("&Từ:"),
+                    pick(ID_FROM).wide(Width::Fill(120)),
+                    label("&Sang:"),
+                    pick(ID_TO).wide(Width::Fill(120)),
+                    label("K&iểu chữ:"),
+                    pick(ID_STYLE).wide(Width::Units(125)),
+                ]),
+                row([Item::new(Kind::Text(60, 160, false), ID_SOURCE, "").under("Đoạn &nguồn:")])
+                    .after(8),
+                row([Item::new(Kind::Text(60, 160, true), ID_RESULT, "").under("&Kết quả:")])
+                    .after(8),
+                row([Item::new(Kind::Label(1), ID_NOTE, "").wide(Width::Fill(120))]),
+            ],
+        }],
+        footer: vec![row([
+            button(ID_PASTE, "&Dán đoạn vừa chép"),
+            Item::new(Kind::DefaultButton, ID_COPY, "&Chép kết quả"),
+            button(ID_CLOSE, "Đón&g").at_right(),
+        ])],
     }
-    b.add(label, "", 0, ID_NOTE, (16, 428, 608, 18))?;
-    b.add(
-        button,
-        "&Dán đoạn vừa chép",
-        tab,
-        ID_PASTE,
-        (16, 456, 150, 28),
-    )?;
-    let copy = BS_DEFPUSHBUTTON as u32 | tab;
-    b.add(button, "&Chép kết quả", copy, ID_COPY, (174, 456, 120, 28))?;
-    b.add(button, "Đó&ng", tab, ID_CLOSE, (534, 456, 90, 28))?;
-    Ok(())
 }
 
 fn ready(window: HWND) {
+    let choices = |id: i32, names: &[&str]| {
+        for &name in names {
+            let name = HSTRING::from(name);
+            send(item(window, id), CB_ADDSTRING, 0, name.as_ptr() as isize);
+        }
+        send(item(window, id), CB_SETCURSEL, 0, 0);
+    };
+    let charsets = CHARSETS.map(|(_, name)| name);
+    choices(ID_FROM, &["Tự nhận"]);
+    choices(ID_FROM, &charsets);
+    choices(ID_TO, &charsets);
+    choices(ID_STYLE, &STYLES.map(|(_, name)| name));
+    for field in [ID_SOURCE, ID_RESULT] {
+        // 0: dài tối đa có thể (mặc định chỉ dán được khoảng 30 nghìn chữ).
+        send(item(window, field), EM_SETLIMITTEXT, 0, 0);
+    }
     paste(window);
     focus(window, ID_SOURCE);
 }
@@ -154,7 +155,7 @@ fn refresh(window: HWND) {
         Charset::Tcvn3 => "Dán xong chọn font .VnTime; đoạn viết hoa thì .VnTimeH.",
         Charset::Vni => "Dán xong chọn font VNI-Times.",
     };
-    set_text(item(window, ID_NOTE), &format!("{found}{hint}"));
+    say(window, ID_NOTE, &format!("{found}{hint}"));
 }
 
 fn paste(window: HWND) {
@@ -181,10 +182,7 @@ fn copy(window: HWND) {
         return;
     }
     if set_clipboard(window, &text) {
-        set_text(
-            item(window, ID_NOTE),
-            "Đã chép kết quả. Giờ dán vào nơi bạn cần.",
-        );
+        say(window, ID_NOTE, "Đã chép kết quả. Giờ dán vào nơi bạn cần.");
     } else {
         warn(window, "Ứng dụng khác đang giữ khay nhớ tạm. Hãy thử lại.");
     }
@@ -260,7 +258,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
         refresh(window);
         return LRESULT(0);
     }
-    crate::common_proc(window, msg, w, l)
+    common_proc(window, msg, w, l)
 }
 
 #[cfg(test)]

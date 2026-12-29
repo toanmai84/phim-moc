@@ -2,9 +2,10 @@
 //! khi người dùng vẫn gõ. Mọi phím phải tới đúng tin, đúng thứ tự.
 //!
 //! `kind` = `<ô>-<đứng sau Enter, ms>`; ô: `edit` (cổ điển), `rich` (RichEdit), `doi` (cổ điển, gửi xong thì bỏ
-//! con trỏ ra rồi mới trả lại, như Zalo). Cửa sổ tên `PhimMocCham-<kind>`; `path` nhận các tin đã gửi và
+//! con trỏ ra rồi mới trả lại, như Zalo), `phim` (cổ điển, vòng lặp luôn lấy phím trước mọi thông điệp khác). Cửa sổ tên `PhimMocCham-<kind>`; `path` nhận các tin đã gửi và
 //! chữ đang có trong ô, ngăn bằng `|`.
 
+use crate::save_text;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,10 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetMessageW,
-    GetWindowTextW, MSG, PostQuitMessage, RegisterClassW, SetTimer, SetWindowTextW,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN,
-    WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    GetWindowTextW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CHAR,
+    WM_DESTROY, WM_KEYDOWN, WM_KEYFIRST, WM_KEYLAST, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -93,7 +95,11 @@ unsafe fn run(path: &str, kind: &str) -> Result<()> {
         // Lúc nào thì trả con trỏ lại cho ô.
         let mut away: Option<Instant> = None;
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        let keys_first = class == "phim";
+        while keys_first
+            && PeekMessageW(&mut msg, None, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE).as_bool()
+            || GetMessageW(&mut msg, None, 0, 0).as_bool()
+        {
             let enter = msg.wParam.0 == usize::from(VK_RETURN.0);
             if msg.message == WM_KEYDOWN && enter && msg.hwnd == field {
                 sent.push_str(&text_of(field));
@@ -118,7 +124,7 @@ unsafe fn run(path: &str, kind: &str) -> Result<()> {
             }
             let text = format!("{sent}{}", text_of(field));
             if text != last {
-                let _ = std::fs::write(path, &text);
+                save_text(path, &text);
                 last = text;
             }
         }

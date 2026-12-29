@@ -203,9 +203,9 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
         if ($got -ceq $c[3] -or ($script:word -and (Get-WordCaps $c[3]) -ceq $got)) { Write-Host "  [$name click] đúng: $what -> $got" }
         else { Write-Host "  [$name click] SAI : $what -> '$got' (mong '$($c[3])')"; $script:failed++ }
     }
-    # Đổi kiểu gõ lúc ứng dụng ở nền: quay lại là dùng ngay (lấy tiền cảnh bằng cửa sổ cài đặt).
-    if (-not $script:scintilla -and -not (Get-Process phimmoc-settings -ErrorAction SilentlyContinue)) {
-        $s = Start-Process dist\phimmoc-settings.exe -PassThru
+    # Đổi kiểu gõ lúc ứng dụng ở nền: quay lại là dùng ngay (lấy tiền cảnh bằng cửa sổ của bài thử).
+    if (-not $script:scintilla) {
+        $s = Start-Process $exe -ArgumentList 'host-edit', "`"$env:TEMP\phimmoc-nen.txt`"" -PassThru
         for ($i = 0; $i -lt 30 -and $s.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $s.Refresh() }
         foreach ($m in @(2, 'Vie65t'), @(0, 'Vieejt')) {
             & $exe type-window "hwnd:$($s.MainWindowHandle)" '⌫' 40 keep | Out-Null
@@ -216,17 +216,23 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
             if ($got -ceq 'Việt') { Write-Host "  [$name quay lại] đúng: kiểu gõ $($m[0]), $($m[1]) -> $got" }
             else { Write-Host "  [$name quay lại] SAI : kiểu gõ $($m[0]), $($m[1]) -> '$got' (mong 'Việt')"; $script:failed++ }
         }
-        # Phím tắt đổi V/E tự chọn: ␣ là Ctrl+Space, ⇄ là Ctrl+Shift.
-        foreach ($m in @(1, 'ddi␣ddi␣ddi⇄ ddi', 'điddiđi đi'), @(2, 'ddi⇄ ddi', 'đi đi'), @(0, 'ddi⇄ddi⇄ddi', 'điddiđi')) {
+        # Phím tắt đổi V/E tự chọn: ␣ là Ctrl+Space, ⇄ Ctrl+Shift, ⎇ Alt+X, ⇅ Alt+Shift, ⑨ F9, ⑩ F10, ⌘ Ctrl+Alt+Z, ⎈ và ⇧ một mình Ctrl, Shift.
+        # ◎ ◉ một mình Ctrl, ◍ Ctrl+Shift, đều có lăn chuột nên không được đổi (◉: chuột nằm trên cửa sổ khác).
+        foreach ($m in @(1, 'ddi␣ddi␣ddi⇄ ddi', 'điddiđi đi'), @(2, 'ddi⇄ ddi', 'đi đi'), @(600, 'ddi⎇ddi⎇ddi⇄ ddi', 'điddiđi đi'), @(1536, 'ddi⇅ddi⇅ddi', 'điddiđi'), @(120, 'ddi⑨ddi⑨ddi', 'điddiđi'), @(121, 'ddi⑩ddi⑩ddi', 'điddiđi'), @(858, 'ddi⌘ddi⌘ddi', 'điddiđi'), @(256, 'ddi ◎ddi ◉ddi', 'đi đi đi'), @(0, 'ddi ◍ddi ◍ddi', 'đi đi đi'), @(256, 'ddi⎈ddi⎈ddi', 'điddiđi'), @(1024, 'ddi⇧ddi⇧Ddi LAF', 'điddiĐi LÀ'), @(0, 'ddi⇄ddi⇄ddi', 'điddiđi')) {
             & $exe type-window "hwnd:$($s.MainWindowHandle)" '⌫' 40 keep | Out-Null
             Set-ItemProperty $settings -Name ToggleKey -Value $m[0] -Type DWord
             & $exe type-window $title "⌦$($m[1])" 40 keep | Out-Null
-            Start-Sleep -Milliseconds 300
-            $got = Get-Normalized (Read-EditText $hwnd)
+            if ($LASTEXITCODE -ne 0) { Write-Host "  [$name phím tắt] không gõ được: $($m[1])"; $script:failed++; continue }
+            for ($try = 0; $try -lt 4; $try++) {
+                Start-Sleep -Milliseconds 300
+                $got = Get-Normalized (Read-EditText $hwnd)
+                if ($got -ceq $m[2] -or ($script:word -and (Get-WordCaps $m[2]) -ceq $got)) { break }
+            }
             if ($got -ceq $m[2] -or ($script:word -and (Get-WordCaps $m[2]) -ceq $got)) { Write-Host "  [$name phím tắt] đúng: chọn $($m[0]), $($m[1]) -> $got" }
             else { Write-Host "  [$name phím tắt] SAI : chọn $($m[0]), $($m[1]) -> '$got' (mong '$($m[2])')"; $script:failed++ }
         }
-        [void]$s.CloseMainWindow(); [void]$s.WaitForExit(3000)
+        Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\phimmoc-nen.txt" -ErrorAction SilentlyContinue
     }
     # Để lại ô trống: Notepad không khôi phục tab trống ở lần mở sau.
     & $exe type-window $title "⌦" | Out-Null
@@ -332,8 +338,12 @@ if ($Apps -notcontains 'Notepad') {
     Start-Process notepad.exe
     Start-Sleep 4
     $np = Get-Process notepad | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-    Test-App 'Notepad' $np.MainWindowHandle
-    Test-Menu $np.MainWindowHandle
+    # Notepad cổ điển (Windows Server): ô Edit nằm ngay trong cửa sổ, nhận chữ qua IMM32, đọc như Notepad++.
+    $script:scintilla = [PM.Screen]::FindWindowEx($np.MainWindowHandle, [IntPtr]::Zero, 'Edit', [IntPtr]::Zero)
+    if ($script:scintilla -eq [IntPtr]::Zero) { $script:scintilla = $null }
+    try { Test-App 'Notepad' $np.MainWindowHandle }
+    finally { $old = $script:scintilla; $script:scintilla = $null }
+    if (-not $old) { Test-Menu $np.MainWindowHandle }
     Stop-Process -Id $np.Id -Force
 }
 
@@ -558,6 +568,10 @@ if ($Apps -contains 'Explorer') {
     if ($null -eq $savedMethod) { Remove-ItemProperty $settings -Name InputMethod -ErrorAction SilentlyContinue }
     else { Set-ItemProperty $settings -Name InputMethod -Value $savedMethod -Type DWord }
 }
+
+# Hồ sơ trình duyệt để gõ thử nặng vài trăm MB: không để lại trên máy.
+Start-Sleep -Milliseconds 500
+Remove-Item (Join-Path $env:TEMP 'phimmoc-real-apps') -Recurse -Force -ErrorAction SilentlyContinue
 
 $crashes = & "$PSScriptRoot\sap.ps1" -Since $started
 if ($crashes) { $script:failed += $crashes }

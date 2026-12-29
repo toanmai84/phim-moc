@@ -19,7 +19,7 @@
 //! nào không phải tiếng Việt, xem [`AFTER`], [`BEFORE`], [`CAPITALS`].
 
 use crate::Options;
-use crate::{compose, english, mend, words};
+use crate::{compose, english, mend, syllable, words};
 
 /// Từ nối, đại từ, trợ động từ tiếng Anh. Không có từ mà người Việt hay chen một mình (like, all, new,
 /// next, only, need, via).
@@ -1321,10 +1321,17 @@ fn doubtful_keys(word: &str, options: &Options) -> Option<Vec<char>> {
     if word.is_ascii() || word.chars().count() > 5 {
         return None;
     }
+    // Ghép thử thì tốn, mà hàm này chạy với mọi từ của câu: chỉ thử từ có cùng chữ cái đầu. `f`, `j`, `w`, `z`
+    // đứng đầu thì gõ nhanh có thể đổi thành chữ khác.
+    let base = syllable::take_apart(first).0.to_ascii_lowercase();
+    let same_start = |keys: &&&str| {
+        keys.starts_with(|k: char| k.eq_ignore_ascii_case(&base) || "fjwz".contains(k))
+    };
     let couples = COUPLES.iter().map(|(word, _)| word);
     BEFORE_CLEAR
         .iter()
         .chain(couples)
+        .filter(same_start)
         .map(|keys| {
             let mut keys: Vec<char> = keys.chars().collect();
             if first.is_uppercase() {

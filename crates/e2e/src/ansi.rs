@@ -1,6 +1,7 @@
 //! Cửa sổ kiểu cũ (ANSI): mỗi ký tự tới nó là một mã trong bảng mã của Windows, chữ nào bảng mã không
 //! có thì thành "?". Trình soạn VBA của Office, phần mềm viết bằng VB6, MFC cũ là loại này.
 
+use crate::save_text;
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -111,7 +112,9 @@ unsafe fn edit_text(field: HWND) -> String {
         let bytes = std::slice::from_raw_parts(at, LocalSize(memory));
         let text = if bytes.get(1) == Some(&0) {
             let units = bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u16::from_le_bytes([b[0], b[1]]));
             String::from_utf16_lossy(&units.take_while(|u| *u != 0).collect::<Vec<_>>())
         } else {
@@ -278,9 +281,9 @@ unsafe fn run(path: &str, kind: &str) -> Result<()> {
                 _ => TEXT.lock().map(|t| t.clone()).unwrap_or_default(),
             };
             if text != last {
-                let _ = std::fs::write(path, &text);
+                save_text(path, &text);
                 let unicode = IsWindowUnicode(field).as_bool();
-                let _ = std::fs::write(format!("{path}.log"), format!("unicode={unicode}"));
+                save_text(&format!("{path}.log"), &format!("unicode={unicode}"));
                 last = text;
             }
         }

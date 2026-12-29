@@ -29,14 +29,15 @@ mod quick;
 mod real;
 mod rescue;
 mod sentence;
+mod spell;
 mod syllable;
 mod words;
 
 pub use charset::{Charset, convert_charset, detect_charset};
 pub use letters::{LetterStyle, restyle};
 pub use macros::{
-    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, Symbols, ends_macro, fill_time, glues_word,
-    is_function_name,
+    MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, Refused, Symbols, ends_macro, fill_time,
+    glues_word, is_function_name,
 };
 pub use rescue::{Rescue, Rescuer};
 pub use sentence::Earlier;
@@ -78,6 +79,8 @@ pub struct Options {
     pub bracket_vowels: bool,
     /// Gõ nhanh phụ âm: "cca" → cha, "fa" → pha, "nhah" → nhanh, "cag" → cang.
     pub quick_consonants: bool,
+    /// Gõ xong từ thì sửa chữ viết sai chính tả: "suy nghỉ" → suy nghĩ, "sữa chữa" → sửa chữa.
+    pub fix_spelling: bool,
 }
 
 impl Default for Options {
@@ -89,6 +92,7 @@ impl Default for Options {
             spell_check: true,
             bracket_vowels: false,
             quick_consonants: false,
+            fix_spelling: true,
         }
     }
 }
@@ -145,6 +149,10 @@ pub struct Engine {
     taught: words::Taught,
     /// Ô nhập không cho sửa lại từ đã chốt (xem [`Engine::set_final`]).
     is_final: bool,
+    /// Các từ đứng ngay trước, để sửa chính tả.
+    nearby: spell::Nearby,
+    /// Phím của từ vừa chốt mà đã được sửa chính tả, và chữ đã sửa.
+    spelled: Option<(String, String)>,
 }
 
 impl Engine {
@@ -275,6 +283,7 @@ impl Engine {
             // Ứng dụng tự xoá chữ đứng trước: không còn biết ở đó có gì.
             self.sentence = sentence::Sentence::default();
             self.formula.pop();
+            self.nearby.pop();
             return None;
         }
         let mut target = self.shown.clone();
@@ -317,7 +326,8 @@ impl Engine {
     }
 
     /// Từ vừa gõ xong cần đổi khi chốt: có dấu nhưng không phải tiếng Việt ("yés", "ủe") thì về các phím đã
-    /// gõ; gõ lỡ tay ("vietj", "chwua") thì thành chữ đúng. Từ bình thường thì `None`.
+    /// gõ; gõ lỡ tay ("vietj", "chwua") hay viết sai chính tả ("cũa") thì thành chữ đúng. Từ bình thường thì
+    /// `None`.
     /// `next`: ký tự của phím kết thúc từ, nếu có. Không có thì chỉ trả về nguyên phím.
     pub fn restored(&self, next: Option<char>) -> Option<String> {
         if self.literal {
@@ -337,17 +347,39 @@ impl Engine {
         // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
         let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
         // Xoá từ đã được sửa rồi gõ lại y như vậy: người dùng muốn đúng các phím đó.
-        if ends && !english && !self.sentence.is_typed_again(&self.keys) {
-            if let Some(keys) = mend::mend_composed(&self.keys, &composed, &self.options) {
-                return Some(compose::transform(&keys, &self.options));
-            }
+        let mends = ends && !english && !self.sentence.is_typed_again(&self.keys);
+        if mends && let Some(keys) = mend::mend_composed(&self.keys, &composed, &self.options) {
+            let mended = compose::transform(&keys, &self.options);
+            return self.fix_spelling(&mended, next).or(Some(mended));
         }
-        compose::raw_if_unfinished(&self.keys, &composed, next, &self.options).or_else(|| {
-            let made_up = self.knows_english()
-                && !self.sentence.is_typed_again(&self.keys)
-                && compose::is_made_up(&self.keys, &composed);
-            (english || made_up).then(|| self.current_keys())
-        })
+        compose::raw_if_unfinished(&self.keys, &composed, next, &self.options)
+            .or_else(|| {
+                let made_up = self.knows_english()
+                    && !self.sentence.is_typed_again(&self.keys)
+                    && compose::is_made_up(&self.keys, &composed);
+                (english || made_up).then(|| self.current_keys())
+            })
+            .or_else(|| {
+                let sure = mends && composed.is_ok();
+                sure.then(|| self.fix_spelling(&self.shown, next)).flatten()
+            })
+    }
+
+    fn fixes_spelling(&self) -> bool {
+        self.options.spell_check && self.options.fix_spelling
+    }
+
+    fn fix_spelling(&self, text: &str, next: Option<char>) -> Option<String> {
+        let next = next.filter(|_| self.fixes_spelling())?;
+        self.nearby.fix(text, next, &self.options)
+    }
+
+    /// Chữ của từ vừa gõ xong khi chưa sửa chính tả.
+    fn unfixed(&self) -> String {
+        mend::mend(&self.keys, &self.options).map_or_else(
+            || self.shown.clone(),
+            |keys| compose::transform(&keys, &self.options),
+        )
     }
 
     /// Lần trước gõ từ này, người dùng đã phải tự trả nó về tiếng Anh.
@@ -402,6 +434,15 @@ impl Engine {
             .rsplit(|c: char| !c.is_alphabetic())
             .next()
             .is_some_and(is_letter);
+        self.nearby.read(text, keys.is_some(), self.is_final);
+        // Từ ngay trước đã được sửa chính tả: phím của nó không ra chữ đang thấy.
+        let keys = keys.filter(|k| {
+            let fixed = |(typed, word): &(String, String)| {
+                let text = text.trim_end_matches(|c: char| !c.is_alphabetic());
+                typed == k && text.to_lowercase().ends_with(&word.to_lowercase())
+            };
+            !self.spelled.as_ref().is_some_and(fixed)
+        });
         if self.knows_english() {
             self.sentence.read(text, cut, keys, &self.options);
         } else {
@@ -412,7 +453,8 @@ impl Engine {
     /// Từ hiện tại sắp được chốt vì ký tự `next`, hoặc `next` đứng ngoài mọi từ: ghi nhận để hiểu
     /// các từ sau. Đọc lại được văn bản thì [`read_before`](Self::read_before) đúng hơn.
     ///
-    /// Trả về từ ngay trước nếu từ vừa xong cho thấy nó là tiếng Anh: nền tảng nên thay nó bằng phím gốc.
+    /// Trả về từ ngay trước nếu từ vừa xong cho thấy nó là tiếng Anh, hay viết sai chính tả: nền tảng nên thay
+    /// nó bằng [`Earlier::keys`].
     pub fn end_word(&mut self, next: char) -> Option<Earlier> {
         let restored = self.restored(Some(next));
         self.end_word_as(next, restored.as_deref())
@@ -423,13 +465,14 @@ impl Engine {
         let in_formula = self.formula.claims(&self.keys, Some(next));
         self.keys.iter().for_each(|&key| self.formula.push(key));
         self.formula.push(next);
+        let misspelt = self.end_spelling(next, restored, in_formula);
         if in_formula {
             // Tên ô, tên hàm không nói lên câu văn quanh đó là tiếng gì.
             self.sentence = sentence::Sentence::default();
             return None;
         }
         if !self.knows_english() {
-            return None;
+            return misspelt;
         }
         let mut earlier = None;
         if self.overflow {
@@ -440,13 +483,57 @@ impl Engine {
             earlier = self.sentence.finish(&self.keys, &text, &self.options);
         }
         self.sentence.separate(next);
-        earlier
+        earlier.or(misspelt)
+    }
+
+    /// Phần việc của [`end_word`](Self::end_word) cho chính tả. Trả về từ ngay trước nếu nó viết sai.
+    fn end_spelling(
+        &mut self,
+        next: char,
+        restored: Option<&str>,
+        in_formula: bool,
+    ) -> Option<Earlier> {
+        // Thêm dấu ngăn sau từ vừa sửa ("Nguyễn ("): xoá lùi về vẫn phải mở lại được nó.
+        if !self.keys.is_empty() || self.overflow {
+            self.spelled = None;
+        }
+        if !self.fixes_spelling() {
+            return None;
+        }
+        if self.overflow {
+            self.nearby.forget();
+            return None;
+        }
+        if self.keys.is_empty() {
+            self.nearby.push("", "", next, false);
+            return None;
+        }
+        let word = restored.unwrap_or(&self.shown).to_owned();
+        let raw = word.chars().eq(self.keys.iter().copied());
+        let typed = match restored {
+            Some(_) if !raw => self.unfixed(),
+            _ => word.clone(),
+        };
+        if typed != word {
+            self.spelled = Some((self.current_keys(), word.clone()));
+        }
+        let earlier = (!self.is_final && !in_formula)
+            .then(|| self.nearby.revise(&word, &self.options))
+            .flatten();
+        let own = !self.literal && !in_formula && !self.sentence.is_typed_again(&self.keys);
+        self.nearby.push(&typed, &word, next, own);
+        earlier.map(|(shown, keys)| Earlier {
+            shown,
+            keys,
+            gap: ' ',
+        })
     }
 
     /// Không biết chữ đứng trước là gì.
     pub fn forget_sentence(&mut self) {
         self.sentence = sentence::Sentence::default();
         self.formula = formula::Formula::default();
+        self.nearby.forget();
     }
 
     /// Phím dấu của VNI là chữ số: từ tiếng Anh không bao giờ bị bỏ dấu.
@@ -482,6 +569,14 @@ impl Engine {
     fn resume_cased(&mut self, keys: &str, text: &str) -> bool {
         if self.resume_keys(keys, text) {
             return true;
+        }
+        if let Some((typed, word)) = &self.spelled
+            && typed.eq_ignore_ascii_case(keys)
+        {
+            let keys: String = compose::keys_for(&[], word, &self.options).iter().collect();
+            if self.resume_keys(&keys, text) {
+                return true;
+            }
         }
         let typed: Vec<char> = keys.chars().collect();
         // Từ đã được sửa lúc chốt ("vietj" → "việt"): gõ tiếp như thể đã gõ đúng từ đầu.
@@ -561,6 +656,7 @@ fn separates_letters(c: char) -> bool {
 /// Gõ cả một chuỗi qua engine và trả về văn bản thu được.
 pub fn convert(input: &str, options: &Options) -> String {
     let mut engine = Engine::new(options.clone());
+    engine.read_before("", false, None);
     let mut out = String::new();
     for key in input.chars() {
         engine.push_key(key).apply_to(&mut out);
@@ -597,6 +693,24 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(convert(input, &o), *expected, "{method:?}: {input}");
         }
+    }
+
+    /// "Nguyeenr (" rồi xoá cả ngoặc lẫn dấu cách: từ đã sửa thành "Nguyễn" vẫn mở lại được.
+    #[test]
+    fn a_fixed_word_reopens_after_more_separators() {
+        let mut engine = Engine::new(Options::default());
+        for key in "Nguyeenr".chars() {
+            engine.push_key(key);
+        }
+        let keys = engine.current_keys();
+        assert_eq!(engine.restored(Some(' ')).as_deref(), Some("Nguyễn"));
+        engine.end_word(' ');
+        engine.reset();
+        engine.end_word('(');
+        engine.backspace();
+        engine.backspace();
+        assert!(engine.resume(&keys, "Nguyễn"));
+        assert_eq!(engine.current_word(), "Nguyễn");
     }
 
     #[test]

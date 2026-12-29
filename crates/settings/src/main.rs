@@ -7,8 +7,8 @@
 //! - `--about`: mở cửa sổ giới thiệu ([`about`]).
 //! - `--quick`: mở ô gõ nhanh ([`quick`]).
 //! - `--user-default`: chương trình tự gọi mình khi sửa bàn phím ([`doctor`]).
-//! - `--sign-in`: chạy suốt phiên để nhớ và trả lại bàn phím đang chọn, không mở cửa sổ (tác vụ của
-//!   Windows gọi); `--keep-choice`: như vậy, bộ cài gọi ngay sau khi cài.
+//! - `--sign-in`: chọn lại Phím Mộc sau khi đăng nhập hay mở khoá rồi thoát, không mở cửa sổ (tác vụ của
+//!   Windows gọi); `--keep-choice`: bộ cài gọi ngay sau khi cài.
 //! - `--set Tên=số`, `--app tên.exe 0|1`: chỉ lưu một cài đặt, hoặc chế độ V/E của một ứng
 //!   dụng, rồi thoát. Bộ gõ trong ứng dụng đóng gói (MSIX) nhờ vậy vì registry của ứng dụng đó
 //!   là bản sao riêng.
@@ -18,38 +18,33 @@
 mod about;
 mod convert;
 mod doctor;
+mod layout;
 mod quick;
 mod transfer;
+mod window;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
 
 use phimmoc_config::{self as config, ToggleKey};
 use phimmoc_engine::{InputMethod, MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ToneStyle};
-use windows::Win32::Foundation::{
-    COLORREF, CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
-};
-use windows::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontIndirectW, GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect,
-    LOGFONTW, SetBkColor,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Controls::{
-    BST_CHECKED, BST_UNCHECKED, EM_SETLIMITTEXT, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES,
-    INITCOMMONCONTROLSEX, InitCommonControlsEx, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_TEXT, LVCF_WIDTH,
-    LVCOLUMNW, LVIF_TEXT, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS,
-    LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW,
-    LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVN_ITEMCHANGED,
-    LVNI_SELECTED, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_REPORT, LVS_SHOWSELALWAYS,
-    LVS_SINGLESEL, NM_DBLCLK, NMHDR, NMLISTVIEW, SetWindowTheme, WC_LISTVIEWW,
+    BST_CHECKED, BST_UNCHECKED, EM_SETLIMITTEXT, LIST_VIEW_ITEM_STATE_FLAGS, LVIF_TEXT,
+    LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_ENSUREVISIBLE, LVM_GETNEXTITEM,
+    LVM_INSERTITEMW, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVN_ITEMCHANGED, LVNI_SELECTED, NM_DBLCLK,
+    NMHDR, NMLISTVIEW,
 };
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, Result, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
+
+use layout::{Form, Item, Kind, Page, Width, button, check, label, row};
+use window::{View, common_proc, mouse_monitor, name_columns, size_columns};
 
 const CLASS: PCWSTR = w!("PhimMocSettings");
 const TITLE: PCWSTR = w!("Cài đặt Phím Mộc");
@@ -81,6 +76,11 @@ const ID_ESC: i32 = 116;
 const ID_USE_MACROS: i32 = 117;
 const ID_RESCUE: i32 = 118;
 const ID_SHOW_MODE: i32 = 119;
+const ID_FIX_SPELLING: i32 = 150;
+const ID_TOGGLE_CTRL: i32 = 151;
+const ID_TOGGLE_ALT: i32 = 152;
+const ID_TOGGLE_SHIFT: i32 = 153;
+const ID_TOGGLE_NOTE: i32 = 154;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -98,8 +98,15 @@ thread_local! {
     static APPS: RefCell<Vec<(String, bool)>> = RefCell::default();
 }
 
+fn own_view(window: HWND) -> Option<HWND> {
+    unsafe { GetDlgItem(Some(window), window::ID_VIEW) }.ok()
+}
+
 fn item(window: HWND, id: i32) -> HWND {
-    unsafe { GetDlgItem(Some(window), id) }.unwrap_or_default()
+    // Nội dung các trang nằm trong khung cuộn, hàng nút cuối nằm ngay trong cửa sổ.
+    let own = |parent| unsafe { GetDlgItem(Some(parent), id) }.ok();
+    let inside = || own_view(window).and_then(own);
+    own(window).or_else(inside).unwrap_or_default()
 }
 
 fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -144,6 +151,74 @@ fn allow_bracket(window: HWND) {
     let _ = unsafe { EnableWindow(item(window, ID_BRACKET), telex) };
 }
 
+/// Sửa chữ viết sai cần biết chữ nào là tiếng Việt.
+fn allow_fix_spelling(window: HWND) {
+    let on = config::Config::open().spell_check();
+    let _ = unsafe { EnableWindow(item(window, ID_FIX_SPELLING), on) };
+}
+
+/// Các phím ghép được với Ctrl, Alt, Shift, theo thứ tự trong danh sách thả xuống; 0 là không kèm phím nào.
+fn toggle_keys() -> impl Iterator<Item = u8> {
+    std::iter::once(0).chain(ToggleKey::keys())
+}
+
+fn show_toggle(window: HWND, key: ToggleKey) {
+    set_check(window, ID_TOGGLE_CTRL, key.ctrl);
+    set_check(window, ID_TOGGLE_ALT, key.alt);
+    set_check(window, ID_TOGGLE_SHIFT, key.shift);
+    let row = toggle_keys().position(|k| k == key.key).unwrap_or(0);
+    send(item(window, ID_TOGGLE), CB_SETCURSEL, row, 0);
+    note_toggle(window, key, None);
+}
+
+/// Dòng dưới phím tắt: đang dùng phím nào, hoặc vì sao tổ hợp vừa chọn không dùng được.
+/// `taken`: Windows cũng đang dùng phím này.
+fn toggle_note(key: ToggleKey, problem: Option<&str>, taken: bool) -> String {
+    match (problem, key.name()) {
+        (Some(problem), Some(name)) => format!("Không dùng được: {problem}. Vẫn là {name}."),
+        (Some(problem), None) => format!("Không dùng được: {problem}."),
+        (None, None) => "Không dùng phím tắt, chỉ bấm nút V/E.".into(),
+        (None, Some(name)) if taken => {
+            format!("Đang dùng {name}. Windows cũng dùng phím này: bấm Kiểm tra bộ gõ…")
+        }
+        (None, Some(name)) if key.is_tap() => {
+            format!("Đang dùng {name}: bấm một mình rồi thả nhanh.")
+        }
+        (None, Some(name)) if key.is_chord() => {
+            format!("Đang dùng {name}: bấm rồi thả, không kèm phím khác.")
+        }
+        (None, Some(name)) => format!("Đang dùng {name}."),
+    }
+}
+
+fn note_toggle(window: HWND, key: ToggleKey, problem: Option<&str>) {
+    use phimmoc_keyboard::Problem;
+    let taken = problem.is_none()
+        && phimmoc_keyboard::find_problems()
+            .iter()
+            .any(|p| matches!(p, Problem::LayoutHotkey | Problem::LanguageHotkey));
+    window::say(window, ID_TOGGLE_NOTE, &toggle_note(key, problem, taken));
+}
+
+/// Người dùng vừa đổi một phần của phím tắt. Ghép dở ra tổ hợp không dùng được thì phím cũ vẫn chạy.
+fn change_toggle(window: HWND) {
+    let row = send(item(window, ID_TOGGLE), CB_GETCURSEL, 0, 0);
+    let key = ToggleKey {
+        ctrl: is_checked(window, ID_TOGGLE_CTRL),
+        alt: is_checked(window, ID_TOGGLE_ALT),
+        shift: is_checked(window, ID_TOGGLE_SHIFT),
+        key: usize::try_from(row)
+            .ok()
+            .and_then(|row| toggle_keys().nth(row))
+            .unwrap_or(0),
+    };
+    if let Some(problem) = key.problem() {
+        note_toggle(window, config::Config::open().toggle_key(), Some(problem));
+    } else if saved(window, config::save(config::toggle_setting(key))) {
+        note_toggle(window, key, None);
+    }
+}
+
 /// Hiện lại các lựa chọn theo registry (có thể vừa đổi bằng menu của nút V/E).
 fn load_options(window: HWND) {
     let saved = config::Config::open();
@@ -153,6 +228,8 @@ fn load_options(window: HWND) {
     }
     set_check(window, ID_OLD_TONE, saved.tone_style() == ToneStyle::Old);
     set_check(window, ID_SPELL, saved.spell_check());
+    set_check(window, ID_FIX_SPELLING, saved.fix_spelling());
+    allow_fix_spelling(window);
     set_check(window, ID_BRACKET, saved.bracket_vowels());
     allow_bracket(window);
     set_check(window, ID_QUICK, saved.quick_consonants());
@@ -161,8 +238,7 @@ fn load_options(window: HWND) {
     set_check(window, ID_RESCUE, saved.twice_rescues());
     set_check(window, ID_SHOW_MODE, saved.show_mode_at_caret());
     set_check(window, ID_PASSWORD, !saved.vietnamese_in_password());
-    let (_, row) = config::toggle_setting(saved.toggle_key());
-    send(item(window, ID_TOGGLE), CB_SETCURSEL, row as usize, 0);
+    show_toggle(window, saved.toggle_key());
 }
 
 /// Điền lại một danh sách hai cột, chọn dòng `chosen`.
@@ -279,11 +355,11 @@ fn switch_app(window: HWND) {
 }
 
 fn forget_app(window: HWND) {
-    if let Some((app, _)) = selected_app(window) {
-        if saved(window, config::forget_app(&app)) {
-            load_apps(window, None);
-            let _ = unsafe { SetFocus(Some(item(window, ID_APPS))) };
-        }
+    if let Some((app, _)) = selected_app(window)
+        && saved(window, config::forget_app(&app))
+    {
+        load_apps(window, None);
+        let _ = unsafe { SetFocus(Some(item(window, ID_APPS))) };
     }
 }
 
@@ -360,6 +436,7 @@ fn focus(window: HWND, id: i32) {
     let field = item(window, id);
     let _ = unsafe { SetFocus(Some(field)) };
     send(field, windows::Win32::UI::Controls::EM_SETSEL, 0, -1);
+    window::reveal(window);
 }
 
 fn add_macro(window: HWND) {
@@ -382,8 +459,19 @@ fn add_macro(window: HWND) {
             );
             focus(window, ID_NAME);
         }
-        Err(MacroError::Text) => {
-            warn(window, "Hãy nhập nội dung sẽ hiện ra khi gõ tắt.");
+        Err(why) => {
+            warn(
+                window,
+                &match why {
+                    MacroError::LongText => {
+                        format!("Nội dung dài tối đa {MAX_MACRO_TEXT} ký tự.")
+                    }
+                    MacroError::ControlText => {
+                        "Nội dung không được có phím Tab hay chỗ xuống dòng.".into()
+                    }
+                    _ => String::from("Hãy nhập nội dung sẽ hiện ra khi gõ tắt."),
+                },
+            );
             focus(window, ID_TEXT);
         }
     }
@@ -420,21 +508,15 @@ fn command(window: HWND, id: i32, code: u32) {
         fill_running_apps(window);
     }
     if id == ID_TOGGLE && code == CBN_SELCHANGE {
-        let row = send(item(window, ID_TOGGLE), CB_GETCURSEL, 0, 0);
-        let key = usize::try_from(row)
-            .ok()
-            .and_then(|r| ToggleKey::ALL.get(r));
-        if let Some(&key) = key {
-            saved(window, config::save(config::toggle_setting(key)));
-        }
+        change_toggle(window);
     }
     if code != BN_CLICKED || id == ID_APP || id == ID_TOGGLE {
         return;
     }
     match id {
-        // Enter khi đang nhập tên ứng dụng: thêm ứng dụng chứ không phải gõ tắt.
-        ID_ADD if typing_app(window) => add_app(window),
-        ID_ADD => add_macro(window),
+        // Enter: tuỳ trang đang mở.
+        ID_ADD if window::current_page() == PAGE_MACROS => add_macro(window),
+        ID_ADD if window::current_page() == PAGE_APPS && typing_app(window) => add_app(window),
         ID_APP_ADD => add_app(window),
         ID_APP_SWITCH => switch_app(window),
         ID_APP_FORGET => forget_app(window),
@@ -457,7 +539,13 @@ fn command(window: HWND, id: i32, code: u32) {
         ID_SPELL => {
             let setting = config::spell_setting(is_checked(window, id));
             saved(window, config::save(setting));
+            allow_fix_spelling(window);
         }
+        ID_FIX_SPELLING => {
+            let setting = config::fix_spelling_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
+        ID_TOGGLE_CTRL | ID_TOGGLE_ALT | ID_TOGGLE_SHIFT => change_toggle(window),
         ID_BRACKET => {
             let setting = config::bracket_setting(is_checked(window, id));
             saved(window, config::save(setting));
@@ -520,7 +608,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
                     switch_app(window);
                 }
             }
-            LRESULT(0)
+            common_proc(window, msg, w, l)
         }
         WM_ACTIVATE => {
             // Lần đầu các nút chưa được tạo: `item` trả về cửa sổ rỗng, không sao.
@@ -535,445 +623,155 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
     }
 }
 
-thread_local! {
-    /// Ô đang nhập lúc rời cửa sổ.
-    static LAST_FIELD: std::cell::Cell<HWND> = std::cell::Cell::default();
-}
-
-/// Phần giống nhau của mọi cửa sổ.
-fn common_proc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match msg {
-        // Nhãn và nút trên nền trắng như mọi cửa sổ cài đặt của Windows.
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => unsafe {
-            SetBkColor(HDC(w.0 as _), COLORREF(GetSysColor(COLOR_WINDOW_INDEX)));
-            LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize)
-        },
-        // Windows không nhớ ô nào đang nhập: rời cửa sổ rồi quay lại thì chữ gõ rơi vào chính cửa
-        // sổ, tức là mất.
-        WM_ACTIVATE => {
-            if w.0 & 0xffff == 0 {
-                let field = unsafe { GetFocus() };
-                if unsafe { IsChild(window, field) }.as_bool() {
-                    LAST_FIELD.set(field);
-                }
-                return unsafe { DefWindowProcW(window, msg, w, l) };
-            }
-            let done = unsafe { DefWindowProcW(window, msg, w, l) };
-            let field = LAST_FIELD.get();
-            if unsafe { IsChild(window, field) }.as_bool() {
-                let _ = unsafe { SetFocus(Some(field)) };
-            }
-            done
-        }
-        WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
-            LRESULT(0)
-        }
-        _ => unsafe { DefWindowProcW(window, msg, w, l) },
-    }
-}
-
-const COLOR_WINDOW_INDEX: SYS_COLOR_INDEX = SYS_COLOR_INDEX(COLOR_WINDOW.0);
-use windows::Win32::Graphics::Gdi::{GetSysColor, SYS_COLOR_INDEX};
-
-/// Đặt các nút theo toạ độ ở mức phóng 100%, tự nhân theo DPI.
-struct Builder {
-    window: HWND,
-    instance: HINSTANCE,
-    font: HFONT,
-    /// Kiểu chữ của `font`, để tạo cỡ khác.
-    face: LOGFONTW,
-    dpi: i32,
-}
-
-impl Builder {
-    fn px(&self, v: i32) -> i32 {
-        v * self.dpi / 96
-    }
-
-    fn add(
-        &self,
-        class: PCWSTR,
-        text: &str,
-        style: u32,
-        id: i32,
-        (x, y, width, height): (i32, i32, i32, i32),
-    ) -> Result<HWND> {
-        let edge = if class == w!("EDIT") || class == WC_LISTVIEWW {
-            WS_EX_CLIENTEDGE
-        } else {
-            WINDOW_EX_STYLE::default()
-        };
-        let hwnd = unsafe {
-            CreateWindowExW(
-                edge,
-                class,
-                &HSTRING::from(text),
-                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
-                self.px(x),
-                self.px(y),
-                self.px(width),
-                self.px(height),
-                Some(self.window),
-                Some(HMENU(id as usize as _)),
-                Some(self.instance),
-                None,
-            )?
-        };
-        send(hwnd, WM_SETFONT, self.font.0 as usize, 1);
-        Ok(hwnd)
-    }
-
-    /// Danh sách hai cột, chọn từng dòng.
-    fn list(
-        &self,
-        name: &str,
-        id: i32,
-        place: (i32, i32, i32, i32),
-        columns: [(&str, i32); 2],
-    ) -> Result<()> {
-        let style = LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP.0;
-        let list = self.add(WC_LISTVIEWW, name, style, id, place)?;
-        let _ = unsafe { SetWindowTheme(list, w!("Explorer"), None) };
-        let extended = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
-        send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
-        for (i, (title, width)) in columns.into_iter().enumerate() {
-            let mut title: Vec<u16> = title.encode_utf16().chain([0]).collect();
-            let column = LVCOLUMNW {
-                mask: LVCF_TEXT | LVCF_WIDTH,
-                cx: self.px(width),
-                pszText: PWSTR(title.as_mut_ptr()),
-                ..Default::default()
-            };
-            send(list, LVM_INSERTCOLUMNW, i, &raw const column as isize);
-        }
-        Ok(())
-    }
-}
-
-/// Một cửa sổ của chương trình này.
-struct View {
-    class: PCWSTR,
-    title: PCWSTR,
-    /// Kích thước phần trong, ở mức phóng 100%.
-    size: (i32, i32),
-    /// Biểu tượng số mấy trong tài nguyên do `build.rs` nhúng.
-    icon: usize,
-    proc: extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
-    build: fn(&Builder) -> Result<()>,
-    /// Điền nội dung sau khi mọi nút đã có.
-    ready: fn(HWND),
-}
-
 const SETTINGS: View = View {
     class: CLASS,
     title: TITLE,
-    size: (812, 636),
     icon: 1,
     proc: wndproc,
-    build,
+    form,
+    monitor: mouse_monitor,
+    dress: |window, px| {
+        size_columns(item(window, ID_LIST), [px(110), px(380)]);
+        size_columns(item(window, ID_APPS), [px(290), px(200)]);
+    },
     ready: |window| {
+        name_columns(item(window, ID_LIST), ["Chữ tắt", "Nội dung"]);
+        name_columns(item(window, ID_APPS), ["Ứng dụng", "Chế độ"]);
+        // Cột vừa có thì mới đặt được bề rộng.
+        window::dress(window);
+        let keys = item(window, ID_TOGGLE);
+        for key in toggle_keys() {
+            let text = ToggleKey::key_name(key).unwrap_or_else(|| "(không)".into());
+            let text = HSTRING::from(text);
+            send(keys, CB_ADDSTRING, 0, text.as_ptr() as isize);
+        }
+        send(item(window, ID_NAME), EM_SETLIMITTEXT, MAX_MACRO_NAME, 0);
+        send(item(window, ID_TEXT), EM_SETLIMITTEXT, MAX_MACRO_TEXT, 0);
         load_options(window);
         load_macros(window);
         load_apps(window, None);
-        focus(window, ID_NAME);
+        let method = (ID_METHOD..).zip(METHODS).map(|(id, _)| id);
+        for id in method.filter(|&id| is_checked(window, id)) {
+            let _ = unsafe { SetFocus(Some(item(window, id))) };
+        }
     },
 };
 
-fn build(b: &Builder) -> Result<()> {
-    let tab = WS_TABSTOP.0;
-    let group = WS_GROUP.0;
-    let (button, label, edit) = (w!("BUTTON"), w!("STATIC"), w!("EDIT"));
+/// Thứ tự các trang; hai trang này có phím Enter riêng.
+const PAGE_MACROS: usize = 2;
+const PAGE_APPS: usize = 3;
 
-    b.add(button, "Kiểu gõ", BS_GROUPBOX as u32, -1, (16, 10, 448, 98))?;
-    for (i, (_, text)) in METHODS.into_iter().enumerate() {
-        let i = i as i32;
-        let first = if i == 0 { group | tab } else { 0 };
-        let style = BS_AUTORADIOBUTTON as u32 | first;
-        b.add(
-            button,
-            text,
-            style,
-            ID_METHOD + i,
-            // Chừa chỗ bên phải hàng Telex và VNI cho hai tuỳ chọn.
-            (30, 32 + 23 * i, if i == 1 { 420 } else { 120 }, 21),
-        )?;
-    }
-    let check = BS_AUTOCHECKBOX as u32 | tab | group;
-    b.add(
-        button,
-        "Phím [ ra &ơ, phím ] ra ư",
-        check,
-        ID_BRACKET,
-        (250, 32, 206, 21),
-    )?;
-    b.add(
-        button,
-        "Gõ nhanh phụ &âm (cc → ch)",
-        check,
-        ID_QUICK,
-        (250, 78, 206, 21),
-    )?;
-    b.add(
-        button,
-        "Đặt dấu kiểu &cũ (òa, úy thay vì oà, uý)",
-        check,
-        ID_OLD_TONE,
-        (30, 118, 420, 21),
-    )?;
-    b.add(
-        button,
-        "&Kiểm tra chính tả (từ không phải tiếng Việt thì giữ nguyên phím đã gõ)",
-        check,
-        ID_SPELL,
-        (30, 142, 434, 21),
-    )?;
-
-    b.add(
-        button,
-        "Không gõ tiếng Việt t&rong ô mật khẩu",
-        check,
-        ID_PASSWORD,
-        (30, 166, 420, 21),
-    )?;
-    b.add(
-        button,
-        "Phím E&sc trả lại các phím đã gõ của từ (tét → test)",
-        check,
-        ID_ESC,
-        (30, 190, 420, 21),
-    )?;
-
-    b.add(label, "&Phím tắt đổi V/E:", 0, -1, (30, 219, 112, 18))?;
-    let toggle = b.add(
-        w!("COMBOBOX"),
-        "",
-        CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | tab,
-        ID_TOGGLE,
-        (146, 215, 304, 200),
-    )?;
-    for key in ToggleKey::ALL {
-        let text = HSTRING::from(match key {
-            ToggleKey::CtrlShift => "Ctrl+Shift (bấm rồi thả)",
-            ToggleKey::CtrlSpace => "Ctrl+Space",
-            ToggleKey::Off => "Không dùng, chỉ bấm nút V/E",
-        });
-        send(toggle, CB_ADDSTRING, 0, text.as_ptr() as isize);
-    }
-
-    b.add(
-        button,
-        "Bấm phím hay nút V/E hai lần liền: chữa câu v&ừa gõ sai chế độ",
-        check,
-        ID_RESCUE,
-        (30, 244, 420, 21),
-    )?;
-    b.add(
-        button,
-        "Đổi V/E thì hiện phím gỗ V/E cạnh c&on trỏ",
-        check,
-        ID_SHOW_MODE,
-        (30, 268, 420, 21),
-    )?;
-
-    b.add(
-        button,
-        "Gõ tắt",
-        BS_GROUPBOX as u32 | group,
-        -1,
-        (16, 296, 448, 290),
-    )?;
-    b.add(
-        button,
-        "Dùng gõ tắt: th&ay chữ tắt khi bấm dấu cách, Enter hoặc dấu câu",
-        check,
-        ID_USE_MACROS,
-        (30, 313, 420, 21),
-    )?;
-    b.add(
-        label,
-        "Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
-        0,
-        -1,
-        (30, 335, 420, 18),
-    )?;
-    b.list(
-        "Bảng gõ tắt",
-        ID_LIST,
-        (30, 356, 420, 130),
-        [("Chữ tắt", 96), ("Nội dung", 300)],
-    )?;
-
-    b.add(label, "Chữ tắ&t:", 0, -1, (30, 496, 90, 18))?;
-    b.add(label, "Nội &dung:", 0, -1, (128, 496, 300, 18))?;
-    let scroll = ES_AUTOHSCROLL as u32 | tab;
-    let name = b.add(edit, "", scroll, ID_NAME, (30, 516, 90, 24))?;
-    let text = b.add(edit, "", scroll, ID_TEXT, (128, 516, 322, 24))?;
-    send(name, EM_SETLIMITTEXT, MAX_MACRO_NAME, 0);
-    send(text, EM_SETLIMITTEXT, MAX_MACRO_TEXT, 0);
-    b.add(
-        button,
-        "Thê&m / Sửa",
-        BS_DEFPUSHBUTTON as u32 | tab,
-        ID_ADD,
-        (30, 548, 110, 28),
-    )?;
-    b.add(button, "&Xoá", tab, ID_DELETE, (148, 548, 70, 28))?;
-    b.add(button, "N&hập file…", tab, ID_IMPORT, (246, 548, 98, 28))?;
-    b.add(button, "Xuất fi&le…", tab, ID_EXPORT, (352, 548, 98, 28))?;
-
-    b.add(
-        button,
-        "V/E của từng ứng dụng",
-        BS_GROUPBOX as u32 | group,
-        -1,
-        (480, 10, 316, 576),
-    )?;
-    b.add(
-        label,
-        "Mỗi ứng dụng nhớ lần đổi V/E gần nhất. Ứng dụng chưa có ở đây thì bắt đầu bằng V.",
-        0,
-        -1,
-        (494, 32, 290, 36),
-    )?;
-    b.list(
-        "V/E của từng ứng dụng",
-        ID_APPS,
-        (494, 74, 288, 412),
-        [("Ứng dụng", 160), ("Chế độ", 106)],
-    )?;
-    b.add(label, "Ứn&g dụng khác:", 0, -1, (494, 496, 280, 18))?;
-    b.add(
-        w!("COMBOBOX"),
-        "",
-        (CBS_DROPDOWN | CBS_AUTOHSCROLL) as u32 | WS_VSCROLL.0 | tab,
-        ID_APP,
-        (494, 516, 190, 240),
-    )?;
-    b.add(button, "Dùng &E", tab, ID_APP_ADD, (692, 515, 90, 26))?;
-    b.add(button, "Đổ&i V/E", tab, ID_APP_SWITCH, (494, 548, 90, 28))?;
-    b.add(button, "&Quên", tab, ID_APP_FORGET, (592, 548, 90, 28))?;
-    b.add(
-        button,
-        "Kiểm tra &bộ gõ…",
-        tab | group,
-        ID_CHECK,
-        (16, 596, 140, 28),
-    )?;
-    b.add(button, "Giới thiệ&u…", tab, ID_ABOUT, (164, 596, 110, 28))?;
-    b.add(button, "Đó&ng", tab | group, ID_CLOSE, (706, 596, 90, 28))?;
-    Ok(())
-}
-
-/// Mức phóng để cửa sổ cỡ `size` (ở 100%) nằm gọn trong `room` điểm ảnh: màn hình nhỏ mà Windows
-/// phóng to nhiều (laptop Full HD ở 175%) thì hàng nút cuối bị rơi ra ngoài màn hình.
-fn fitting_dpi(size: (i32, i32), room: (i32, i32), system: i32) -> i32 {
-    let fit = (room.0 * 96 / size.0).min(room.1 * 96 / size.1);
-    // Nhỏ hơn 100% nữa thì không đọc được.
-    system.min(fit.max(96))
-}
-
-fn run(view: &View) -> Result<()> {
-    unsafe {
-        // Đang mở sẵn thì chỉ đưa lên trước.
-        if let Ok(open) = FindWindowW(view.class, None) {
-            let _ = ShowWindow(open, SW_RESTORE);
-            let _ = SetForegroundWindow(open);
-            return Ok(());
-        }
-        let controls = INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
-        };
-        let _ = InitCommonControlsEx(&controls);
-        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
-        // Cỡ nhỏ (thanh tiêu đề) và cỡ lớn (Alt+Tab).
-        let icon = |width, height| {
-            let size = (GetSystemMetrics(width), GetSystemMetrics(height));
-            let name = PCWSTR(std::ptr::without_provenance(view.icon));
-            LoadImageW(Some(instance), name, IMAGE_ICON, size.0, size.1, LR_SHARED)
-                .map(|handle| HICON(handle.0))
-                .unwrap_or_default()
-        };
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(view.proc),
-            hInstance: instance,
-            lpszClassName: view.class,
-            hbrBackground: HBRUSH(GetSysColorBrush(COLOR_WINDOW).0),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: icon(SM_CXICON, SM_CYICON),
-            hIconSm: icon(SM_CXSMICON, SM_CYSMICON),
-            ..Default::default()
-        };
-        RegisterClassExW(&class);
-
-        let system_dpi = GetDpiForSystem();
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut work = RECT::default();
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&raw mut work).cast()),
-            Default::default(),
-        )?;
-        let mut frame = RECT::default();
-        AdjustWindowRectExForDpi(&mut frame, style, false, WS_EX_CONTROLPARENT, system_dpi)?;
-        let frame = (frame.right - frame.left, frame.bottom - frame.top);
-        let room = (
-            work.right - work.left - frame.0,
-            work.bottom - work.top - frame.1,
-        );
-        let dpi = fitting_dpi(view.size, room, system_dpi as i32);
-        let (width, height) = (
-            view.size.0 * dpi / 96 + frame.0,
-            view.size.1 * dpi / 96 + frame.1,
-        );
-        let window = CreateWindowExW(
-            WS_EX_CONTROLPARENT,
-            view.class,
-            view.title,
-            style,
-            work.left + (work.right - work.left - width) / 2,
-            (work.top + (work.bottom - work.top - height) / 2).max(work.top),
-            width,
-            height,
-            None,
-            None,
-            Some(instance),
-            None,
-        )?;
-        let mut metrics = NONCLIENTMETRICSW {
-            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        SystemParametersInfoW(
-            SPI_GETNONCLIENTMETRICS,
-            metrics.cbSize,
-            Some((&raw mut metrics).cast()),
-            Default::default(),
-        )?;
-        metrics.lfMessageFont.lfHeight =
-            metrics.lfMessageFont.lfHeight * dpi / system_dpi.max(1) as i32;
-        (view.build)(&Builder {
-            window,
-            instance,
-            font: CreateFontIndirectW(&metrics.lfMessageFont),
-            face: metrics.lfMessageFont,
-            dpi,
-        })?;
-        let _ = ShowWindow(window, SW_SHOW);
-        let _ = SetForegroundWindow(window);
-        (view.ready)(window);
-
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            if !IsDialogMessageW(window, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        Ok(())
+fn form() -> Form {
+    let typing = METHODS
+        .into_iter()
+        .zip(ID_METHOD..)
+        .map(|((_, text), id)| row([Item::new(Kind::Radio(id == ID_METHOD), id, text)]))
+        .chain([
+            row([check(ID_BRACKET, "&Phím [ ra ơ, phím ] ra ư (kiểu Telex)")]).after(12),
+            row([check(ID_QUICK, "Gõ n&hanh phụ âm đầu và cuối (cc → ch)")]),
+            row([check(
+                ID_OLD_TONE,
+                "Đặt dấu kiểu &cũ (òa, úy thay vì oà, uý)",
+            )]),
+            row([check(
+                ID_SPELL,
+                "&Kiểm tra chính tả (từ không phải tiếng Việt thì giữ nguyên phím đã gõ)",
+            )])
+            .after(12),
+            row([check(
+                ID_FIX_SPELLING,
+                "Sửa chữ viết sai: su&y nghỉ → suy nghĩ, sử lý → xử lý",
+            )])
+            .indent(20),
+            row([check(ID_PASSWORD, "Không gõ tiếng Việt t&rong ô mật khẩu")]).after(12),
+            row([check(
+                ID_ESC,
+                "Phím E&sc trả lại các phím đã gõ của từ (tét → test)",
+            )]),
+        ])
+        .collect();
+    let switching = vec![
+        row([label("Phím tắt đổi V/E, bấm một phím hay ghép vài phím:")]),
+        row([
+            check(ID_TOGGLE_CTRL, "&Ctrl"),
+            check(ID_TOGGLE_ALT, "&Alt"),
+            check(ID_TOGGLE_SHIFT, "&Shift"),
+            label("&Phím:"),
+            Item::new(Kind::Pick, ID_TOGGLE, "").wide(Width::Units(110)),
+        ]),
+        row([Item::new(Kind::Label(2), ID_TOGGLE_NOTE, "").wide(Width::Fill(120))]),
+        row([check(
+            ID_RESCUE,
+            "Bấm phím hay nút V/E &hai lần liền: chữa câu vừa gõ sai chế độ",
+        )])
+        .after(12),
+        row([check(
+            ID_SHOW_MODE,
+            "Đổi V/E thì hiện phím gỗ V/E cạnh c&on trỏ",
+        )]),
+    ];
+    let macros = vec![
+        row([check(
+            ID_USE_MACROS,
+            "Dùng gõ tắt: th&ay chữ tắt khi bấm dấu cách, Enter hoặc dấu câu",
+        )]),
+        row([label(
+            "Chữ hoa theo cách gõ: ko → không, Ko → Không, KO → KHÔNG.",
+        )]),
+        row([Item::new(Kind::List(70, 190), ID_LIST, "Bảng gõ tắt")]).after(8),
+        row([
+            Item::new(Kind::Edit, ID_NAME, "")
+                .wide(Width::Units(110))
+                .under("Chữ tắ&t:"),
+            Item::new(Kind::Edit, ID_TEXT, "").under("Nội &dung:"),
+        ])
+        .after(8),
+        row([
+            Item::new(Kind::DefaultButton, ID_ADD, "Thê&m / Sửa"),
+            button(ID_DELETE, "&Xoá"),
+            button(ID_IMPORT, "N&hập file…").at_right(),
+            button(ID_EXPORT, "Xuất fi&le…"),
+        ])
+        .after(8),
+    ];
+    let apps = vec![
+        row([label(
+            "Mỗi ứng dụng nhớ lần đổi V/E gần nhất. Ứng dụng chưa có ở đây thì bắt đầu bằng V.",
+        )
+        .wide(Width::Fill(120))]),
+        row([Item::new(
+            Kind::List(70, 190),
+            ID_APPS,
+            "V/E của từng ứng dụng",
+        )])
+        .after(8),
+        row([
+            button(ID_APP_SWITCH, "Đổ&i V/E"),
+            button(ID_APP_FORGET, "&Quên"),
+        ])
+        .after(8),
+        row([
+            Item::new(Kind::PickOrType, ID_APP, "")
+                .wide(Width::Fill(150))
+                .under("Ứng &dụng khác:"),
+            button(ID_APP_ADD, "Dùng &E"),
+        ])
+        .after(8),
+    ];
+    let page = |title, rows| Page { title, rows };
+    Form {
+        width: 540,
+        pages: vec![
+            page("Kiểu gõ", typing),
+            page("Phím tắt V/E", switching),
+            page("Gõ tắt", macros),
+            page("Từng ứng dụng", apps),
+        ],
+        footer: vec![row([
+            button(ID_CHECK, "Kiểm tra &bộ gõ…"),
+            button(ID_ABOUT, "Giới thiệ&u…"),
+            button(ID_CLOSE, "Đón&g").at_right(),
+        ])],
     }
 }
 
@@ -987,8 +785,12 @@ fn main() -> ExitCode {
     if args == [phimmoc_keyboard::MAKE_DEFAULT_ARG] {
         return ExitCode::from(u8::from(phimmoc_keyboard::make_default().is_err()));
     }
-    if args == [phimmoc_keyboard::SIGN_IN_ARG] || args == [phimmoc_keyboard::KEEP_ARG] {
-        phimmoc_keyboard::keep_choice(args == [phimmoc_keyboard::SIGN_IN_ARG]);
+    if args == [phimmoc_keyboard::SIGN_IN_ARG] {
+        phimmoc_keyboard::select();
+        return ExitCode::SUCCESS;
+    }
+    if args == [phimmoc_keyboard::KEEP_ARG] {
+        phimmoc_keyboard::select_after_install();
         return ExitCode::SUCCESS;
     }
     let done = match args.as_slice() {
@@ -1005,7 +807,7 @@ fn main() -> ExitCode {
         Some(false) => return ExitCode::FAILURE,
         None => {}
     }
-    let view = match args.as_slice() {
+    let view: &'static View = match args.as_slice() {
         ["--convert"] => &convert::VIEW,
         ["--about"] => &about::VIEW,
         ["--quick"] => {
@@ -1014,7 +816,7 @@ fn main() -> ExitCode {
         }
         _ => &SETTINGS,
     };
-    match run(view) {
+    match window::run(view) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             unsafe {
@@ -1027,20 +829,5 @@ fn main() -> ExitCode {
             };
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fitting_dpi;
-
-    #[test]
-    fn windows_shrink_only_when_the_screen_is_too_small() {
-        let size = (812, 588);
-        // Full HD: 150% vừa, 175% thì thu lại cho vừa chiều cao.
-        assert_eq!(fitting_dpi(size, (1900, 980), 144), 144);
-        let dpi = fitting_dpi(size, (1900, 960), 168);
-        assert!(dpi < 168 && size.1 * dpi / 96 <= 960, "{dpi}");
-        assert_eq!(fitting_dpi(size, (640, 400), 96), 96);
     }
 }

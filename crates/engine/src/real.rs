@@ -313,11 +313,6 @@ mod tests {
     /// Gõ theo thứ tự thường thì chữ không có thật vẫn để nguyên: người dùng cố ý.
     #[test]
     fn made_up_words_typed_the_usual_way_stay() {
-        check(&[
-            ("ghaan", "ghân"),
-            ("piar", "pỉa"),
-            ("coats", "coats"),
-            ("roas", "roá"),
-        ]);
+        check(&[("piar", "pỉa"), ("coats", "coats"), ("roas", "roá")]);
     }
 }

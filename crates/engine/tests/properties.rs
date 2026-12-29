@@ -30,6 +30,7 @@ fn options() -> impl Strategy<Value = Options> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
+        any::<bool>(),
     )
         .prop_map(
             |(
@@ -39,6 +40,7 @@ fn options() -> impl Strategy<Value = Options> {
                 spell_check,
                 bracket_vowels,
                 quick_consonants,
+                fix_spelling,
             )| Options {
                 input_method,
                 tone_style,
@@ -46,6 +48,7 @@ fn options() -> impl Strategy<Value = Options> {
                 spell_check,
                 bracket_vowels,
                 quick_consonants,
+                fix_spelling,
             },
         )
 }
@@ -79,6 +82,7 @@ fn ops(key: impl Strategy<Value = char>) -> impl Strategy<Value = Vec<Op>> {
 /// Chạy các thao tác như một ô nhập liệu thật và trả về văn bản cuối cùng.
 fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
     let mut engine = Engine::new(options.clone());
+    engine.read_before("", false, None);
     let mut text = String::new();
     for op in ops {
         let shown_before = engine.current_word().chars().count();
@@ -222,6 +226,8 @@ proptest! {
         keys in "[a-zA-Z]{1,8}|this|of|been",
         is_final in any::<bool>(),
     ) {
+        // Sửa chính tả thì đứng ở đâu cho ra chữ khác là đúng việc của nó.
+        let o = Options { fix_spelling: false, ..o };
         let mut engine = Engine::new(o.clone());
         engine.set_final(is_final);
         keys.chars().for_each(|k| drop(engine.push_key(k)));

@@ -79,9 +79,9 @@ pub fn convert_charset(text: &str, from: Charset, to: Charset) -> String {
 /// Đoán bảng mã: cách đọc nào cho ra nhiều âm tiết tiếng Việt đúng nhất. Không rõ thì Unicode.
 pub fn detect_charset(text: &str) -> Charset {
     // Chỉ đổi khi đọc được nhiều hơn hỏng: ký hiệu lẻ (°C, µm) không phải văn bản cũ.
-    let mut best = (Charset::Unicode, score(&compose(text)).max(0));
+    let mut best = (Charset::Unicode, score(text, Charset::Unicode).max(0));
     for charset in [Charset::Tcvn3, Charset::Vni] {
-        let points = score(&convert_charset(text, charset, Charset::Unicode));
+        let points = score(text, charset);
         if points > best.1 {
             best = (charset, points);
         }
@@ -89,12 +89,40 @@ pub fn detect_charset(text: &str) -> Charset {
     best.0
 }
 
-/// Số từ có dấu đọc được trừ số từ có dấu không đọc được.
-fn score(text: &str) -> i64 {
-    text.split(|c: char| c.is_whitespace() || (c.is_ascii() && !c.is_ascii_alphabetic()))
-        .filter(|w| !w.is_ascii() && w.chars().any(char::is_alphanumeric))
-        .map(|w| if is_syllable(w) { 1 } else { -1 })
-        .sum()
+/// Số từ có dấu đọc được trừ số từ có dấu không đọc được, khi đọc theo bảng mã `charset`.
+fn score(text: &str, charset: Charset) -> i64 {
+    // Chữ cái ngoài Latin-1 (ạ, ế, ơ, đ) hay dấu rời: không thể là văn bản 8 bit.
+    let modern = |c: char| c > '\u{FF}' && c.is_alphabetic() || ('\u{300}'..'\u{370}').contains(&c);
+    let ends = |c: char| c.is_whitespace() || (c.is_ascii() && !c.is_ascii_alphabetic());
+    let mut points = 0;
+    let mut before = ' ';
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        if ends(first) {
+            before = first;
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let (word, after) = rest.split_at(rest.find(ends).unwrap_or(rest.len()));
+        rest = after;
+        let next = after.chars().next().unwrap_or(' ');
+        // "5×20", "2½": phép tính, không phải chữ "ì", "ẵ" của TCVN3.
+        let number = before.is_ascii_digit() || next.is_ascii_digit();
+        if word.is_ascii() || number && !word.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        let read = convert_charset(word, charset, Charset::Unicode);
+        if !read.chars().any(char::is_alphanumeric) || read.is_ascii() {
+            continue;
+        }
+        let possible = charset == Charset::Unicode || !word.chars().any(modern);
+        points += if possible && is_syllable(&read) {
+            1
+        } else {
+            -1
+        };
+    }
+    points
 }
 
 fn is_syllable(text: &str) -> bool {
@@ -368,6 +396,31 @@ mod tests {
         ] {
             assert_eq!(detect_charset(text), Unicode, "{text}");
             assert_eq!(convert_charset(text, Unicode, Unicode), text);
+        }
+    }
+
+    /// Ký hiệu của Latin-1 (×, ½, ²) trùng mã chữ của bảng mã cũ, nhưng câu có chữ Unicode thì vẫn là Unicode.
+    #[test]
+    fn symbols_do_not_make_unicode_text_look_old() {
+        for text in [
+            "Kích thước 8×8",
+            "Căn hộ 5×20 mét, giá trên 3 tỷ",
+            "Giảm ½ giá",
+            "Diện tích 20×30 m²",
+            "trên bàn có 2 × 3 quyển",
+            "Giá 2½ kg",
+            "Giá 5×20 mét",
+            "Nhiệt độ 30°C, ±2°",
+            "10¹ và 10³",
+        ] {
+            assert_eq!(detect_charset(text), Unicode, "{text}");
+        }
+        for (old, charset) in [
+            ("TiÕng ViÖt 5×20", Tcvn3),
+            ("Vieät Nam 5×20", Vni),
+            ("V©ng ¹", Tcvn3),
+        ] {
+            assert_eq!(detect_charset(old), charset, "{old}");
         }
     }
 }

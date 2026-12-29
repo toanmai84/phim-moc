@@ -1,9 +1,15 @@
 //! Test vàng: mọi âm tiết hợp lệ (phụ âm đầu × vần × phụ âm cuối × thanh) phải gõ ra
-//! đúng bằng Telex và VNI, với dấu thanh đặt ở cuối từ hoặc ngay sau vần, chữ thường
+//! đúng bằng Telex, Simple Telex và VNI, với dấu thanh đặt ở cuối từ hoặc ngay sau vần, chữ thường
 //! và viết hoa chữ đầu.
 
 use crate::syllable::{self, FINALS, INITIALS, Letter, Mark, Tone, Word};
 use crate::{InputMethod, Options, ToneStyle, convert, mend, real};
+
+const METHODS: [InputMethod; 3] = [
+    InputMethod::Telex,
+    InputMethod::SimpleTelex,
+    InputMethod::Vni,
+];
 
 const TONES: [Tone; 6] = [
     Tone::None,
@@ -138,7 +144,7 @@ fn every_valid_syllable_is_typable() {
 
     let mut failures = Vec::new();
     let mut checked = 0usize;
-    for method in [InputMethod::Telex, InputMethod::Vni] {
+    for method in METHODS {
         for style in [ToneStyle::Modern, ToneStyle::Old] {
             let options = Options {
                 input_method: method,
@@ -178,7 +184,7 @@ fn every_valid_syllable_is_typable() {
 #[test]
 fn backspace_keeps_the_rest_of_every_syllable() {
     let mut failures = Vec::new();
-    for method in [InputMethod::Telex, InputMethod::Vni] {
+    for method in METHODS {
         for style in [ToneStyle::Modern, ToneStyle::Old] {
             let mut engine = crate::Engine::new(Options {
                 input_method: method,
@@ -225,7 +231,7 @@ fn mark_keys(word: &Word, method: InputMethod) -> Vec<(usize, char)> {
 fn marks_and_tones_may_come_at_any_later_point() {
     let mut failures = Vec::new();
     let mut checked = 0usize;
-    for method in [InputMethod::Telex, InputMethod::Vni] {
+    for method in METHODS {
         let options = Options {
             input_method: method,
             ..Options::default()
@@ -281,7 +287,7 @@ fn marks_and_tones_may_come_at_any_later_point() {
 fn drawn_out_words_keep_their_marks() {
     let mut failures = Vec::new();
     let mut checked = 0usize;
-    for method in [InputMethod::Telex, InputMethod::Vni] {
+    for method in METHODS {
         let options = Options {
             input_method: method,
             ..Options::default()
@@ -333,9 +339,11 @@ fn drawn_out_words_keep_their_marks() {
 fn finished_syllables_stay_vietnamese() {
     let mut changed = std::collections::BTreeSet::new();
     let mut quick_changed = Vec::new();
-    for method in [InputMethod::Telex, InputMethod::Vni] {
+    for method in METHODS {
         let options = Options {
             input_method: method,
+            // Một nửa số này là chữ sai chính tả nếu đứng một mình ("cũa").
+            fix_spelling: false,
             ..Options::default()
         };
         let quick = Options {

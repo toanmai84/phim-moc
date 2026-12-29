@@ -129,7 +129,7 @@ pub(crate) fn app_english() -> Option<bool> {
 pub(crate) fn save_app_english(english: bool) {
     static WAITING: AtomicBool = AtomicBool::new(false);
     static SAVING: Mutex<()> = Mutex::new(());
-    let Some(app) = config::app_name().filter(|_| !is_quick_box()) else {
+    let Some(app) = config::mode_owner().filter(|_| !is_quick_box()) else {
         return;
     };
     if !is_packaged() {

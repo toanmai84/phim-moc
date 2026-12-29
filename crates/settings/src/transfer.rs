@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use phimmoc_config as config;
-use phimmoc_engine::{MAX_MACRO_NAME, Macros};
+use phimmoc_engine::{MAX_MACRO_NAME, MAX_MACRO_TEXT, Macros, Refused};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
@@ -65,8 +65,10 @@ fn say(window: HWND, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
 fn decode(bytes: &[u8]) -> Option<String> {
     let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .filter_map(|b| Some(u16::from_le_bytes(b.try_into().ok()?)))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
             .collect();
         String::from_utf16(&units).ok()?
     } else {
@@ -84,6 +86,36 @@ fn read(path: &PathBuf) -> Result<String, String> {
     decode(&bytes).ok_or_else(|| "File không phải chữ Unicode (UTF-8).".into())
 }
 
+/// Bao nhiêu dòng bị bỏ và vì sao; không bỏ dòng nào thì rỗng.
+fn why_refused(refused: &Refused) -> String {
+    if refused.total() == 0 {
+        return String::new();
+    }
+    let reasons = [
+        (refused.no_colon, "thiếu dấu hai chấm sau chữ tắt".into()),
+        (
+            refused.name,
+            format!(
+                "chữ tắt không dùng được: phải viết liền, không quá {MAX_MACRO_NAME} ký tự, không có dấu hai chấm"
+            ),
+        ),
+        (refused.no_text, "chưa có nội dung".into()),
+        (
+            refused.long_text,
+            format!("nội dung quá {MAX_MACRO_TEXT} ký tự"),
+        ),
+        (
+            refused.control_text,
+            String::from("nội dung có phím Tab hay ký tự điều khiển"),
+        ),
+    ];
+    let mut text = format!("\n\nBỏ qua {} dòng:", refused.total());
+    for (count, reason) in reasons.iter().filter(|r| r.0 > 0) {
+        text += &format!("\n• {count} dòng {reason}");
+    }
+    text + "."
+}
+
 pub(crate) fn import(window: HWND) {
     let Some(path) = choose_file(window, false) else {
         return;
@@ -94,10 +126,11 @@ pub(crate) fn import(window: HWND) {
     };
     let (new, refused) = Macros::from_lines(&text);
     if new.is_empty() {
-        return warn(
-            window,
-            "Không thấy mục gõ tắt nào trong file. Mỗi dòng cần có dạng chữ tắt:nội dung, ví dụ ko:không.",
+        let text = format!(
+            "Không thấy mục gõ tắt nào dùng được trong file. Mỗi dòng cần có dạng chữ tắt:nội dung, ví dụ ko:không.{}",
+            why_refused(&refused)
         );
+        return warn(window, &text);
     }
     let old = config::macros();
     let clashes = new
@@ -130,11 +163,7 @@ pub(crate) fn import(window: HWND) {
     }
     load_macros(window);
     let mut report = format!("Đã thêm {added} mục, thay {changed} mục.");
-    if refused > 0 {
-        report += &format!(
-            "\n\nBỏ qua {refused} dòng không dùng được: chữ tắt phải viết liền, không quá {MAX_MACRO_NAME} ký tự."
-        );
-    }
+    report += &why_refused(&refused);
     say(window, &report, MB_ICONINFORMATION);
 }
 
@@ -159,7 +188,28 @@ pub(crate) fn export(window: HWND) {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use phimmoc_engine::{MAX_MACRO_TEXT, Macros};
+
+    use super::{decode, why_refused};
+
+    #[test]
+    fn every_refused_line_is_explained() {
+        let long = "a".repeat(MAX_MACRO_TEXT + 1);
+        let file = format!("ko:không\nmột hai:số\ndài:{long}\ntab:a\tb\nkhông có\nrỗng:\n");
+        let (table, refused) = Macros::from_lines(&file);
+        assert_eq!((table.iter().count(), refused.total()), (1, 5));
+        let text = why_refused(&refused);
+        for reason in [
+            "viết liền",
+            "500 ký tự",
+            "Tab",
+            "hai chấm sau",
+            "chưa có nội dung",
+        ] {
+            assert!(text.contains(reason), "{reason}: {text}");
+        }
+        assert_eq!(why_refused(&Macros::from_lines("ko:không").1), "");
+    }
 
     #[test]
     fn reads_utf8_and_utf16_only() {

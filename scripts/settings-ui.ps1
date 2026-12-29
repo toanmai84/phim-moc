@@ -51,7 +51,15 @@ function Check([string]$name, $got, $want) {
 }
 function Value([string]$sub, [string]$name) { if (Test-Path "$reg\$sub") { (Get-Item "$reg\$sub").GetValue($name) } }
 $z = [IntPtr]::Zero
-function Item([int]$id) { [PM.W]::GetDlgItem($script:h, $id) }
+# Nội dung các trang nằm trong khung cuộn (161), hàng nút cuối nằm ngay trong cửa sổ.
+function Item([int]$id) {
+    $i = [PM.W]::GetDlgItem($script:h, $id)
+    if ($i -eq $z) { $i = [PM.W]::GetDlgItem([PM.W]::GetDlgItem($script:h, 161), $id) }
+    if ($i -eq $z) { throw "Không có ô số $id" }
+    $i
+}
+# Chọn trang như bấm vào thẻ: 0 kiểu gõ, 1 phím tắt V/E, 2 gõ tắt, 3 từng ứng dụng.
+function Page([int]$page) { [void][PM.W]::Send((Item 160), 0x1330, [IntPtr]$page, $z); Start-Sleep -Milliseconds 80 }
 function Click([int]$id) { [void][PM.W]::Send((Item $id), 0xF5, $z, $z); Start-Sleep -Milliseconds 80 }
 function Put([int]$id, [string]$t) { [void][PM.W]::SendMessageW((Item $id), 0xC, $z, $t) }
 function Read-Text([IntPtr]$h) { $n = [PM.W]::Send($h, 0xE, $z, $z).ToInt64(); $p = [Runtime.InteropServices.Marshal]::AllocHGlobal(2 * $n + 2); [void][PM.W]::Send($h, 0xD, [IntPtr]($n + 1), $p); $s = [Runtime.InteropServices.Marshal]::PtrToStringUni($p); [Runtime.InteropServices.Marshal]::FreeHGlobal($p); $s }
@@ -78,6 +86,7 @@ try {
     for ($i = 0; $i -lt 50 -and ($script:h = [PM.W]::FindWindowW('PhimMocSettings', [NullString]::Value)) -eq $z; $i++) { Start-Sleep -Milliseconds 100 }
     if ($script:h -eq $z) { throw 'Không thấy cửa sổ cài đặt' }
     Start-Sleep -Milliseconds 500
+    Check 'mở ở trang kiểu gõ' "$([PM.W]::IsWindowVisible((Item 100))) $([PM.W]::IsWindowVisible((Item 120)))" 'True False'
     Check 'hiện VNI đang chọn' ([PM.W]::Send((Item 102), 0xF0, $z, $z)) 1
     Click 100; Check 'chọn Telex' (Value 'Config' 'InputMethod') 0
     Click 110; Check 'bật dấu kiểu cũ' (Value 'Config' 'OldToneStyle') 1
@@ -97,18 +106,34 @@ try {
     Check 'ô mật khẩu gõ thẳng theo mặc định' ([PM.W]::Send((Item 113), 0xF0, $z, $z)) 1
     Click 113; Check 'cho gõ tiếng Việt ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 1
     Click 113; Check 'gõ thẳng ở ô mật khẩu' (Value 'Config' 'VietnameseInPassword') 0
+    if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-1.png') }
+    Page 1
     foreach ($o in @(118, 'TwiceRescues', 'chữa câu khi bấm hai lần'), @(119, 'ShowModeAtCaret', 'phím gỗ cạnh con trỏ')) {
         Check "$($o[2]): mặc định bật" ([PM.W]::Send((Item $o[0]), 0xF0, $z, $z)) 1
         Click $o[0]; $off = Value 'Config' $o[1]; Click $o[0]
         Check "$($o[2]): tắt rồi bật" "$off $(Value 'Config' $o[1])" '0 1'
     }
     # Phím tắt đổi V/E.
-    Check 'phím tắt mặc định Ctrl+Shift' ([PM.W]::Send((Item 112), 0x147, $z, $z)) 0
-    foreach ($row in 1, 2, 0) {
-        [void][PM.W]::Send((Item 112), 0x14E, [IntPtr]$row, $z); [void][PM.W]::Send($script:h, 0x111, [IntPtr](112 + 0x10000), (Item 112))
-        Check "chọn phím tắt $row" (Value 'Config' 'ToggleKey') $row
-    }
+    function Combo { "$([PM.W]::Send((Item 151), 0xF0, $z, $z))$([PM.W]::Send((Item 152), 0xF0, $z, $z))$([PM.W]::Send((Item 153), 0xF0, $z, $z)) $([PM.W]::Send((Item 112), 0x147, $z, $z))" }
+    function Pick([int]$row) { [void][PM.W]::Send((Item 112), 0x14E, [IntPtr]$row, $z); [void][PM.W]::Send($script:h, 0x111, [IntPtr](112 + 0x10000), (Item 112)) }
+    # -Repair: phím nóng Ctrl+Shift của Windows đang bị bật lại, cửa sổ phải nhắc.
+    Check 'phím tắt mặc định Ctrl+Shift' "$(Combo) $(Text 154)" $(if ($Repair) { '101 0 Đang dùng Ctrl+Shift. Windows cũng dùng phím này: bấm Kiểm tra bộ gõ…' } else { '101 0 Đang dùng Ctrl+Shift: bấm rồi thả, không kèm phím khác.' })
+    Click 153; Check 'một mình Ctrl' "$(Value 'Config' 'ToggleKey') $(Text 154)" '256 Đang dùng Ctrl: bấm một mình rồi thả nhanh.'
+    Pick 1; Check 'Ctrl+Space' "$(Value 'Config' 'ToggleKey') $(Text 154)" '1 Đang dùng Ctrl+Space.'
+    Click 152; Check 'Ctrl+Alt+Space' (Value 'Config' 'ToggleKey') 800
+    Click 151; Check 'Alt+Space không dùng được, giữ phím cũ' "$(Value 'Config' 'ToggleKey') $(Text 154)" '800 Không dùng được: Windows dùng phím này cho cửa sổ. Vẫn là Ctrl+Alt+Space.'
+    Pick 45; Check 'Alt+Z' "$(Value 'Config' 'ToggleKey') $(Text 154)" '602 Đang dùng Alt+Z.'
+    Click 152; Check 'một mình Z không dùng được' (Value 'Config' 'ToggleKey') 602
+    Pick 0; Check 'không dùng phím tắt' "$(Value 'Config' 'ToggleKey') $(Text 154)" '2 Không dùng phím tắt, chỉ bấm nút V/E.'
+    Pick 16; Check 'một mình F9' "$(Value 'Config' 'ToggleKey') $(Text 154)" '120 Đang dùng F9.'
+    Pick 0; Click 151; Click 152; Pick 41; if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-2.png') }; Click 152; Pick 0; Click 153; Check 'lại là Ctrl+Shift' (Value 'Config' 'ToggleKey') 0
+    Page 0
+    Check 'sửa chữ viết sai mặc định bật' ([PM.W]::Send((Item 150), 0xF0, $z, $z)) 1
+    Click 150; $off = Value 'Config' 'FixSpelling'; Click 150; Check 'tắt rồi bật sửa chữ viết sai' "$off $(Value 'Config' 'FixSpelling')" '0 1'
+    Click 111; $off = [PM.W]::IsWindowEnabled((Item 150)); Click 111; Check 'tắt chính tả thì không sửa chữ' "$off $([PM.W]::IsWindowEnabled((Item 150)))" 'False True'
     # V/E từng ứng dụng.
+    Page 3
+    Check 'đổi trang thì chỉ hiện trang đó' "$([PM.W]::IsWindowVisible((Item 100))) $([PM.W]::IsWindowVisible((Item 130)))" 'False True'
     Check 'hiện ứng dụng đã nhớ' (Rows 130) 1
     Check 'chưa chọn ứng dụng thì không đổi được' ([PM.W]::IsWindowEnabled((Item 133))) 'False'
     foreach ($a in 'Code', 'zed.exe') { Put 131 $a; Click 132 }
@@ -119,6 +144,8 @@ try {
     [void][PM.W]::Send((Item 131), 0x14F, [IntPtr]1, $z)
     Check 'danh sách ứng dụng đang mở' ([PM.W]::Send((Item 131), 0x146, $z, $z).ToInt64() -gt 0) 'True'
     [void][PM.W]::Send((Item 131), 0x14F, $z, $z); Put 131 ''
+    if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-4.png') }
+    Page 2
     Check 'chưa chọn dòng nào thì không xoá được' ([PM.W]::IsWindowEnabled((Item 123))) 'False'
     foreach ($m in @('vn', 'Việt Nam'), @('Đc', 'được'), @('ko', 'khong'), @('ko', 'không')) { Put 121 $m[0]; Put 122 $m[1]; Click 1 }
     Check 'gõ tắt mặc định bật' ([PM.W]::Send((Item 117), 0xF0, $z, $z)) 1
@@ -130,7 +157,7 @@ try {
     [void][PM.W]::Send((Item 120), 0x100, [IntPtr]0x28, $z); [void][PM.W]::Send((Item 120), 0x100, [IntPtr]0x24, $z); Start-Sleep -Milliseconds 100
     Check 'chọn dòng thì điền hai ô' "$(Text 121)=$(Text 122)" 'ko=không'
     Check 'đã chọn dòng thì xoá được' ([PM.W]::IsWindowEnabled((Item 123))) 'True'
-    if ($Shot) { Save-Shot $Shot }
+    if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-3.png') }
     Click 123; Check 'xoá dòng đang chọn' "$(Rows) $(Value 'Macros' 'ko')" '2 '
     # Xuất rồi nhập lại qua hộp chọn file thật. Hộp thoại chặn cửa sổ nên bấm bằng PostMessage.
     function Wait-Dialog([bool]$file) {
@@ -165,10 +192,10 @@ try {
     $said = Transfer 125 $file @(2)
     if (-not (Test-Path $file)) { throw "Không xuất ra đúng file: $said" }
     Check 'xuất ra file' "$($said -like 'Đã xuất 2 mục*') $([IO.File]::ReadAllLines($file)[1..2] -join '|')" 'True vn:Việt Nam|đc:được'
-    [IO.File]::WriteAllText($file, "vn:Việt Nam`r`nđc:đặc`r`nkg:kí lô gam`r`nmột hai:số`r`n")
+    [IO.File]::WriteAllText($file, "vn:Việt Nam`r`nđc:đặc`r`nkg:kí lô gam`r`nmột hai:số`r`ntab:a`tb`r`ndài:$('a' * 501)`r`n")
     $said = Transfer 124 $file @(7, 2)
     Check 'nhập, giữ mục đang có' "$(Rows) $(Value 'Macros' 'đc') $(Value 'Macros' 'kg')" '3 được kí lô gam'
-    Check 'báo cáo khi nhập' ($said -replace '\s+', ' ') 'Đã thêm 1 mục, thay 0 mục. Bỏ qua 1 dòng không dùng được: chữ tắt phải viết liền, không quá 16 ký tự.'
+    Check 'báo cáo khi nhập' ($said -replace '\s+', ' ') 'Đã thêm 1 mục, thay 0 mục. Bỏ qua 3 dòng: • 1 dòng chữ tắt không dùng được: phải viết liền, không quá 16 ký tự, không có dấu hai chấm • 1 dòng nội dung quá 500 ký tự • 1 dòng nội dung có phím Tab hay ký tự điều khiển.'
     [void](Transfer 124 $file @(6, 2)); Check 'nhập, thay mục đang có' (Value 'Macros' 'đc') 'đặc'
     [IO.File]::WriteAllBytes($file, [byte[]](0x6B, 0x3A, 0xE8, 0x20))
     $said = Transfer 124 $file @(2); Check 'từ chối file không phải Unicode' "$($said -like 'Không đọc được file*') $(Rows)" 'True 3'
@@ -191,7 +218,7 @@ try {
     if ($script:h -eq $z) { throw 'Không thấy cửa sổ giới thiệu' }
     Start-Sleep -Milliseconds 500
     $version = (Get-Item $Exe).VersionInfo.ProductVersion
-    Check 'giới thiệu có phiên bản và tác giả' "$((Text 301) -like "*$version*Mai Mỹ Toàn*") $((Text 302) -like '*QUYỀN RIÊNG TƯ*')" 'True True'
+    Check 'giới thiệu có phiên bản và tác giả' "$((Text 301) -like "*Mai Mỹ Toàn*đang dùng bản $version.*") $((Text 302) -like '*QUYỀN RIÊNG TƯ*')" 'True True'
     if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-about.png') }
     # Chỉ xem có nút: bấm thì mở trình duyệt.
     Check 'giới thiệu có nút xem bản mới' (Text 305) '&Xem bản mới…'

@@ -756,11 +756,11 @@ fn stretched_vowel(word: &Word, key: char, rest: &[char], options: &Options) -> 
     }
     last.mark = Mark::None;
     let mut run = rest;
-    if let (Some((&end, head)), Tone::None) = (rest.split_last(), word.tone) {
-        if let (Action::Tone(tone), false) = (action_for(end, options), head.is_empty()) {
-            word.tone = tone;
-            run = head;
-        }
+    if let (Some((&end, head)), Tone::None) = (rest.split_last(), word.tone)
+        && let (Action::Tone(tone), false) = (action_for(end, options), head.is_empty())
+    {
+        word.tone = tone;
+        run = head;
     }
     let same = !run.is_empty() && run.iter().all(|k| k.eq_ignore_ascii_case(&key));
     let marked = word.tone != Tone::None || word.letters.iter().any(|l| l.mark != Mark::None);
@@ -1052,16 +1052,16 @@ fn toggle(word: &Word, targets: &[(usize, Mark)], key: char, options: &Options) 
         .all(|&(i, mark)| word.letters.get(i).is_some_and(|l| l.mark == mark));
     let mut next = word.clone();
     if all_set {
-        if let [(i, _)] = targets {
-            if next.letters.get(*i).is_some_and(|l| l.from_w) {
-                // "ww" → "w": phím vừa gõ thế chỗ chữ "ư". Đã gõ gì sau "ư" thì bỏ chữ đó đi
-                // là mất phím.
-                if *i + 1 < next.letters.len() || next.tone != Tone::None {
-                    return Outcome::Raw;
-                }
-                next.letters.remove(*i);
-                return undo(&next, key, options);
+        if let [(i, _)] = targets
+            && next.letters.get(*i).is_some_and(|l| l.from_w)
+        {
+            // "ww" → "w": phím vừa gõ thế chỗ chữ "ư". Đã gõ gì sau "ư" thì bỏ chữ đó đi
+            // là mất phím.
+            if *i + 1 < next.letters.len() || next.tone != Tone::None {
+                return Outcome::Raw;
             }
+            next.letters.remove(*i);
+            return undo(&next, key, options);
         }
         for &(i, _) in targets {
             if let Some(l) = next.letters.get_mut(i) {
@@ -1084,4 +1084,150 @@ fn undo(word: &Word, key: char, options: &Options) -> Outcome {
     let mut shown = syllable::render(word, options.tone_style);
     shown.push(key);
     Outcome::Undo(shown)
+}
+
+/// Từng luật nêu ở đầu tệp, viết tay kết quả. `golden.rs` thử mọi âm tiết, nhưng nó so với chính hàm dựng
+/// chữ, nên không thay được các ví dụ này.
+#[cfg(test)]
+mod tests {
+    use super::transform;
+    use crate::{InputMethod, Options, ToneStyle};
+
+    fn check(options: &Options, cases: &[(&str, &str)]) {
+        for &(keys, expected) in cases {
+            let typed: Vec<char> = keys.chars().collect();
+            assert_eq!(
+                transform(&typed, options),
+                expected,
+                "{:?}: {keys}",
+                options.input_method
+            );
+        }
+    }
+
+    fn with(input_method: InputMethod) -> Options {
+        Options {
+            input_method,
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn telex_keys_put_their_marks() {
+        let cases = [
+            ("as", "á"),
+            ("af", "à"),
+            ("ar", "ả"),
+            ("ax", "ã"),
+            ("aj", "ạ"),
+            ("asz", "a"),
+            ("asf", "à"),
+            ("aa", "â"),
+            ("ee", "ê"),
+            ("oo", "ô"),
+            ("aw", "ă"),
+            ("ow", "ơ"),
+            ("uw", "ư"),
+            ("dd", "đ"),
+            ("DDI", "ĐI"),
+            ("luwu", "lưu"),
+            ("muaw", "mưa"),
+            ("quaw", "quă"),
+            ("nguowif", "người"),
+            ("vuowtj", "vượt"),
+            ("vuowtoj", "vuột"),
+        ];
+        check(&with(InputMethod::Telex), &cases);
+        check(&with(InputMethod::SimpleTelex), &cases);
+    }
+
+    #[test]
+    fn only_a_lone_w_tells_the_two_telexes_apart() {
+        check(
+            &with(InputMethod::Telex),
+            &[("w", "ư"), ("ww", "w"), ("tw", "tư"), ("nhwng", "nhưng")],
+        );
+        check(
+            &with(InputMethod::SimpleTelex),
+            &[("w", "w"), ("ww", "ww"), ("tw", "tw"), ("nhuwng", "nhưng")],
+        );
+    }
+
+    #[test]
+    fn vni_keys_put_their_marks() {
+        check(
+            &with(InputMethod::Vni),
+            &[
+                ("a1", "á"),
+                ("a2", "à"),
+                ("a3", "ả"),
+                ("a4", "ã"),
+                ("a5", "ạ"),
+                ("a10", "a"),
+                ("a6", "â"),
+                ("a8", "ă"),
+                ("o7", "ơ"),
+                ("d9i", "đi"),
+                ("nguo7i2", "người"),
+                ("as", "as"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_same_key_again_takes_the_mark_back() {
+        let telex = [
+            ("ass", "as"),
+            ("aaa", "aa"),
+            ("aww", "aw"),
+            ("ddd", "dd"),
+            ("dataa", "data"),
+        ];
+        check(&with(InputMethod::Telex), &telex);
+        check(&with(InputMethod::SimpleTelex), &telex);
+        check(
+            &with(InputMethod::Vni),
+            &[("a11", "a1"), ("a66", "a6"), ("d99", "d9")],
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_syllable_stays_as_typed() {
+        let cases = [
+            ("text", "text"),
+            ("windows", "windows"),
+            ("deeper", "deeper"),
+        ];
+        check(&with(InputMethod::Telex), &cases);
+        check(&with(InputMethod::SimpleTelex), &cases);
+    }
+
+    #[test]
+    fn capital_abbreviations_keep_their_stroke() {
+        check(
+            &with(InputMethod::Telex),
+            &[
+                ("SDDT", "SĐT"),
+                ("HDDLDD", "HĐLĐ"),
+                ("HDDD", "HDD"),
+                ("UWCLN", "ƯCLN"),
+            ],
+        );
+    }
+
+    #[test]
+    fn tone_style_moves_the_tone() {
+        let old = Options {
+            tone_style: ToneStyle::Old,
+            ..Options::default()
+        };
+        check(
+            &Options::default(),
+            &[("hoaf", "hoà"), ("thuyr", "thuỷ"), ("hoanf", "hoàn")],
+        );
+        check(
+            &old,
+            &[("hoaf", "hòa"), ("thuyr", "thủy"), ("hoanf", "hoàn")],
+        );
+    }
 }

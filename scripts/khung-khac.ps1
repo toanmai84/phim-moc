@@ -4,7 +4,7 @@
 # [-Gtk <python.exe của MSYS2 có gobject>]. Cần tiền cảnh, chạy sau scripts\e2e.ps1. Thiếu gì thì bỏ qua và nói rõ.
 # Firefox và LibreOffice chạy bằng hồ sơ tạm; Firefox bị chặn mạng.
 param([string]$Python = '', [string]$Java = '', [string]$Gtk = '',
-    [string[]]$Kinds = @('qt-doan', 'qt-dong', 'tk-doan', 'tk-dong', 'swing-doan', 'swing-dong', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
+    [string[]]$Kinds = @('qt-doan', 'qt-dong', 'tk-doan', 'tk-dong', 'swing-doan', 'swing-dong', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'gtk3-lag', 'gtk4-lag', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
     [int]$Gap = 20, [string]$Only = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -40,10 +40,11 @@ function Set-Language([string]$Id) {
 }
 # Cửa sổ thử ghi chữ của ô nhập ra tệp mỗi 50 ms.
 $app = @'
-import sys, os
+import sys, os, time
 kind, out = sys.argv[1], sys.argv[2]
 title = "PhimMocKhung-" + kind
-m = kind.endswith("-doan")
+lag = kind.endswith("-lag")
+m = lag or kind.endswith("-doan")
 def write(text):
     with open(out + ".moi", "w", encoding="utf-8", errors="backslashreplace", newline="") as f: f.write(text)
     os.replace(out + ".moi", out)
@@ -73,6 +74,8 @@ elif kind.startswith("gtk"):
             else: save(w.get_text())
             return True
         GLib.timeout_add(50, tick)
+        # Ứng dụng bận từng hồi: chữ do bộ gõ chốt không được vượt lên trước các phím nó chưa xử lý.
+        if lag: GLib.timeout_add(200, lambda: time.sleep(0.15) or True)
     if kind[3] == "3":
         win = Gtk.Window(); fill(win); Gtk.main()
     else:
@@ -206,6 +209,11 @@ try {
         Write-Host "==> $kind"
         $to = Open-Kind $kind
         if ($to -is [string]) { Write-Host "  (bỏ qua: $to)"; $skipped += $kind; continue }
+        # Firefox vừa mở trên máy chậm có khi chưa nhận phím nào. Thử bằng chữ số, bộ gõ không đụng tới; ca đầu sẽ xoá.
+        for ($i = 0; $kind -like 'firefox-*' -and $i -lt 15; $i++) {
+            & $exe type-window "hwnd:$($to.Window)" '0' $Gap keep | Out-Null; Start-Sleep 1
+            if ("$(& $to.Read)".Contains('0')) { if ($i) { Write-Host "  (cửa sổ nhận phím ở lần thử $($i + 1))" }; break }
+        }
         foreach ($c in $cases) {
             if ($Only -and $c[0] -notmatch $Only) { continue }
             $want = $c[1]
@@ -215,7 +223,14 @@ try {
             # Writer tự đổi dấu nháy thẳng thành nháy cong.
             if ($kind -like 'writer-*' -and $want.Contains('"')) { continue }
             if ($kind -like 'writer-*') { $want = $want -replace "'", [string][char]0x2019 }
-            & $exe type-window "hwnd:$($to.Window)" "→Ⓐ⌫$($c[0] -replace '"', '\"')→" $Gap keep | Out-Null
+            $clear = '→Ⓐ⌫'
+            if ($kind -like '*-lag') {
+                # GTK 3 xếp mũi tên, Ctrl+A vào hàng đợi riêng, bộ gõ không hỏi được đã xử lý xong chưa: gõ chữ ngay lúc
+                # nó đang đứng hình thì chữ vào trước. Chỉ thử chữ và dấu câu; xoá ô xong thì đợi.
+                if ($c[0] -match '[←→⇦ⒶⒷ⏎⌫]') { continue }
+                & $exe type-window "hwnd:$($to.Window)" $clear $Gap keep | Out-Null; Start-Sleep -Milliseconds 700; $clear = ''
+            }
+            & $exe type-window "hwnd:$($to.Window)" "$clear$($c[0] -replace '"', '\"')→" $Gap keep | Out-Null
             if ($LASTEXITCODE) { Check $c[0] 'không gõ được vào cửa sổ thử' $want; continue }
             for ($i = 0; $i -lt 15; $i++) {
                 Start-Sleep -Milliseconds 100; $got = & $to.Read

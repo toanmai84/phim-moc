@@ -1,0 +1,2 @@
+# Bảng chữ được nhúng vào chương trình: giữ nguyên từng byte.
+crates/engine/src/spelling.txt text eol=lf

@@ -5,6 +5,9 @@
 //! "ok⏎đi" thành "okđi⏎". Thông điệp xếp hàng luôn đi trước bàn phím thật, nên phím được gửi bằng thông điệp;
 //! phím bổ trợ lúc ứng dụng nhận cũng đúng như lúc bấm. Nhưng Windows chỉ gửi chữ chốt khi bộ gõ đã trả lời
 //! xong phím, ô nhập lại đổi nó thành từng `WM_CHAR` xếp hàng lần nữa: phím phải nhường vài lượt.
+//!
+//! Có ứng dụng lại lấy phím trước mọi thông điệp khác: phím bấm sau tới khi phím trước còn đang chờ. Nó đứng vào
+//! hàng của [`late`](crate::late), tới lượt khi phím trước đã đi.
 
 use std::cell::Cell;
 
@@ -12,12 +15,14 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HHOOK, HOOKPROC, MSG, PM_REMOVE, PostMessageW, RegisterWindowMessageW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE, WM_KEYDOWN, WM_NULL, WM_SYSKEYDOWN,
+    CallNextHookEx, HHOOK, HOOKPROC, IsWindow, MSG, PM_REMOVE, PostMessageW,
+    RegisterWindowMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE, WM_KEYDOWN,
+    WM_NULL, WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
 use crate::guard;
+use crate::late;
 use crate::trace::trace;
 
 /// Đủ cho hai chặng của chữ chốt, dư một.
@@ -57,6 +62,7 @@ struct Waiting {
     /// Thông điệp dùng để đếm lượt.
     signal: u32,
     turns: u32,
+    window: HWND,
     vk: u32,
     lparam: LPARAM,
 }
@@ -82,10 +88,25 @@ pub(crate) fn send_after_text(vk: u32, lparam: LPARAM) -> bool {
         _hook: hook,
         signal,
         turns: TURNS,
+        window,
         vk,
         lparam,
     }));
     true
+}
+
+/// Còn phím chưa tới lượt không. Cửa sổ đã huỷ thì thông điệp đếm lượt mất theo nó: thôi không đợi.
+pub(crate) fn is_waiting() -> bool {
+    let waiting = WAITING.take();
+    let still = waiting.filter(|w| unsafe { IsWindow(Some(w.window)) }.as_bool());
+    let answer = still.is_some();
+    WAITING.set(still);
+    answer
+}
+
+/// Thông điệp đếm lượt không tới: người gọi phải tự gửi phím này.
+pub(crate) fn give_up() -> Option<(u32, LPARAM)> {
+    WAITING.take().map(|w| (w.vk, w.lparam))
 }
 
 unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -125,4 +146,5 @@ fn take_turn(msg: &mut MSG) {
     msg.wParam = WPARAM(waiting.vk as usize);
     msg.lParam = waiting.lparam;
     trace!("phím đã tới sau chữ vừa chốt");
+    late::resume();
 }

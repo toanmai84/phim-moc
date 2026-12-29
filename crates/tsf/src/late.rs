@@ -4,6 +4,8 @@
 //! lúc đó người dùng đã gõ tiếp, hay ứng dụng đang khựng và cả câu sau đã nằm sẵn trong hàng đợi: mọi phím ấy
 //! đứng vào hàng, rồi lần lượt được xử lý như vừa bấm. egui còn tắt bộ gõ một khung hình sau khi gửi tin: phím
 //! tới đúng lúc ấy không qua bộ gõ, nên phải nhìn cả thông điệp của ứng dụng.
+//!
+//! Phím vượt lên trước một phím đang chờ ở [`queue`](crate::queue) cũng đứng vào hàng này.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -17,11 +19,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageExtraInfo, KillTimer, SetTimer, WM_KEYDOWN, WM_NULL, WM_SYSKEYDOWN,
+    CallNextHookEx, GA_ROOT, GetAncestor, GetMessageExtraInfo, KillTimer, SetTimer, WM_KEYDOWN,
+    WM_NULL, WM_SYSKEYDOWN,
 };
 
 use crate::guard;
-use crate::queue::{MessageHook, taken};
+use crate::lift;
+use crate::queue::{self, MessageHook, taken};
 use crate::service::{
     Shared, State, focused_context, handle, held, held_besides, is_beside, keyboard_disabled,
     send_key,
@@ -95,6 +99,8 @@ impl Held {
 
 struct Line {
     field: HWND,
+    /// Cửa sổ chứa ô ấy: Tab đưa con trỏ sang ô khác cùng cửa sổ thì các phím sau vẫn là của người dùng ở đó.
+    top: HWND,
     /// Không giữ `state` sống: luồng có thể kết thúc giữa lúc đang chờ.
     state: Weak<RefCell<State>>,
     keys: VecDeque<Held>,
@@ -107,6 +113,8 @@ struct Line {
     lifted: [bool; 3],
     /// Số lượt còn chịu đợi ô nhập nhận lại tiếng Việt.
     patience: u32,
+    /// Đã đợi [`queue`](crate::queue) đủ lâu.
+    waited: bool,
     /// Ứng dụng chưa xoá xong từ lúc này.
     behind: Option<Instant>,
     _hook: Option<MessageHook>,
@@ -114,23 +122,32 @@ struct Line {
 
 impl Line {
     fn new(state: &Shared, hook: Option<MessageHook>) -> Self {
+        let field = unsafe { GetFocus() };
         Self {
-            field: unsafe { GetFocus() },
+            field,
+            top: top_of(field),
             state: Rc::downgrade(state),
             keys: VecDeque::new(),
             ready: false,
             sent: false,
             lifted: [false; 3],
             patience: 0,
+            waited: false,
             behind: None,
             _hook: hook,
         }
     }
 }
 
+fn top_of(window: HWND) -> HWND {
+    unsafe { GetAncestor(window, GA_ROOT) }
+}
+
 thread_local! {
     static LINE: RefCell<Option<Line>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
+    /// Phím do ta phát vừa được thả qua mà chưa nhả: Windows có khi hỏi nó hai lần.
+    static PASSED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Làm việc với hàng chờ. Không gọi ra ngoài trong lúc này.
@@ -185,8 +202,40 @@ pub(crate) fn caught_up() {
     with_line(|line| line.iter_mut().for_each(|l| l.behind = None));
 }
 
+/// Vừa có một phím được nhả.
+pub(crate) fn released() {
+    PASSED.set(0);
+}
+
 pub(crate) fn is_waiting() -> bool {
     with_line(|line| line.is_some()).unwrap_or(false)
+}
+
+/// Xếp một phím vừa bấm vào sau phím đang chờ ở [`queue`](crate::queue).
+pub(crate) fn hold_behind_queue(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    let first = with_line(|line| {
+        let first = line.is_none();
+        line.get_or_insert_with(|| Line::new(state, None));
+        first
+    });
+    // Bình thường [`resume`] đánh thức hàng này. Hẹn giờ chỉ để phím không bị giữ mãi.
+    let ms = if queue::is_waiting() {
+        LOST_MS
+    } else {
+        NEXT_MS
+    };
+    if first == Some(true) && !wait(ms) {
+        drop_all();
+        return false;
+    }
+    hold(vk, lparam)
+}
+
+/// Phím chờ ở [`queue`](crate::queue) vừa đi: tới lượt các phím đứng sau nó.
+pub(crate) fn resume() {
+    if is_waiting() {
+        go_on(NEXT_MS);
+    }
 }
 
 /// Xếp một phím vừa bấm vào cuối hàng.
@@ -203,9 +252,30 @@ pub(crate) fn hold(vk: u32, lparam: LPARAM) -> bool {
 }
 
 /// Phím đang tới là phím do [`tick`] phát: thả cho ứng dụng, rồi mới tới phím sau.
-pub(crate) fn comes_back(key: WPARAM) -> bool {
-    if unsafe { GetMessageExtraInfo() }.0 as usize != MARK {
-        return false;
+///
+/// `asking`: Windows mới hỏi thử. Ở ô kiểu cũ thì lúc ấy phím còn chưa được lấy ra khỏi hàng đợi, và dấu xem được là
+/// dấu của phím trước nó. Nên chỉ xét có đang đợi đúng phím ấy không. Trùng với phím người dùng vừa bấm cũng không
+/// sao: hai phím như nhau, phím tới sau đứng vào hàng.
+pub(crate) fn comes_back(key: WPARAM, asking: bool) -> bool {
+    if asking {
+        if PASSED.get() == key.0 {
+            return true;
+        }
+        let expected = with_line(|line| {
+            line.as_ref()
+                .filter(|l| l.sent)
+                .and_then(|l| l.keys.front())
+                .is_some_and(|k| k.vk as usize == key.0)
+        });
+        if expected != Some(true) {
+            return false;
+        }
+        PASSED.set(key.0);
+    } else {
+        let mark = unsafe { GetMessageExtraInfo() }.0 as usize;
+        if mark != MARK && mark != lift::MARK {
+            return false;
+        }
     }
     if is_beside(key) {
         // Phím bổ trợ đi kèm: nó đã được giữ lại như trước.
@@ -237,7 +307,7 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
             // Phím không qua bộ gõ, và cũng không phải do ta phát.
             if key
                 && msg.wParam.0 != VK_PROCESSED
-                && !comes_back(msg.wParam)
+                && !comes_back(msg.wParam, false)
                 && !is_beside(msg.wParam)
                 && hold(msg.wParam.0 as u32, msg.lParam)
             {
@@ -303,13 +373,35 @@ unsafe extern "system" fn tick(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
 /// Tới lượt phím đầu hàng.
 fn advance() {
     stop_timer();
+    if queue::is_waiting() {
+        let first = with_line(|line| {
+            line.as_mut()
+                .is_some_and(|l| !std::mem::replace(&mut l.waited, true))
+        });
+        if first == Some(true) {
+            return go_on(LOST_MS);
+        }
+        trace!("phím chờ sau chữ vừa chốt không tới lượt");
+        if let Some((vk, lparam)) = queue::give_up() {
+            let key = Held::now(vk, lparam);
+            with_line(|line| {
+                if let Some(line) = line {
+                    line.keys.push_front(key);
+                    line.ready = true;
+                }
+            });
+        }
+    }
     let focus = unsafe { GetFocus() };
+    let top = top_of(focus);
     let turn = with_line(|line| {
         let line = line.as_mut()?;
+        line.waited = false;
         // Đã sang cửa sổ khác thì thôi: phím không được rơi vào chỗ lạ.
-        if line.field != focus {
+        if line.field != focus && (focus.is_invalid() || line.top != top) {
             return None;
         }
+        line.field = focus;
         if std::mem::take(&mut line.sent) {
             trace!("phím đã phát không thấy quay lại");
             line.keys.pop_front();

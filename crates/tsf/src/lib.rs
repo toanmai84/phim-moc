@@ -6,15 +6,18 @@
 
 #![allow(non_snake_case)]
 
+mod altkey;
 mod behind;
 mod boxes;
 mod bubble;
+mod chord;
 mod click;
 mod grid;
 mod icon;
 mod langbar;
 mod late;
 mod launch;
+mod lift;
 mod queue;
 mod register;
 mod rescue;
@@ -22,6 +25,7 @@ mod service;
 mod thread;
 mod tk;
 mod trace;
+mod wheel;
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};

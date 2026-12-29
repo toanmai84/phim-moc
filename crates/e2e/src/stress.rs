@@ -207,7 +207,7 @@ fn soak(host: &mut Host, seed: u64, times: usize) -> ([f64; 4], [Duration; 2]) {
     (kept, slowest)
 }
 
-/// Chạy mọi phần, hoặc chỉ phần được gọi tên: `do-tre`, `ro`, `ngam`, `go-tat`.
+/// Chạy mọi phần, hoặc chỉ phần được gọi tên: `do-tre`, `ro`, `ngam`, `chua-cau`, `go-tat`.
 pub(super) fn run(only: Option<&str>) -> ExitCode {
     let wants = |part: &str| only.is_none_or(|name| name == part);
     let mut host = match Host::new() {
@@ -395,6 +395,49 @@ pub(super) fn run(only: Option<&str>) -> ExitCode {
         }
         let text = host.text(0);
         report.check("ngâm xong vẫn gõ đúng", &[], "Tiếng Việt đẹp, thật ", &text);
+        host.reset();
+    }
+
+    if wants("chua-cau") {
+        println!("Chữa câu dài:");
+        let text = "hoom nay ddi hocj, ".repeat(53);
+        let mut took: Vec<Duration> = (0..20)
+            .map(|_| {
+                host.reset();
+                let _ = unsafe { SetWindowTextW(host.edits[0], &HSTRING::from(text.as_str())) };
+                let end = LPARAM(text.len() as isize);
+                unsafe {
+                    SendMessageW(
+                        host.edits[0],
+                        EM_SETSEL,
+                        Some(WPARAM(text.len())),
+                        Some(end),
+                    )
+                };
+                pump();
+                host.press(Key::Toggle);
+                let started = Instant::now();
+                host.press(Key::Toggle);
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        let fixed = host.text(0).ends_with("hôm nay đi học, ");
+        println!(
+            "  ô có {} ký tự: giữa {:?}, lâu nhất {:?}",
+            text.len(),
+            took[took.len() / 2],
+            took[took.len() - 1]
+        );
+        // Dưới một phần mười giây thì người dùng thấy là tức thì.
+        let fast = took[took.len() / 2] < Duration::from_millis(100);
+        let verdict = match (fixed, fast) {
+            (true, true) => "đúng, nhanh",
+            (true, false) => "CHẬM",
+            _ => "SAI",
+        };
+        report.check("chữa câu dài", &[], "đúng, nhanh", verdict);
+        host.english = label(&host) == "E";
         host.reset();
     }
 

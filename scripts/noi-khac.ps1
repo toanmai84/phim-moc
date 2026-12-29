@@ -2,7 +2,7 @@
 # phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
 # đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
 # Cách chạy: .\scripts\noi-khac.ps1 [-X86] [-DaCai: thử bản đã cài thay cho dist\] (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
-param([string[]]$Kinds = @('game', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'chua-cau', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
+param([string[]]$Kinds = @('game', 'tro-chuyen', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'chua-cau', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -44,9 +44,12 @@ function Read-Log([string]$f) { ([IO.File]::ReadAllText($f) -replace '\+7B |-7B 
 function Test-Console {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $script:running += Start-Process conhost.exe 'cmd.exe /k title PhimMocConsole' -PassThru
-    Start-Sleep 2
-    $name = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'PhimMocConsole'
-    $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $name)
+    # Chạy quyền quản trị thì tiêu đề là "Administrator: PhimMocConsole".
+    $win = $null
+    for ($i = 0; $i -lt 20 -and -not $win; $i++) {
+        Start-Sleep -Milliseconds 500
+        $win = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like '*PhimMocConsole' } | Select-Object -First 1
+    }
     if (-not $win) { Check 'cửa sổ lệnh' 'không thấy' 'thấy'; return }
     & $exe type-window "hwnd:$($win.Current.NativeWindowHandle)" 'rem Vieejt Nam dduwowngf.' $Gap keep | Out-Null
     Start-Sleep -Milliseconds 700
@@ -113,9 +116,17 @@ try {
         $f = Open-Host 'host-keys' $kind
         switch ($kind) {
             'game' {
-                foreach ($k in 'wasd', 'ddaa', 'ssff', 'f', 'uw') { Send $kind "⌂$k"; Check "phím $k" ((Read-Log $f) -replace '^\[ghép\] ', '') (Plain $k); Check "không hiện ô chữ ở góc màn hình" (Get-Boxes) '' }
+                foreach ($k in 'wasd', 'ddaa', 'ssff', 'f', 'uw') { Send $kind "⌂$k"; Check "phím $k" ((Read-Log $f) -replace '\[ghép\] ', '') (Plain $k); Check "không hiện ô chữ ở góc màn hình" (Get-Boxes) '' }
+                # Mỗi lần hỏi là một thông điệp ghép chữ giả gửi cho cửa sổ: chơi liên tục thì không được hỏi mãi.
+                Send $kind '⌂wasdwasdwa'; $asked = [regex]::Matches((Read-Log $f), '\[ghép\]').Count
+                Check "chạy nhảy nửa giây: hỏi cửa sổ không quá một lần ($asked)" ($asked -le 1) $true
                 Check 'đổi V/E trong game: không hiện phím gỗ' (Send-Watching "PhimMocKeys-$kind" '⇄w⇄w') 0
-                Send $kind '⌂⇓'; Check 'giữ lì phím w' ((Read-Log $f) -replace '^\[ghép\] ', '') ((@("+57 'w'") * 20 + '-57') -join ' ')
+                Send $kind '⌂⇓'; Check 'giữ lì phím w' ((Read-Log $f) -replace '\[ghép\] ', '') ((@("+57 'w'") * 20 + '-57') -join ' ')
+            }
+            'tro-chuyen' {
+                # Vừa chơi xong thì mở khung trò chuyện và gõ ngay; đóng lại thì phím là của game, cũng ngay.
+                Send $kind '⌂wasd⏎Vieejt Nam '; Check 'game mở khung trò chuyện' (Chars (Read-Log $f)) 'wasd\rViệt Nam '
+                Send $kind '⏎⌂ddaa'; Check 'đóng khung trò chuyện' ((Read-Log $f) -replace '\[ghép\] ', '') (Plain 'ddaa')
             }
             'menu' {
                 foreach ($m in @('s', 2), @('d', 1), @('a', 3), @('o', 4)) { Send $kind '⌂'; Send $kind $m[0]; Check "menu, phím $($m[0])" ([regex]::Match((Read-Log $f), '#\d+').Value) "#$($m[1])"; Send $kind '⎋' }

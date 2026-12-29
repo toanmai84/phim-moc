@@ -22,6 +22,8 @@ fn main() -> io::Result<()> {
     };
     let options = Options {
         input_method,
+        // Bài thử gõ từng âm tiết rời cần thấy đúng chữ do các phím ra.
+        fix_spelling: std::env::var_os("PM_KHONG_SUA_CHINH_TA").is_none(),
         ..Options::default()
     };
     let way = std::env::args().nth(2);
@@ -51,6 +53,7 @@ fn main() -> io::Result<()> {
 fn one_way(line: &str, options: &Options) -> String {
     let mut engine = Engine::new(options.clone());
     engine.set_final(true);
+    engine.read_before("", false, None);
     let mut out = String::new();
     for key in line.chars() {
         if engine.accepts_key(key) {
@@ -108,13 +111,13 @@ fn with_backspace(line: &str, options: &Options) -> String {
             if !word.is_empty() {
                 recent = engine.current_keys();
                 word = engine.restored(Some(key)).unwrap_or(word);
-                if let Some(earlier) = engine.end_word(key) {
-                    if let Some(text) = earlier.replaces(&doc) {
-                        for _ in 0..=earlier.shown.chars().count() {
-                            doc.pop();
-                        }
-                        doc.push_str(&text);
+                if let Some(earlier) = engine.end_word(key)
+                    && let Some(text) = earlier.replaces(&doc)
+                {
+                    for _ in 0..=earlier.shown.chars().count() {
+                        doc.pop();
                     }
+                    doc.push_str(&text);
                 }
             }
             back = false;

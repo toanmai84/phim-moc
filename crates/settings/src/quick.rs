@@ -28,7 +28,9 @@ use windows::Win32::UI::TextServices::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
-use crate::{Builder, ID_CLOSE, View, common_proc, focus, item, send, set_text, text_of, warn};
+use crate::layout::{Form, Item, Kind, Page, row};
+use crate::window::{View, common_proc};
+use crate::{ID_CLOSE, focus, item, send, set_text, text_of, warn};
 
 const ID_SEND: i32 = IDOK.0;
 const ID_LINE: i32 = 300;
@@ -50,10 +52,12 @@ const KEPT: usize = 3;
 pub(crate) const VIEW: View = View {
     class: w!("PhimMocQuick"),
     title: w!("Ô gõ nhanh – Phím Mộc"),
-    size: (560, 78),
     icon: 2,
     proc: wndproc,
-    build,
+    form,
+    // Màn hình của ứng dụng nhận chữ.
+    monitor: || unsafe { MonitorFromWindow(TARGET.get(), MONITOR_DEFAULTTONEAREST) },
+    dress: |_, _| {},
     ready,
 };
 
@@ -236,20 +240,25 @@ fn note() -> String {
     }
 }
 
-fn build(b: &Builder) -> Result<()> {
-    let tab = WS_TABSTOP.0;
-    let scroll = ES_AUTOHSCROLL as u32 | tab;
-    let line = b.add(w!("EDIT"), "", scroll, ID_LINE, (12, 12, 440, 26))?;
-    send(line, EM_SETLIMITTEXT, MAX_LINE, 0);
-    let button = w!("BUTTON");
-    let default = BS_DEFPUSHBUTTON as u32 | tab;
-    b.add(button, "&Gửi", default, ID_SEND, (460, 11, 88, 28))?;
-    // SS_NOPREFIX: tên cửa sổ có thể chứa dấu &.
-    b.add(w!("STATIC"), &note(), 0x80, ID_NOTE, (12, 48, 536, 18))?;
-    Ok(())
+fn form() -> Form {
+    Form {
+        width: 560,
+        pages: vec![Page {
+            title: "",
+            rows: vec![
+                row([
+                    Item::new(Kind::Edit, ID_LINE, ""),
+                    Item::new(Kind::DefaultButton, ID_SEND, "&Gửi"),
+                ]),
+                row([Item::new(Kind::Line, ID_NOTE, &note())]).after(8),
+            ],
+        }],
+        footer: Vec::new(),
+    }
 }
 
 fn ready(window: HWND) {
+    send(item(window, ID_LINE), EM_SETLIMITTEXT, MAX_LINE, 0);
     place(window);
     unsafe { SetTimer(Some(window), LOOK, 50, None) };
     match Keyboard::switch() {

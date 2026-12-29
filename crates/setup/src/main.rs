@@ -22,6 +22,9 @@ use std::path::Path;
 
 use phimmoc_keyboard as user;
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND};
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_AMD64;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, INFINITE, IsWow64Process2, WaitForSingleObject,
@@ -160,7 +163,15 @@ fn uninstall(silent: bool, keep: bool, parent: HWND) -> Result<()> {
     user.and(user::forget(keep))
 }
 
+/// Từ đây mọi DLL nạp theo tên chỉ được lấy từ System32, không lấy trong thư mục chứa bộ cài (thường là
+/// thư mục Tải về, ai cũng thả file vào được). DLL liên kết sẵn đã theo `/DEPENDENTLOADFLAG`.
+fn only_system_dlls() -> windows::core::Result<()> {
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }
+}
+
 fn main() {
+    // Windows 10 trở lên luôn có hàm này. Hỏng thì vẫn cài được: đây chỉ là lớp chặn thêm.
+    let _ = only_system_dlls();
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -204,5 +215,33 @@ fn main() {
         }
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use windows::Win32::System::LibraryLoader::LoadLibraryW;
+    use windows::core::HSTRING;
+
+    #[test]
+    fn a_dll_planted_beside_the_installer_is_not_loaded() {
+        let here = std::env::current_exe().unwrap();
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let plant = |name: &str| {
+            let path = here.with_file_name(name);
+            std::fs::copy(system.join(r"System32\version.dll"), &path).unwrap();
+            let loaded = unsafe { LoadLibraryW(&HSTRING::from(name)) }.is_ok();
+            // Đã nạp thì chưa xoá được; lần chạy sau ghi đè lên.
+            let _ = std::fs::remove_file(&path);
+            loaded
+        };
+        let id = std::process::id();
+        assert!(
+            plant(&format!("phimmoc-thu-{id}-a.dll")),
+            "bài thử không đo được gì"
+        );
+        super::only_system_dlls().unwrap();
+        assert!(!plant(&format!("phimmoc-thu-{id}-b.dll")));
     }
 }

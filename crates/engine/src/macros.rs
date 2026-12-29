@@ -14,8 +14,29 @@ pub const MAX_MACRO_TEXT: usize = 500;
 pub enum MacroError {
     /// Chữ tắt rỗng, quá dài, có khoảng trắng, hoặc có `:` `;` ở chỗ làm hỏng file xuất ra.
     Name,
-    /// Nội dung rỗng, quá dài hoặc có ký tự điều khiển (xuống dòng…).
-    Text,
+    /// Nội dung rỗng.
+    NoText,
+    /// Nội dung quá [`MAX_MACRO_TEXT`] ký tự.
+    LongText,
+    /// Nội dung có ký tự điều khiển (Tab, xuống dòng…).
+    ControlText,
+}
+
+/// Số dòng không nhận được khi đọc file, theo lý do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// Không có dấu `:` ngăn chữ tắt với nội dung.
+    pub no_colon: usize,
+    pub name: usize,
+    pub no_text: usize,
+    pub long_text: usize,
+    pub control_text: usize,
+}
+
+impl Refused {
+    pub fn total(&self) -> usize {
+        self.no_colon + self.name + self.no_text + self.long_text + self.control_text
+    }
 }
 
 /// Bảng gõ tắt. Chữ tắt không phân biệt hoa thường.
@@ -34,11 +55,14 @@ impl Macros {
             return Err(MacroError::Name);
         }
         let text = text.trim();
-        if text.is_empty()
-            || text.chars().count() > MAX_MACRO_TEXT
-            || text.chars().any(char::is_control)
-        {
-            return Err(MacroError::Text);
+        if text.is_empty() {
+            return Err(MacroError::NoText);
+        }
+        if text.chars().count() > MAX_MACRO_TEXT {
+            return Err(MacroError::LongText);
+        }
+        if text.chars().any(char::is_control) {
+            return Err(MacroError::ControlText);
         }
         self.0.insert(name.clone(), text.to_string());
         Ok(name)
@@ -61,20 +85,28 @@ impl Macros {
     /// Đọc bảng từ file chữ, mỗi dòng một mục `chữ tắt:nội dung` (kiểu file của UniKey).
     /// Dòng trống và dòng bắt đầu bằng `;` là ghi chú. Trùng chữ tắt thì lấy dòng sau.
     /// Trả về thêm số dòng không nhận được.
-    pub fn from_lines(text: &str) -> (Self, usize) {
+    pub fn from_lines(text: &str) -> (Self, Refused) {
         let mut table = Self::default();
-        let mut refused = 0;
+        let mut refused = Refused::default();
         for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with(';') {
                 continue;
             }
             let first = line.chars().next().map_or(0, char::len_utf8);
-            let added = line[first..].find(':').is_some_and(|at| {
-                let (name, text) = line.split_at(first + at);
-                table.insert(name, &text[1..]).is_ok()
-            });
-            refused += usize::from(!added);
+            let Some(at) = line[first..].find(':') else {
+                refused.no_colon += 1;
+                continue;
+            };
+            let (name, text) = line.split_at(first + at);
+            let count = match table.insert(name, &text[1..]) {
+                Ok(_) => continue,
+                Err(MacroError::Name) => &mut refused.name,
+                Err(MacroError::NoText) => &mut refused.no_text,
+                Err(MacroError::LongText) => &mut refused.long_text,
+                Err(MacroError::ControlText) => &mut refused.control_text,
+            };
+            *count += 1;
         }
         (table, refused)
     }
@@ -420,8 +452,15 @@ mod tests {
         for name in ["", " ", "a b", "a:b", ";)", &"a".repeat(17)] {
             assert_eq!(m.insert(name, "x"), Err(MacroError::Name), "{name}");
         }
-        for text in ["", "  ", "a\nb", &"a".repeat(501)] {
-            assert_eq!(m.insert("a", text), Err(MacroError::Text));
+        let long = "a".repeat(501);
+        for (text, why) in [
+            ("", MacroError::NoText),
+            ("  ", MacroError::NoText),
+            ("a\nb", MacroError::ControlText),
+            ("a\tb", MacroError::ControlText),
+            (&long, MacroError::LongText),
+        ] {
+            assert_eq!(m.insert("a", text), Err(why));
         }
         assert!(m.is_empty());
         assert_eq!(m.insert(" Vn ", " Việt Nam "), Ok("vn".to_string()));
@@ -431,10 +470,15 @@ mod tests {
     #[test]
     fn file_round_trips_and_counts_bad_lines() {
         let m = table();
-        assert_eq!(Macros::from_lines(&m.to_lines()), (m, 0));
+        assert_eq!(Macros::from_lines(&m.to_lines()), (m, Refused::default()));
         let file = "\u{feff};ghi chú\r\n\r\nVN: Việt Nam \nko:cũ\nko:không\ntg:12:30\n1a:số\n:):vui\nthiếu hai chấm\nx:\n";
         let (m, refused) = Macros::from_lines(file);
-        assert_eq!(refused, 2);
+        let expected = Refused {
+            no_colon: 1,
+            no_text: 1,
+            ..Refused::default()
+        };
+        assert_eq!(refused, expected);
         assert_eq!(
             m.iter().collect::<Vec<_>>(),
             [
@@ -445,7 +489,10 @@ mod tests {
                 ("vn", "Việt Nam")
             ]
         );
-        assert_eq!(Macros::from_lines(&m.to_lines()), (m.clone(), 0));
+        assert_eq!(
+            Macros::from_lines(&m.to_lines()),
+            (m.clone(), Refused::default())
+        );
         assert_eq!(m.get("ko"), Some("không"));
         assert_eq!(m.get("KO"), None);
     }

@@ -15,7 +15,9 @@
 #![allow(clippy::expect_used)]
 
 mod ansi;
+mod privacy;
 mod rescue;
+mod slip;
 mod slow;
 mod stress;
 
@@ -24,7 +26,7 @@ use std::process::ExitCode;
 use phimmoc_engine::Engine;
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Foundation::{POINT, POINTL, RECT};
 use windows::Win32::Graphics::Gdi::HBITMAP;
@@ -57,8 +59,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VK_ESCAPE, VK_LEFT,
-    VK_RETURN, VK_RIGHT,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MapVirtualKeyW, SetFocus, SetKeyboardState, VK_BACK, VK_CONTROL, VK_DELETE,
@@ -93,11 +95,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WNDPROC,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE, MSG,
-    PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetWindowTextW,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETTEXT, WM_GETTEXTLENGTH,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE, GetCursorPos,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetCursorPos,
+    SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WNDCLASSW, WS_CHILD,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, FindWindowW, GA_ROOT, GW_CHILD, GetAncestor, GetForegroundWindow,
@@ -176,14 +178,14 @@ impl Model {
         {
             return;
         }
-        if let Some(earlier) = self.engine.end_word(c) {
-            if let Some(text) = earlier.replaces(&self.doc) {
-                // Từ đang hiện và ký tự ngăn; "í" ngắn hơn "is".
-                for _ in 0..=earlier.shown.chars().count() {
-                    self.doc.pop();
-                }
-                self.doc.push_str(&text);
+        if let Some(earlier) = self.engine.end_word(c)
+            && let Some(text) = earlier.replaces(&self.doc)
+        {
+            // Từ đang hiện và ký tự ngăn; "í" ngắn hơn "is".
+            for _ in 0..=earlier.shown.chars().count() {
+                self.doc.pop();
             }
+            self.doc.push_str(&text);
         }
     }
 
@@ -230,6 +232,14 @@ impl Model {
                         self.composed = raw;
                     }
                     self.settle_earlier(c);
+                } else {
+                    self.engine.reset();
+                    // Người gõ đã đụng tới chỗ sau từ trước: từ đó không còn được tự sửa nữa.
+                    if c.is_alphabetic() {
+                        self.engine.forget_sentence();
+                    } else {
+                        let _ = self.engine.end_word(c);
+                    }
                 }
                 self.commit();
                 self.doc.push(c);
@@ -238,6 +248,8 @@ impl Model {
                 self.last = None;
                 self.went_back = true;
                 self.cut_short = false;
+                self.engine.reset();
+                let _ = self.engine.backspace();
                 self.doc.pop();
             }
             Key::Back => {
@@ -256,11 +268,12 @@ impl Model {
                 self.commit();
             }
             Key::Esc => {
-                if !english && self.composed == self.engine.current_word() {
-                    if let Some(edit) = self.engine.undo_marks() {
-                        edit.apply_to(&mut self.composed);
-                        return;
-                    }
+                if !english
+                    && self.composed == self.engine.current_word()
+                    && let Some(edit) = self.engine.undo_marks()
+                {
+                    edit.apply_to(&mut self.composed);
+                    return;
                 }
                 // Esc cũng kết thúc từ như dấu câu: từ ngay trước có thể được sửa lại.
                 const ESC: char = '\u{1b}';
@@ -320,6 +333,8 @@ struct Host {
     eaten: std::cell::Cell<bool>,
     /// Dời con trỏ bằng lệnh của ứng dụng (tìm kiếm, tự nhảy…) thay vì bấm chuột.
     app_moves: std::cell::Cell<bool>,
+    /// Engine của mô hình trong `run_case`.
+    taught: Engine,
 }
 
 fn is_modifier_vk(vk: u16) -> bool {
@@ -451,6 +466,7 @@ impl Host {
                 trust_test: std::cell::Cell::new(false),
                 eaten: std::cell::Cell::new(false),
                 app_moves: std::cell::Cell::new(false),
+                taught: Engine::default(),
             };
             host.focus_edit(0);
             Ok(host)
@@ -650,6 +666,9 @@ impl Host {
             }
         }
         self.switch_to(0);
+        // Dời con trỏ: bộ gõ thôi nhớ chữ của ca trước, và rằng vừa xoá lùi.
+        self.key_event(0x24, false, &[]);
+        self.key_event(0x24, true, &[]);
         if self.english {
             self.press(Key::Toggle);
         }
@@ -702,9 +721,22 @@ impl Report {
     }
 }
 
+/// Ghi chữ của ô thử ra tệp cho script đọc. Script đang đọc thì Windows từ chối lần ghi này: ghi lại, không
+/// thì mất chữ cuối mà trông như lỗi của bộ gõ.
+fn save_text(path: &str, text: &str) {
+    for _ in 0..50 {
+        if std::fs::write(path, text).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Đang bật ghi vết của DLL thì đánh dấu ca sai vào cùng file, để biết đọc từ đâu.
 fn mark_trace(line: &str) {
-    let path = r"C:\Users\Public\phimmoc-trace.log";
+    let Some(path) = phimmoc_config::trace_path() else {
+        return;
+    };
     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
         let _ = std::io::Write::write_all(
             &mut file,
@@ -722,7 +754,14 @@ fn mark_trace(line: &str) {
 /// Gõ một dãy phím vào ô đang chọn và so với mô hình.
 fn run_case(host: &mut Host, report: &mut Report, name: &str, keys: &[Key]) {
     host.reset();
-    let mut model = Model::default();
+    // Bộ gõ nhớ những gì người dùng đã dạy tới khi đóng ứng dụng, nên engine của mô hình cũng sống qua các ca.
+    let mut engine = std::mem::take(&mut host.taught);
+    engine.reset();
+    engine.forget_sentence();
+    let mut model = Model {
+        engine,
+        ..Model::default()
+    };
     let mut english = false;
     for &k in keys {
         if k == Key::Toggle {
@@ -733,6 +772,7 @@ fn run_case(host: &mut Host, report: &mut Report, name: &str, keys: &[Key]) {
     }
     let failed = report.failed;
     report.check(name, keys, &model.text(), &host.text(0));
+    host.taught = std::mem::take(&mut model.engine);
     if report.failed > failed && report.failed <= 25 {
         // Phân biệt lỗi của bộ gõ với việc Windows đã chuyển sang bộ gõ khác.
         let fg = unsafe { GetForegroundWindow() };
@@ -1139,10 +1179,11 @@ fn langbar_items(host: &Host) -> usize {
             break;
         }
         let mut info = TF_LANGBARITEMINFO::default();
-        if let Some(item) = &item[0] {
-            if unsafe { item.GetInfo(&mut info) }.is_ok() && info.guidItem == GUID_LBI_INPUTMODE {
-                count += 1;
-            }
+        if let Some(item) = &item[0]
+            && unsafe { item.GetInfo(&mut info) }.is_ok()
+            && info.guidItem == GUID_LBI_INPUTMODE
+        {
+            count += 1;
         }
     }
     count
@@ -1479,6 +1520,7 @@ fn run_toggle_key_case(host: &mut Host, report: &mut Report) {
     host.english = false;
     let got = format!("{ready} {eaten} {}", label(host));
     report.check("tắt phím tắt", &[], "true false V", &got);
+    run_custom_toggle_keys(host, report, choose);
     // Về mặc định.
     let ready = choose(host, 0);
     let eaten = ctrl_space(host, &[], 0);
@@ -1493,6 +1535,136 @@ fn run_toggle_key_case(host: &mut Host, report: &mut Report) {
     report.check("mặc định: Ctrl+Shift đổi được", &[], "E", &label(host));
     host.press(Key::Toggle);
     host.reset();
+}
+
+/// Phím tắt người dùng tự ghép: đổi đúng một lần giữa từ đang gõ, không để lại ký tự nào, và phím gần giống
+/// thì không đổi.
+fn run_custom_toggle_keys(
+    host: &mut Host,
+    report: &mut Report,
+    choose: impl Fn(&mut Host, u32) -> bool,
+) {
+    const Z: u16 = 0x5A;
+    let (ctrl, alt, shift) = (VK_CONTROL.0, VK_MENU.0, VK_SHIFT.0);
+    // Bấm lần lượt rồi thả ngược lại; trả về phím cuối có bị bộ gõ nhận không.
+    let press = |host: &Host, keys: &[u16]| {
+        let mut eaten = false;
+        for n in 1..=keys.len() {
+            set_held(&keys[..n]);
+            // Như Windows thật: phím kèm Alt chỉ tới bộ gõ nếu đã đăng ký giữ.
+            // Có thêm Ctrl thì nó là phím thường, có thể tới qua cả hai đường.
+            let with_alt = keys[..n - 1].contains(&alt) && !is_modifier_vk(keys[n - 1]);
+            if with_alt {
+                eaten = host.preserved_key(keys[n - 1], false, &keys[..n]);
+                if !keys[..n - 1].contains(&ctrl) {
+                    wait_pumping(40);
+                    continue;
+                }
+            }
+            let (w, l) = (
+                WPARAM(usize::from(keys[n - 1])),
+                lparam_for(keys[n - 1], false),
+            );
+            eaten |= unsafe {
+                host.keystroke.TestKeyDown(w, l).is_ok_and(|b| b.as_bool())
+                    && host.keystroke.KeyDown(w, l).is_ok_and(|b| b.as_bool())
+            };
+            pump();
+        }
+        wait_pumping(40);
+        for n in (0..keys.len()).rev() {
+            host.key_event(keys[n], true, &keys[..n]);
+        }
+        set_held(&[]);
+        eaten
+    };
+    type Case<'a> = (u32, &'a str, &'a [u16], &'a [&'a [u16]]);
+    let cases: [Case; 9] = [
+        (602, "Alt+Z", &[alt, Z], &[&[ctrl, alt, Z], &[alt, shift]]),
+        (0x200 | 0xC0, "Alt+~", &[alt, 0xC0], &[&[ctrl, 0xC0]]),
+        (
+            0x500 | 0x5A,
+            "Ctrl+Shift+Z",
+            &[ctrl, shift, Z],
+            &[&[ctrl, Z], &[ctrl, shift]],
+        ),
+        (0x78, "F9", &[0x78], &[&[ctrl, 0x78], &[0x77]]),
+        (0x79, "F10", &[0x79], &[&[ctrl, 0x79], &[0x78]]),
+        (
+            0x300 | 0x5A,
+            "Ctrl+Alt+Z",
+            &[ctrl, alt, Z],
+            &[&[alt, Z], &[ctrl, Z]],
+        ),
+        (
+            0x600,
+            "Alt+Shift",
+            &[alt, shift],
+            &[&[ctrl, shift], &[alt, shift, 0x25]],
+        ),
+        (
+            0x100,
+            "Ctrl",
+            &[ctrl],
+            &[&[ctrl, shift], &[ctrl, 0x25], &[shift]],
+        ),
+        (0x400, "Shift", &[shift], &[&[ctrl, shift], &[ctrl]]),
+    ];
+    for (code, name, keys, others) in cases {
+        let ready = choose(host, code);
+        host.reset();
+        for k in keys_of("Vieejt") {
+            host.press(k);
+        }
+        let eaten = press(host, keys);
+        let english = label(host);
+        for k in keys_of("aa ") {
+            host.press(k);
+        }
+        let got = format!("{ready} {eaten} {english} {}", host.text(host.focus));
+        let chord = code & 0xff == 0;
+        report.check(
+            &format!("{name} giữa từ"),
+            &[],
+            &format!("true {} E Việtaa ", !chord),
+            &got,
+        );
+        press(host, keys);
+        report.check(&format!("{name} lần nữa"), &[], "V", &label(host));
+        for other in others {
+            press(host, other);
+            report.check(
+                &format!("{name}: phím {other:x?} không đổi"),
+                &[],
+                "V",
+                &label(host),
+            );
+        }
+        if code & 0x200 != 0 && !chord {
+            // Bấm hai lần sát nhau khi ứng dụng đang bận: không kịp có nhịp hẹn giờ nào ở giữa.
+            let (&main, mods) = keys.split_last().expect("có phím");
+            let mut seen = String::new();
+            for _ in 0..2 {
+                set_held(keys);
+                host.preserved_key(main, false, keys);
+                seen += &label(host);
+                set_held(mods);
+                let (w, l) = (WPARAM(usize::from(main)), lparam_for(main, true));
+                unsafe {
+                    let _ = host.keystroke.TestKeyUp(w, l);
+                    let _ = host.keystroke.KeyUp(w, l);
+                }
+            }
+            set_held(&[]);
+            wait_pumping(40);
+            report.check(&format!("{name}: bấm hai lần sát nhau"), &[], "EV", &seen);
+        }
+        // Gõ chữ hoa bằng chính Shift, sát nhau.
+        for k in keys_of("Ddaay LAF ") {
+            host.press(k);
+        }
+        report.check(&format!("{name}: gõ chữ hoa"), &[], "V", &label(host));
+    }
 }
 
 /// Chế độ V/E được nhớ cho ứng dụng: text service mới (như khi mở lại ứng dụng) phải bắt
@@ -1939,8 +2111,28 @@ fn random_keys(rng: &mut Rng, esc: bool) -> Vec<Key> {
     let pool: Vec<char> = POOL.chars().collect();
     let len = 1 + rng.below(24);
     // Từ Anh nguyên vẹn, để có câu Anh thật giữa các phím ngẫu nhiên.
-    const WORDS: [&str; 8] = [
-        "the ", "with ", "this ", "is ", "of ", "been ", "last ", "app ",
+    // Từ Việt viết sai chính tả thì sửa ngay, hoặc đợi gõ xong từ sau mới sửa.
+    const WORDS: [&str; 20] = [
+        "the ",
+        "with ",
+        "this ",
+        "is ",
+        "of ",
+        "been ",
+        "last ",
+        "app ",
+        "suy ",
+        "nghir ",
+        "nghix ",
+        "ngowi ",
+        "cungr ",
+        "coos ",
+        "cuxa ",
+        "suwr ",
+        "lys ",
+        "suwax ",
+        "chuwax ",
+        "Nguyeenr ",
     ];
     let mut keys = Vec::new();
     for _ in 0..len {
@@ -1949,7 +2141,7 @@ fn random_keys(rng: &mut Rng, esc: bool) -> Vec<Key> {
             10 => keys.push(Key::Toggle),
             11..=14 => keys.push(Key::Cut),
             15..=18 if esc => keys.push(Key::Esc),
-            19..=26 => keys.extend(keys_of(WORDS[rng.below(WORDS.len())])),
+            19..=34 => keys.extend(keys_of(WORDS[rng.below(WORDS.len())])),
             _ => keys.push(Key::Char(pool[rng.below(pool.len())])),
         }
     }
@@ -2285,6 +2477,78 @@ fn press_sequence_timed(window: HWND, keys: &[(u16, bool)], gap_ms: u64) -> bool
     })
 }
 
+/// Giữ Ctrl (và Shift), lăn chuột một nấc rồi thả ngay. `beside`: con trỏ chuột nằm trên một cửa sổ nhỏ của
+/// chính tiến trình này, không phải của ứng dụng đang nhận phím.
+fn wheel_with_ctrl(window: HWND, beside: bool, shift: bool) -> bool {
+    let mut old = POINT::default();
+    let mut area = RECT::default();
+    let small = unsafe {
+        let _ = GetCursorPos(&mut old);
+        let _ = GetWindowRect(window, &mut area);
+        if beside {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                area.left + 20,
+                area.top + 60,
+                60,
+                60,
+                None,
+                None,
+                None,
+                None,
+            )
+            .ok()
+        } else {
+            None
+        }
+    };
+    let (x, y) = if beside {
+        (area.left + 50, area.top + 90)
+    } else {
+        ((area.left + area.right) / 2, (area.top + area.bottom) / 2)
+    };
+    unsafe {
+        let _ = SetCursorPos(x, y);
+    }
+    wait_pumping(60);
+    let mut keys = vec![VK_LCONTROL.0];
+    if shift {
+        keys.push(VK_LSHIFT.0);
+    }
+    let down: Vec<_> = keys.iter().map(|&vk| (vk, false)).collect();
+    let up: Vec<_> = keys.iter().rev().map(|&vk| (vk, true)).collect();
+    let mut ok = press_sequence_timed(window, &down, 50);
+    if ok {
+        // Người ta không lăn được ngay lúc vừa chạm phím.
+        wait_pumping(if shift { 200 } else { 0 });
+        let wheel = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    mouseData: 120,
+                    dwFlags: MOUSEEVENTF_WHEEL,
+                    ..Default::default()
+                },
+            },
+        };
+        ok = unsafe { SendInput(&[wheel], size_of::<INPUT>() as i32) } == 1;
+        wait_pumping(60);
+    }
+    // Đã bấm xuống thì phải nhả ra, dù cửa sổ vừa mất tiền cảnh.
+    ok &= press_sequence_timed(unsafe { GetForegroundWindow() }, &up, 30);
+    unsafe {
+        let _ = SetCursorPos(old.x, old.y);
+        if let Some(small) = small {
+            let _ = DestroyWindow(small);
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    ok
+}
+
 /// Bơm một ký tự như phần mềm khác làm (SendInput Unicode, thành phím VK_PACKET).
 fn send_unicode_in(window: HWND, c: char, gap_ms: u64) -> bool {
     if unsafe { GetForegroundWindow() } != window {
@@ -2420,6 +2684,41 @@ fn run_language(title: &str, wanted: &str) -> ExitCode {
         wait_pumping(400);
     }
     ExitCode::FAILURE
+}
+
+/// In ra bàn phím đang bật của phiên. `off`: trước đó tắt Phím Mộc cho cả phiên, như Windows vẫn làm lúc mở
+/// khoá; máy chỉ có Phím Mộc thì còn lại "VIE" mà không có bộ gõ.
+fn run_keyboard(off: bool) -> ExitCode {
+    if off {
+        let done = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                .ok()
+                .and_then(|()| {
+                    CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+                        &CLSID_TF_InputProcessorProfiles,
+                        None,
+                        CLSCTX_INPROC_SERVER,
+                    )
+                })
+                .and_then(|profiles| {
+                    profiles.DeactivateProfile(
+                        TF_PROFILETYPE_INPUTPROCESSOR,
+                        LANGID_VIETNAMESE,
+                        &CLSID_PHIMMOC,
+                        &PROFILE_PHIMMOC,
+                        Default::default(),
+                        windows::Win32::UI::TextServices::TF_IPPMF_FORSESSION,
+                    )
+                })
+        };
+        if let Err(e) = done {
+            eprintln!("Không tắt được Phím Mộc: {e}");
+            return ExitCode::from(2);
+        }
+        wait_pumping(500);
+    }
+    println!("{}", phimmoc_keyboard::describe());
+    ExitCode::SUCCESS
 }
 
 /// Như `tray altshift` nhưng trên cửa sổ của ứng dụng khác (tìm theo tiêu đề), ví dụ
@@ -2632,6 +2931,24 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             }
             continue;
         }
+        // Giữ Shift, thả nó đúng lúc bộ gõ đang phát lại một phím.
+        if ch == 'Ⓢ' {
+            if let Err(why) = slip::release_shift_in_the_middle(window) {
+                println!("[gõ thật] {why}");
+                ok = false;
+                break;
+            }
+            continue;
+        }
+        // Ctrl hay Ctrl+Shift kèm lăn chuột (phóng to): con trỏ chuột trên chính cửa sổ này, trên cửa sổ khác.
+        if matches!(ch, '◎' | '◉' | '◍') {
+            if !wheel_with_ctrl(window, ch == '◉', ch == '◍') {
+                println!("[gõ thật] cửa sổ mất tiền cảnh, dừng để không gõ nhầm");
+                ok = false;
+                break;
+            }
+            continue;
+        }
         // Phím đặc biệt: Ⓐ = Ctrl+A, ← → = mũi tên, ⏎ = Enter, ⇦ = Ctrl+Shift+← (thả
         // mũi tên trước, như người bôi đen một từ).
         let tap = |vk: u16| vec![(vk, false), (vk, true)];
@@ -2672,6 +2989,29 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
                 (VK_SPACE.0, true),
                 (VK_LCONTROL.0, true),
             ]),
+            // Các phím tắt đổi V/E tự ghép khác: Alt+X, Alt+Shift, F9, một mình Ctrl, một mình Shift.
+            '⎇' | '⇅' => {
+                let vk = if ch == '⎇' { 0x58 } else { VK_LSHIFT.0 };
+                Some(vec![
+                    (VK_LMENU.0, false),
+                    (vk, false),
+                    (vk, true),
+                    (VK_LMENU.0, true),
+                ])
+            }
+            '⑨' => Some(tap(0x78)),
+            '⑩' => Some(tap(0x79)),
+            // Ctrl+Alt+Z.
+            '⌘' => Some(vec![
+                (VK_LCONTROL.0, false),
+                (VK_LMENU.0, false),
+                (0x5A, false),
+                (0x5A, true),
+                (VK_LMENU.0, true),
+                (VK_LCONTROL.0, true),
+            ]),
+            '⎈' => Some(tap(VK_LCONTROL.0)),
+            '⇧' => Some(tap(VK_LSHIFT.0)),
             // Ctrl+Shift hai lần liền: chữa câu vừa gõ.
             '⇆' => {
                 let once = [
@@ -2702,7 +3042,7 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
                 break;
             }
             // Để bộ dò Ctrl+Shift (nếu nhầm) kịp đổi chế độ trước phím sau.
-            if matches!(ch, '⇦' | '⇆') {
+            if matches!(ch, '⇦' | '⇆' | '⎇' | '⇅' | '⑨' | '⑩' | '⌘' | '⎈' | '⇧') {
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
             continue;
@@ -3015,9 +3355,9 @@ fn run_host_edit(path: &str, kind: &str) -> ExitCode {
                 let n = GetWindowTextW(edit, &mut buf);
                 let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
                 if text != last {
-                    let _ = std::fs::write(path, &text);
+                    save_text(path, &text);
                     if let Ok(log) = LOG.lock() {
-                        let _ = std::fs::write(format!("{path}.log"), &*log);
+                        save_text(&format!("{path}.log"), &log);
                     }
                     last = text;
                 }
@@ -3037,7 +3377,8 @@ fn run_host_edit(path: &str, kind: &str) -> ExitCode {
 /// Cửa sổ tự vẽ, không có ô nhập nào của Windows, ghi mọi phím và chữ nhận được ra `path`.
 /// `kind`: `game` = chỉ dùng phím (game, trình phát video, phím tắt một chữ cái); `ve-chu` = tự
 /// vẽ chữ, đặt chỗ hiện chữ khi bộ gõ bắt đầu ghép, không có con trỏ của Windows; `con-tro` = tự vẽ
-/// chữ, có con trỏ của Windows; `tu-lo` = tự hiện chữ đang ghép mà không cho biết chỗ; `menu` = chuột phải (hay phím M) mở menu có phím chọn nhanh.
+/// chữ, có con trỏ của Windows; `tu-lo` = tự hiện chữ đang ghép mà không cho biết chỗ; `tro-chuyen` = `game`, bấm
+/// Enter thì mở, đóng khung trò chuyện, như `tu-lo`; `menu` = chuột phải (hay phím M) mở menu có phím chọn nhanh.
 fn run_host_keys(path: &str, kind: &str) -> ExitCode {
     use windows::Win32::UI::Input::Ime::{
         CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
@@ -3049,6 +3390,7 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
     };
     static LOG: Mutex<String> = Mutex::new(String::new());
     static KIND: Mutex<String> = Mutex::new(String::new());
+    static CHATTING: AtomicBool = AtomicBool::new(false);
     fn note(text: &str) {
         if let Ok(mut log) = LOG.lock() {
             log.push_str(text);
@@ -3056,6 +3398,9 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
     }
     extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let kind = KIND.lock().map(|k| k.clone()).unwrap_or_default();
+        if kind == "tro-chuyen" && msg == WM_KEYDOWN && wparam.0 == usize::from(VK_RETURN.0) {
+            CHATTING.fetch_xor(true, Ordering::SeqCst);
+        }
         match msg {
             WM_DESTROY => unsafe { PostQuitMessage(0) },
             WM_KEYDOWN => note(&format!("+{:X} ", wparam.0)),
@@ -3078,7 +3423,7 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
             WM_IME_STARTCOMPOSITION => {
                 note("[ghép] ");
                 // Nhận việc tự hiện chữ nhưng không cho biết chỗ.
-                if kind == "tu-lo" {
+                if kind == "tu-lo" || CHATTING.load(Ordering::SeqCst) {
                     return LRESULT(0);
                 }
                 if kind == "ve-chu" {
@@ -3156,7 +3501,7 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
                 }
                 let log = LOG.lock().map(|l| l.clone()).unwrap_or_default();
                 if log != last {
-                    let _ = std::fs::write(path, &log);
+                    save_text(path, &log);
                     last = log;
                 }
             }
@@ -3330,6 +3675,9 @@ fn main() -> ExitCode {
         let title = std::env::args().nth(2).unwrap_or_default();
         return run_ctrl_shift_tray_check(&title);
     }
+    if std::env::args().nth(1).as_deref() == Some("ban-phim") {
+        return run_keyboard(std::env::args().nth(2).as_deref() == Some("tat"));
+    }
     if std::env::args().nth(1).as_deref() == Some("tray") {
         return run_tray_check();
     }
@@ -3339,6 +3687,10 @@ fn main() -> ExitCode {
     }
     if std::env::args().nth(1).as_deref() == Some("lifetime") {
         return run_lifetime(&std::env::args().nth(2).unwrap_or_default());
+    }
+    // Tiến trình con của `privacy::check`, dùng khoá cài đặt của tiến trình gọi nó.
+    if std::env::args().nth(1).as_deref() == Some("dau-vet") {
+        return privacy::type_marks();
     }
     let mut args = std::env::args().skip(1);
     let random_cases: usize = args.next().and_then(|a| a.parse().ok()).unwrap_or(2000);
@@ -3351,10 +3703,17 @@ fn main() -> ExitCode {
     // kiểu gõ thật của người dùng.
     // SAFETY: đặt trước khi tạo luồng hay nạp DLL nào đọc biến môi trường.
     unsafe { std::env::set_var("PHIMMOC_SETTINGS_KEY", test_settings_key()) };
-    let code = if std::env::args().nth(1).as_deref() == Some("stress") {
-        stress::run(std::env::args().nth(2).as_deref())
+    let code = match std::env::args().nth(1).as_deref() {
+        Some("stress") => stress::run(std::env::args().nth(2).as_deref()),
+        Some("rieng-tu") => ExitCode::SUCCESS,
+        _ => run_all(random_cases, seed),
+    };
+    // Sau mọi lượt gõ, kể cả lượt sai: chữ đã gõ không được nằm lại ở đâu.
+    let kept = privacy::check();
+    let code = if code == ExitCode::SUCCESS {
+        kept
     } else {
-        run_all(random_cases, seed)
+        code
     };
     let key = windows_core::HSTRING::from(test_settings_key());
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &key) };
@@ -3400,6 +3759,9 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "Quynhf cuuws quyts, thuowr dduwocj luuw",
         "yes, user lies. ddejppp quas",
         "=if(max(1,if(3 x=as(2 ) Haf Nooij(VN)",
+        // Viết sai chính tả: sửa ngay, sửa từ trước, rồi xoá đi gõ lại thì để yên.
+        "em suy nghir cuxng cungr vaayj, nghix ngowi ddi. Suwax chuwax xong, cungr coos",
+        "Nguyeenr Vawn A suwr lys, NGHIX NGOWI ",
         // Câu tiếng Anh quên đổi sang E, rồi câu Việt chen từ Anh.
         "What is this? The list of all tests is here, as it was. This must be last ",
         "Thank you for your email, been em last nuwax goij. App is ddepj as ",
@@ -3514,6 +3876,43 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     toggle_mid.push(Key::Toggle);
     toggle_mid.extend(keys_of("t"));
     run_case(&mut host, &mut report, "Ctrl+Shift giữa từ", &toggle_mid);
+
+    for (name, text, want) in [
+        ("sửa ngay", "em suy nghir cuxa", "em suy nghĩ của"),
+        ("sửa từ trước", "nghix ngowi ddi", "nghỉ ngơi đi"),
+        (
+            "không phải chữ sai",
+            "cungr coos, ddang nghir owr nhaf",
+            "củng cố, đang nghỉ ở nhà",
+        ),
+    ] {
+        host.reset();
+        for k in keys_of(&format!("{text} ")) {
+            host.press(k);
+        }
+        report.check(name, &keys_of(text), &format!("{want} "), &host.text(0));
+    }
+    let slip: Vec<Key> = keys_of("nghix t")
+        .into_iter()
+        .chain([Key::Back])
+        .chain(keys_of("ngowi "))
+        .collect();
+    run_case(&mut host, &mut report, "lỡ phím rồi xoá", &slip);
+    let cut: Vec<Key> = keys_of("cungr va")
+        .into_iter()
+        .chain([Key::Cut])
+        .chain(keys_of("ayj "))
+        .collect();
+    run_case(&mut host, &mut report, "chữ sai rồi bị chốt ngang", &cut);
+    // Xoá chữ vừa được sửa rồi gõ lại y như cũ: người dùng muốn thế.
+    host.reset();
+    let mut insist = keys_of("hieeux ");
+    insist.extend([Key::Back; 5]);
+    insist.extend(keys_of("hieeux "));
+    for &k in &insist {
+        host.press(k);
+    }
+    report.check("gõ lại thì để yên", &insist, "hiễu ", &host.text(0));
 
     run_focus_case(&mut host, &mut report, &keys_of("ddaa"), &[Key::Back]);
     run_focus_case(&mut host, &mut report, &keys_of("Vieej"), &keys_of("as"));

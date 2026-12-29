@@ -12,7 +12,8 @@ use crate::{
     prefers_vietnamese, release_hotkey, start_with_us, startup_layout,
 };
 
-/// Phím nóng của Windows: "2" là Ctrl+Shift.
+/// Phím nóng của Windows.
+const ALT_SHIFT: &str = "1";
 const CTRL_SHIFT: &str = "2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,9 +26,9 @@ pub enum Problem {
     NotDefault,
     /// Đăng nhập xong Windows dùng bàn phím khác trước, một lúc sau mới tới Phím Mộc.
     NotAtStartup,
-    /// Windows cũng dùng Ctrl+Shift để đổi bàn phím.
+    /// Windows cũng dùng phím đổi V/E (Ctrl+Shift, Alt+Shift) để đổi bàn phím.
     LayoutHotkey,
-    /// Windows cũng dùng Ctrl+Shift để đổi ngôn ngữ.
+    /// Windows cũng dùng phím đổi V/E để đổi ngôn ngữ.
     LanguageHotkey,
 }
 
@@ -45,10 +46,10 @@ impl Problem {
                 "Khi vừa đăng nhập, Windows dùng bàn phím khác trước, một lúc sau mới tới Phím Mộc."
             }
             Self::LayoutHotkey => {
-                "Windows cũng dùng Ctrl+Shift để đổi bàn phím, nên đổi V/E có thể tắt luôn Phím Mộc."
+                "Windows cũng dùng phím đổi V/E đang chọn để đổi bàn phím, nên đổi V/E có thể tắt luôn Phím Mộc."
             }
             Self::LanguageHotkey => {
-                "Windows đang dùng Ctrl+Shift để đổi ngôn ngữ, trùng với phím đổi V/E. Hãy chọn \
+                "Windows đang dùng chính phím đổi V/E đang chọn để đổi ngôn ngữ. Hãy chọn \
                  phím tắt khác trong cửa sổ này, ví dụ Ctrl+Space."
             }
         }
@@ -84,7 +85,8 @@ struct State {
     late_at_startup: bool,
     layout_hotkey: Option<String>,
     language_hotkey: Option<String>,
-    uses_ctrl_shift: bool,
+    /// Phím đổi V/E, nếu nó là một phím nóng của Windows.
+    ours: Option<&'static str>,
 }
 
 impl State {
@@ -103,7 +105,7 @@ impl State {
             layout_hotkey: toggle(LAYOUT_HOTKEY),
             // Windows cũ chỉ ghi "Hotkey".
             language_hotkey: toggle("Language Hotkey").or_else(|| toggle("Hotkey")),
-            uses_ctrl_shift: Config::open().toggle_key() == ToggleKey::CtrlShift,
+            ours: windows_hotkey(Config::open().toggle_key()),
         }
     }
 
@@ -136,16 +138,24 @@ impl State {
                 found.push(Problem::NotAtStartup);
             }
         }
-        if self.uses_ctrl_shift {
-            // Không ghi gì thì Windows dùng Ctrl+Shift để đổi bàn phím.
-            if self.layout_hotkey.as_deref().unwrap_or(CTRL_SHIFT) == CTRL_SHIFT {
+        if let Some(ours) = self.ours {
+            // Không ghi gì thì Windows dùng Ctrl+Shift để đổi bàn phím, Alt+Shift để đổi ngôn ngữ.
+            if self.layout_hotkey.as_deref().unwrap_or(CTRL_SHIFT) == ours {
                 found.push(Problem::LayoutHotkey);
             }
-            if self.language_hotkey.as_deref() == Some(CTRL_SHIFT) {
+            if self.language_hotkey.as_deref().unwrap_or(ALT_SHIFT) == ours {
                 found.push(Problem::LanguageHotkey);
             }
         }
         found
+    }
+}
+
+fn windows_hotkey(key: ToggleKey) -> Option<&'static str> {
+    match (key.is_chord(), key.ctrl, key.alt, key.shift) {
+        (true, true, false, true) => Some(CTRL_SHIFT),
+        (true, false, true, true) => Some(ALT_SHIFT),
+        _ => None,
     }
 }
 
@@ -187,7 +197,7 @@ mod tests {
             layout_hotkey: Some("3".into()),
             language_hotkey: None,
             late_at_startup: false,
-            uses_ctrl_shift: true,
+            ours: Some(CTRL_SHIFT),
         }
     }
 
@@ -254,10 +264,27 @@ mod tests {
         let state = State {
             layout_hotkey: None,
             language_hotkey: Some("2".into()),
-            uses_ctrl_shift: false,
+            ours: None,
             ..good()
         };
         assert_eq!(state.problems(), []);
+        // Alt+Shift: Windows vốn dùng để đổi ngôn ngữ, kể cả khi không ghi gì.
+        assert_eq!(
+            windows_hotkey(ToggleKey {
+                ctrl: false,
+                alt: true,
+                ..ToggleKey::CTRL_SHIFT
+            }),
+            Some(ALT_SHIFT)
+        );
+        for (language, found) in [(None, true), (Some("1"), true), (Some("3"), false)] {
+            let state = State {
+                language_hotkey: language.map(Into::into),
+                ours: Some(ALT_SHIFT),
+                ..good()
+            };
+            assert_eq!(!state.problems().is_empty(), found, "{language:?}");
+        }
     }
 
     /// Đổi thật bàn phím lúc đăng nhập của tài khoản này rồi sửa lại, nên chỉ chạy khi được gọi:

@@ -113,6 +113,11 @@ impl<'a> Line<'a> {
     /// không từ nào chắc chắn là phím tiếng Việt thì cũng để yên ("cái list này").
     fn to_vietnamese(&self, options: &Options) -> Option<Vec<String>> {
         let mut typist = Typist::new(options);
+        let as_typed = Options {
+            fix_spelling: false,
+            ..options.clone()
+        };
+        let spelled = |keys: &str| crate::convert(keys, &as_typed);
         let mut words: Vec<String> = Vec::with_capacity(self.words.len());
         let (mut found, mut english) = (0, 0);
         for group in self.words.chunk_by(|a, b| is_accented(a) == is_accented(b)) {
@@ -130,7 +135,7 @@ impl<'a> Line<'a> {
                 .zip(typed.split_inclusive(char::is_whitespace))
                 .map(|(&old, new)| {
                     // Gõ đúp để huỷ dấu ("carr" → car) thì lúc để E không ai gõ.
-                    if old == new || !is_accented(new) {
+                    if old == new || !is_accented(new) && !is_accented(&spelled(old)) {
                         english += usize::from(is_link(&letters(old)));
                         return old.to_owned();
                     }
@@ -346,6 +351,17 @@ mod tests {
             let back = back.unwrap_or_else(|| panic!("{text}: không trả lại"));
             assert_eq!(apply(expected, &back), *text);
         }
+    }
+
+    /// Sửa chính tả ra một chữ không dấu thì vẫn là chữ đã đổi, không phải dấu bị huỷ.
+    #[test]
+    fn a_spelling_fix_without_marks_is_kept() {
+        let text = "ddi thawm quan nhaf mays";
+        let rescue = Rescuer::default().rescue(text, false, &Options::default());
+        assert_eq!(
+            rescue.map(|rescue| apply(text, &rescue)).as_deref(),
+            Some("đi tham quan nhà máy")
+        );
     }
 
     #[test]

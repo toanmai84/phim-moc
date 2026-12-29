@@ -71,27 +71,38 @@ function Press([Diagnostics.Process]$p, [string]$head, [int]$id) {
     }
     $false
 }
-# Chương trình nhớ bàn phím, do tác vụ của Windows chạy.
+# Chương trình chọn lại bàn phím, do tác vụ của Windows chạy.
 function Keeper { @(Get-CimInstance Win32_Process -Filter "Name='phimmoc-settings.exe'" | Where-Object CommandLine -match '--(sign-in|keep-choice)') }
 function Start-Keeper {
-    foreach ($n in $logs) { Remove-ItemProperty 'HKCU:\Software\PhimMoc' $n -ErrorAction SilentlyContinue }
     Start-ScheduledTask PhimMoc -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 40 -and -not (Keeper); $i++) { Start-Sleep -Milliseconds 250 }
-    Check 'tác vụ của Windows chạy được chương trình nhớ bàn phím' (@(Keeper).Count -eq 1) "$((Keeper).CommandLine)"
+    Check 'tác vụ của Windows chạy được chương trình chọn bàn phím' (@(Keeper).Count -eq 1) "$((Keeper).CommandLine)"
 }
-# Lúc đầu nó còn canh: bàn phím đổi mà không ai bấm phím nào thì nó đổi lại. e2e đổi bàn phím đúng kiểu đó.
-$logs = 'LastSignIn', 'LastUnlock'
 # Bộ gõ chặn mọi panic để ứng dụng không chết theo, nên phải hỏi riêng xem có lỗi bên trong không.
 function No-Faults { $f = (Get-ItemProperty 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue).Faults; Check 'không có lỗi nội bộ nào' (-not $f) $f }
-function KeeperLog { $k = Get-ItemProperty 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue; ($logs | ForEach-Object { $k.$_ }) -join ' | ' }
+# Lúc đầu nó còn canh: bàn phím đổi mà không ai bấm phím nào thì nó đổi lại. e2e đổi bàn phím đúng kiểu đó.
 function Wait-Keeper {
-    for ($i = 0; $i -lt 300 -and (KeeperLog) -notmatch 's xong'; $i++) { Start-Sleep -Milliseconds 250 }
-    Check 'chương trình nhớ bàn phím canh xong' ((KeeperLog) -match 's xong') (KeeperLog)
+    for ($i = 0; $i -lt 300 -and (Keeper); $i++) { Start-Sleep -Milliseconds 250 }
+    Check 'chương trình chọn bàn phím xong việc thì thoát' (-not (Keeper))
+}
+function Leftovers { $k = Get-Item 'HKCU:\Software\PhimMoc' -ErrorAction SilentlyContinue; if ($k) { @($k.GetValueNames() | Where-Object { $_ -like 'Last*' }) -join ', ' } }
+# Máy chỉ có Phím Mộc mà Windows tắt nó lúc mở khoá: vẫn hiện "VIE" nhưng gõ không ra dấu. Bản 2.1.0 nhìn thấy
+# "VIE" thì tưởng là xong.
+function OnlyVietnamese([switch]$old) {
+    $list = Get-WinUserLanguageList; $only = $list | Where-Object { "$($_.InputMethodTips)" -match $clsid } | Select-Object -First 1
+    Set-WinUserLanguageList $only -Force; Start-Sleep 1
+    Log "      $(Langs) | $((& "$in\e2e-x64.exe" ban-phim tat) -join ' | ')"
+    Start-Keeper
+    if ($old) { Start-Sleep 5 } else { Wait-Keeper }
+    $said = (& "$in\e2e-x64.exe" ban-phim) -join ' | '
+    if ($old) { Log "      bản cũ: $said" } else { Check 'chỉ còn VIE: mở khoá xong Phím Mộc bật lại' ($said -match 'đang bật: Phím Mộc') $said }
+    Set-WinUserLanguageList $list -Force; Start-Sleep 1
 }
 # Mở một ô nhập trong tiến trình mới, chọn Phím Mộc rồi gõ phím thật. Gõ tắt chỉ Phím Mộc mới có: Telex sẵn
 # của Windows cũng gõ ra được "Việt".
 function RealTyping([string]$name, [string]$tag, [switch]$old) {
-    New-Item 'HKCU:\Software\PhimMoc\Macros' -Force | Out-Null
+    # `New-Item -Force` tạo lại khoá, mất các mục khác đang chờ kiểm.
+    if (-not (Test-Path 'HKCU:\Software\PhimMoc\Macros')) { New-Item 'HKCU:\Software\PhimMoc\Macros' -Force | Out-Null }
     Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' vn 'Việt Nam'
     $file = "$env:TEMP\$tag.txt"
     $si = New-Object Diagnostics.ProcessStartInfo "$in\e2e-x64.exe", "host-edit `"$file`" $tag"
@@ -156,6 +167,9 @@ try {
     Log '== Gõ qua TSF'
     Wait-Keeper
     if (-not (Test-Path "$in\nhanh.txt")) { foreach ($a in 'x64', 'x86') { Typing "e2e $a" $a 100 } }
+
+    Log '== Chỉ còn mỗi Phím Mộc trong danh sách bàn phím'
+    OnlyVietnamese
 
     Log '== Cửa sổ cài đặt, kèm sửa bàn phím bị gỡ và phím nóng bị bật lại'
     $list = Get-WinUserLanguageList; foreach ($x in $list) { [void]$x.InputMethodTips.RemoveAll([Predicate[string]] { param($t) $t -match $clsid }) }
@@ -237,7 +251,7 @@ try {
     Log '== Cài đè lúc ứng dụng đang giữ DLL'
     Start-Keeper
     Check 'cài đè thoát mã 0' ((Setup '--install') -eq 0)
-    Check 'cài đè đã tắt chương trình nhớ bàn phím cũ' (@(Keeper).Count -eq 0); Start-Keeper
+    Check 'cài đè đã tắt chương trình chọn bàn phím cũ' (@(Keeper).Count -eq 0); Start-Keeper
     foreach ($a in 'x64', 'x86') { Check "DLL $a còn nguyên" (Test-Path "$dir\$a\phimmoc_tsf.dll") }
     $p = Pending; Check 'không hẹn xoá nhầm file chính' (-not ($p -match 'phimmoc_tsf\.dll$|phimmoc-setup\.exe$')) "(hẹn: $($p.Count))"
     # Ô nhập đang giữ tiền cảnh: đóng nó thì TSF mới đưa phím cho chương trình thử.
@@ -245,7 +259,7 @@ try {
     Wait-Keeper
     Typing 'gõ sau khi cài đè'
     No-Faults
-    Check 'nhật ký nhớ bàn phím có ngày' ((KeeperLog) -match '20\d\d-\d\d-\d\d \d\d:\d\d:\d\d: ') (KeeperLog)
+    Check 'không ghi lại bàn phím đã dùng' (-not (Leftovers)) (Leftovers)
 
     Log '== Bấm Gỡ sạch nhưng không xin được quyền quản trị: mọi thứ phải còn nguyên'
     # Chạy với quyền thường, rồi giấu file để bước xin quyền chắc chắn hỏng (như bấm No ở UAC).
@@ -275,7 +289,7 @@ try {
     Check 'mục trong menu Start không bị nhân đôi' ((StartMenu) -eq 2)
     Check 'gỡ thoát mã 0' ((Setup '--uninstall') -eq 0)
     Check 'hết mục gỡ cài đặt' (-not (Test-Path $un))
-    Check 'hết chương trình nhớ bàn phím và tác vụ' (@(Keeper).Count -eq 0 -and -not (Get-ScheduledTask PhimMoc -ErrorAction SilentlyContinue))
+    Check 'hết chương trình chọn bàn phím và tác vụ' (@(Keeper).Count -eq 0 -and -not (Get-ScheduledTask PhimMoc -ErrorAction SilentlyContinue))
     Check 'hết đăng ký COM' (-not ((Test-Path "Registry::HKLM\SOFTWARE\Classes\CLSID\$clsid") -or (Test-Path "Registry::HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\$clsid")))
     Check 'hết đăng ký TSF' (-not (Test-Path "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid")) ((Get-ChildItem "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid" -Recurse -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join ', ')
     Check 'hết mục trong menu Start' ((StartMenu) -eq 0)
@@ -306,15 +320,32 @@ try {
         Check 'gỡ để cài bản cũ' ((Setup '--uninstall') -eq 0)
         $script:setup = "$in\phimmoc-cu.exe"; Check 'cài bản cũ' ((Setup '--install') -eq 0) (& $version)
         $first = RealTyping 'gõ bằng bản cũ' 'cu' -old
-        Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' ko 'không'; Start-Keeper
+        Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' ko 'không'; Start-Keeper; Start-Sleep 2; Log "      bản cũ ghi: $(Leftovers)"
         $script:setup = "$in\phimmoc-setup.exe"; Check 'nâng cấp thoát mã 0' ((Setup '--install') -eq 0) (& $version)
         Check 'đúng phiên bản mới' ((& $version) -eq (Get-Item $setup).VersionInfo.ProductVersion)
         Check 'còn nguyên gõ tắt' ((Get-ItemProperty 'HKCU:\Software\PhimMoc\Macros').ko -eq 'không')
+        Check 'xoá những gì bản cũ ghi để nhớ bàn phím' (-not (Leftovers)) (Leftovers)
         $second = RealTyping 'ứng dụng mở sau khi nâng cấp: gõ được ngay' 'moi'
         $file = "$env:TEMP\cu.txt"; $h = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEditcu')
         & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦chaof ' 20 keep | Out-Null; Start-Sleep -Milliseconds 400
         $got = [IO.File]::ReadAllText($file); Check 'ứng dụng mở từ trước: vẫn gõ được' ($got -clike '*chào ') "-> '$got' $(Lang $h) $(Front $h)"
         foreach ($b in $first, $second) { [void]$b.CloseMainWindow(); [void]$b.WaitForExit(5000) }
+        No-Faults
+
+        Log '== Quay về bản cũ rồi nâng cấp lại'
+        # 858: Ctrl+Alt+Z, bản 2.1.0 chưa biết kiểu phím này.
+        $mine = { $s = Get-ItemProperty 'HKCU:\Software\PhimMoc'; "$($s.ToggleKey) $((Get-ItemProperty 'HKCU:\Software\PhimMoc\Macros').ko)" }
+        Set-ItemProperty 'HKCU:\Software\PhimMoc' ToggleKey 858 -Type DWord
+        $script:setup = "$in\phimmoc-cu.exe"; Check 'cài bản cũ đè lên bản mới' ((Setup '--install') -eq 0) (& $version)
+        Check 'đúng phiên bản cũ' ((& $version) -eq (Get-Item $setup).VersionInfo.ProductVersion)
+        $old = RealTyping 'gõ bằng bản cũ sau khi quay về' 've' -old
+        [void]$old.CloseMainWindow(); [void]$old.WaitForExit(5000)
+        Check 'bản cũ để yên phím tắt và gõ tắt' ((& $mine) -eq '858 không') (& $mine)
+        $script:setup = "$in\phimmoc-setup.exe"; Check 'nâng cấp lại' ((Setup '--install') -eq 0) (& $version)
+        Check 'còn nguyên phím tắt và gõ tắt' ((& $mine) -eq '858 không') (& $mine)
+        Set-ItemProperty 'HKCU:\Software\PhimMoc' ToggleKey 0 -Type DWord
+        $again = RealTyping 'gõ sau khi nâng cấp lại' 'lai2'
+        [void]$again.CloseMainWindow(); [void]$again.WaitForExit(5000)
         No-Faults
     }
 } catch { Log "LỖI: $_ $($_.ScriptStackTrace)"; $failed++ }

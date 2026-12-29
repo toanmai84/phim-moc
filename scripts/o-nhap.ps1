@@ -1,8 +1,9 @@
 ﻿# Gõ thật vào các loại ô nhập mà người dùng bộ gõ khác hay báo lỗi: Excel, PowerPoint, ô WinForms
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
+# -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [switch]$DaCai)
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -17,8 +18,19 @@ $script:failed = 0; $script:passed = 0; $started = Get-Date
 
 function Send([string]$to, [string]$keys, [int]$gap = $Gap) {
     & $exe type-window $to $keys $gap keep | Out-Null
+    # Cửa sổ vừa mở có khi chưa nhận tiền cảnh. Dãy phím bắt đầu bằng xoá trắng ô (⌦) thì gõ lại được.
+    if ($LASTEXITCODE -ne 0 -and $keys.StartsWith('⌦')) {
+        Write-Host "  (chưa gõ được vào ${to}, thử lại một lần)"; Start-Sleep 2
+        & $exe type-window $to $keys $gap keep | Out-Null
+    }
     if ($LASTEXITCODE -ne 0) { throw "không gõ được vào $to (cửa sổ khác giành tiền cảnh?)" }
     Start-Sleep -Milliseconds 250
+}
+# Phím tắt đổi V/E mà dãy phím này dùng: ⎇ Alt+X, ⇅ Alt+Shift, ⑨ F9, ⑩ F10, ⌘ Ctrl+Alt+Z, ⎈ và ⇧ một mình Ctrl, Shift;
+# ◎ ◉: một mình Ctrl, có lăn chuột (trên ô đang gõ, trên cửa sổ khác) nên không được đổi; ◍ Ctrl+Shift và lăn chuột; mặc định Ctrl+Shift.
+function Set-Toggle([string]$keys) {
+    $code = switch -regex ($keys) { '⎇' { 600 } '⇅' { 1536 } '⑨' { 120 } '⑩' { 121 } '⌘' { 858 } '[⎈◎◉]' { 256 } '⇧' { 1024 } default { 0 } }
+    Set-ItemProperty $config -Name ToggleKey -Value $code -Type DWord
 }
 function Check([string]$where, [string]$keys, [string]$got, [string]$want) {
     $got = ($got -replace "`r`n|`r", "`n") -replace [char]0xA0, ' '
@@ -45,13 +57,21 @@ $hostScript = @'
 param([string]$Kind, [string]$Out)
 [Threading.Thread]::CurrentThread.CurrentUICulture = 'en-US'
 Add-Type -AssemblyName System.Windows.Forms, PresentationFramework, PresentationCore, WindowsBase
-function Save([string]$t) { [IO.File]::WriteAllText($Out, $t) }
+# Bài thử đang đọc tệp thì Windows từ chối lần ghi này: ghi lại, không thì mất chữ cuối.
+function Save([string]$t) { for ($i = 0; $i -lt 50; $i++) { try { [IO.File]::WriteAllText($Out, $t); return } catch { Start-Sleep -Milliseconds 5 } } }
 if ($Kind -like 'WPF*') {
     $w = New-Object Windows.Window; $w.Title = 'PhimMocNet'; $w.Width = 500; $w.Height = 200
     $b = New-Object Windows.Controls.TextBox; $w.Content = $b
     # "Cham": ô tìm kiếm lọc lại cả danh sách sau mỗi phím.
     $b.Add_TextChanged({ if ($Kind -like '*Cham') { Start-Sleep -Milliseconds 70 }; Save $b.Text })
     $w.Add_Activated({ [void]$b.Focus() })
+    [void]$w.ShowDialog()
+} elseif ($Kind -like 'Menu*') {
+    # Có thanh menu: Alt thả ra mà ứng dụng không biết có phím đi kèm thì con trỏ nhảy lên đó.
+    $w = New-Object Windows.Forms.Form; $w.Text = 'PhimMocNet'; $w.Width = 500
+    $b = New-Object Windows.Forms.RichTextBox; $b.Dock = 'Fill'; $w.Controls.Add($b)
+    $m = New-Object Windows.Forms.MainMenu; [void]$m.MenuItems.Add('&Tep').MenuItems.Add('&Mo'); [void]$m.MenuItems.Add('&Dich'); $w.Menu = $m
+    $b.Add_TextChanged({ Save $b.Text })
     [void]$w.ShowDialog()
 } elseif ($Kind -in 'ListView', 'TreeView', 'ListBox', 'ComboBox') {
     # Không phải ô nhập: gõ chữ là để nhảy tới mục.
@@ -90,6 +110,7 @@ if ($Kind -like 'WPF*') {
 }
 '@
 function Test-Net([string]$kind) {
+    Set-Toggle $kind
     $file = "$tmp\net.ps1"; Set-Content $file $hostScript -Encoding utf8
     $out = "$tmp\$kind.txt"; [IO.File]::WriteAllText($out, '')
     $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$file`"", $kind, "`"$out`"" -PassThru
@@ -101,6 +122,11 @@ function Test-Net([string]$kind) {
                 Start-Sleep -Milliseconds 1300 # gõ liền thì thành một lần tìm
                 Check $kind $c[0] (Read-Box $out) $c[1]
             }
+            return
+        }
+        if ($kind -like 'Menu*') {
+            $c = @{ '⎇' = 'ddi⎇ddi⎇ddi'; '⇅' = 'ddi⇅ddi⇅ddi'; '⑨' = 'ddi⑨ddi⑨ddi'; '⎈' = 'ddi⎈ddi⎈ddi'; '⇧' = 'ddi⇧ddi⇧ddi'; '⑩' = 'ddi⑩ddi⑩ddi'; '⌘' = 'ddi⌘ddi⌘ddi'; '◎' = 'ddi ◎ddi ◎ddi '; '◉' = 'ddi ◉ddi ◉ddi '; '◍' = 'ddi ◍ddi ◍ddi ' }[$kind.Substring(4)]
+            Send 'PhimMocNet' "$c→"; Check 'có menu' $c (Read-Box $out) $(if ($c -match '[◎◉◍]') { 'đi đi đi ' } else { 'điddiđi' })
             return
         }
         if ($kind -eq 'DataGridView') {
@@ -145,21 +171,24 @@ function Test-Office([string]$name, [string]$progId, [string]$proc, [scriptblock
 }
 
 $page = @'
-<!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:8px}</style>
+<!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:3px}</style>
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
-<input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy">
+<input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy"><input id=muon aria-label="muon"><input id=tre aria-label="tre"><input id=nhan aria-label="nhan"><input id=do aria-label="do">
 <div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><textarea id=cham></textarea><div id=lag contenteditable></div><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
-const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[];
+const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[],hien=[],luc=0;
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),phim:keys.join('')})};
+const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,muon:$('muon').value,tre:$('tre').value,nhan:$('nhan').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),do:$('do').value,phim:keys.join(''),hien:hien.join(' ')})};
 setInterval(show,50);
 const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
 // Trang tự sửa chữ sau mỗi phím, kể cả lúc đang ghép: ép viết hoa, chỉ nhận số, tự điền tiếp phần còn lại.
 $('hoa').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase()});
 $('so').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').replace(/^(\d{4})(?=\d)/,'$1 ')});
 $('goiy').addEventListener('input',e=>{const b=e.target,n=b.value.length,g='việt nam';if(/^insert/.test(e.inputType)&&n&&g.startsWith(b.value)){b.value=g;b.setSelectionRange(n,g.length)}});
+// Trang kiểu React (ô Topics của GitHub): ghi lại cả giá trị muộn hơn một nhịp, lúc từ còn đang ghép. `nhan` còn ép chữ thường.
+const again=(i,ms,fix)=>$(i).addEventListener('input',e=>{const b=e.target,v=fix(b.value);setTimeout(()=>{b.value='';b.value=v},ms)});
+again('muon',0,v=>v);again('tre',25,v=>v);again('nhan',0,v=>v.toLowerCase());
 // Khung chat: Enter gửi tin, nhưng Enter lúc đang ghép chữ thì thuộc về bộ gõ (cách Teams, Messenger… làm).
 for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
 // Khung chat dựng lại ô nhập sau mỗi lần gửi: ô cũ biến mất, ô mới nhận con trỏ ngay.
@@ -171,6 +200,9 @@ $('lag').addEventListener('input',()=>busy(70));
 // Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
 addEventListener('keydown',e=>{if(document.activeElement==document.body)keys.push(e.keyCode==229?'?':e.key)});
 addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
+// Từ lúc phím tới trình duyệt tới khung hình có chữ của nó (mili giây).
+addEventListener('keydown',e=>{luc=e.timeStamp},true);
+$('do').addEventListener('input',()=>{const t=luc;requestAnimationFrame(()=>setTimeout(()=>hien.push((performance.now()-t).toFixed(1))))});
 window.go=go;addEventListener('hashchange',go);go();
 </script>
 '@
@@ -181,6 +213,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
     $url = "file:///$($html -replace '\\','/')"
     $lbl = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'phimmoc-kq'
     $edit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Edit)
+    $slowText = 'tieengs vieejt ddepj quas, nguwowif vieejt gox raats nhanh '
     foreach ($t in @(
         @('mail', 'vieejtnam@a.vn⇥', 'focus', 'pw'), @('mail', 'vieejt⇥', 'mail', 'việt'),
         @('pw', 'vieejt', 'pw', 'vieejt'),
@@ -188,7 +221,10 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
         @('ce', 'xin chaof! Tooi?', 'ce', 'xin chào! Tôi?'), @('ce', 'Vieejt ⌫, Nam', 'ce', 'Việt, Nam'),
         @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'), @('goiy', 'vieejt ⌫mowis', 'goiy', 'việt mới'),
-        @('bam', 'Vieejt', 'text', 'Việt'),
+        @('muon', 'tiengviet', 'muon', 'tiengviet'), @('muon', 'tieengs vieejt nam', 'muon', 'tiếng việt nam'), @('muon', 'em suy nghir cungx vaayj ', 'muon', 'em suy nghĩ cũng vậy '), @('muon', 'this is music of the list ', 'muon', 'this is music of the list '), @('muon', 'Vieejt⌫c Vieet ⌫j', 'muon', 'Việc Việt'),
+        @('tre', 'tiengviet', 'tre', 'tiengviet'), @('tre', 'tieengs vieejt nam', 'tre', 'tiếng việt nam'), @('tre', 'em suy nghir cungx vaayj ', 'tre', 'em suy nghĩ cũng vậy '),
+        @('nhan', 'Tieengs VieejT', 'nhan', 'tiếng việt'), @('nhan', 'TiengViet', 'nhan', 'tiengviet'),
+        @('bam', 'Vieejt', 'text', 'Việt'), @('do', $slowText, 'do', 'tiếng việt đẹp quá, người việt gõ rất nhanh '),
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('moi', 'xin chaof⏎Vieejt⏎ok⏎', 'moi', 'xin chào|Việt|ok'), @('moi', 'This works⏎this nghieemj⏎dduwowngf⏎', 'moi', 'This works|thí nghiệm|đường'),
         @('cham', 'xin chaof⏎Vieejt Nam⏎ok⏎ddi hocj⏎', 'cham', 'xin chào|Việt Nam|ok|đi học'), @('cham', 'yes⏎ddaay⏎uwf⏎as⏎', 'cham', 'yes|đây|ừ|á'),
@@ -200,9 +236,14 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('text', "There's a way. how to do ", 'text', "There's a way. how to do abc"), @('chat', 'This works⏎this nghieemj⏎', 'chat', 'This works|thí nghiệm'),
         @('ce', '⇄hoom nay ddi hocj⇆, ddepj', 'ce', 'hôm nay đi học, đẹp'), @('text', '⇄hoom nay ddi hocj⇆, ddepj ', 'text', 'hôm nay đi học, đẹp abc'), @('ec', '⇄hoom nay ddi hocj⇆, ddepj ', 'ec', 'hôm nay đi học, đẹp '),
         @('ce', 'guwri em cais list⇆ nhes, cais list naof', 'ce', 'gửi em cái list nhé, cái list nào'), @('chat', '⇄xin chaof⇆⏎hoom nay⏎', 'chat', 'xin chào|hôm nay'), @('pw', '⇄vieejt⇆⇄', 'pw', 'vieejt'),
+        @('ce', 'ddi⎇ddi⎇ddi nhes', 'ce', 'điddiđi nhé'), @('text', 'ddi⎇ddi⎇ddi ', 'text', 'điddiđi abc'), @('ce', 'ddi⇅ddi⇅ddi nhes', 'ce', 'điddiđi nhé'),
+        @('ce', 'ddi⑨ddi⑨ddi', 'ce', 'điddiđi'), @('ce', 'ddi⑩ddi⑩ddi', 'ce', 'điddiđi'), @('ce', 'ddi⌘ddi⌘ddi', 'ce', 'điddiđi'), @('ce', 'ddi ◎ddi ◉ddi ', 'ce', 'đi đi đi '), @('ce', 'ddi ◍ddi ◍ddi ', 'ce', 'đi đi đi '), @('ce', 'ddi⎈ddi⎈ddi', 'ce', 'điddiđi'), @('text', 'ddi⇧ddi⇧Ddi LAF ', 'text', 'điddiĐi LÀ abc'),
+        @('ce', 'em suy nghir cungx vaayj, suwax chuwax xong', 'ce', 'em suy nghĩ cũng vậy, sửa chữa xong'), @('text', 'suwr lys cuxa em ', 'text', 'xử lý của em abc'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
     )) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
+        if ($Keys -and $t[1] -notmatch $Keys) { continue }
+        Set-Toggle $t[1]
         # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.
         # Thanh địa chỉ dùng hồ sơ riêng: chung hồ sơ thì Edge mở lại cửa sổ trang thử của ca trước.
         $data = "$tmp\$proc$(if ($t[0] -eq 'diachi') { '-diachi' })"
@@ -210,7 +251,8 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         $flags += if ($t[0] -eq 'diachi') { 'about:blank' } else { "--app=$url#$($t[0])" }
         Start-Process $path -ArgumentList $flags
         $mine = $null
-        for ($i = 0; $i -lt 40 -and -not $mine; $i++) {
+        # Lần đầu trên máy mới, trình duyệt có khi mất hơn mười giây mới hiện cửa sổ.
+        for ($i = 0; $i -lt 160 -and -not $mine; $i++) {
             Start-Sleep -Milliseconds 250
             $ids = @(Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object ProcessId)
             $mine = Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
@@ -231,7 +273,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 Send "hwnd:$h" 'Ⓐ⎋'
             } else {
                 for ($i = 0; $i -lt 20 -and -not $win.FindFirst('Descendants', $lbl); $i++) { Start-Sleep -Milliseconds 200 }
-                Send "hwnd:$h" $t[1] $(if ($t[0] -eq 'lag') { 35 } else { $Gap })
+                Send "hwnd:$h" $t[1] $(if ($t[0] -eq 'lag') { 35 } elseif ($t[0] -eq 'tre') { 60 } else { $Gap })
                 $el = $win.FindFirst('Descendants', $lbl); $p = $null
                 [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
                 # Edge vừa mở trên máy chậm có lúc khựng gần 1 giây ở phím đầu tiên (đã ghi vết), các phím sau vẫn
@@ -247,6 +289,15 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                     Write-Host "  [$name $($t[0])] con trỏ đang ở '$($at.Name)' ($($at.ClassName)), trang báo '$($j.focus)'"
                 }
                 Check "$name $($t[0])" $t[1] $j.($t[2]) $t[3]
+                if ($t[0] -eq 'do') {
+                    # Chữ có dấu phải hiện nhanh như gõ tiếng Anh: hơn không quá một khung hình.
+                    $middle = { Start-Sleep -Milliseconds 300; $n = @(("$(($p.Current.Value | ConvertFrom-Json).hien)" -split ' ') | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }); $n }
+                    $v = @(& $middle); Send "hwnd:$h" "⇄$slowText⇄"; $all = @(& $middle); $e = @($all | Select-Object -Skip $v.Count)
+                    $mid = { param($n) $s = @($n | Sort-Object); if ($s.Count) { $s[[int][Math]::Floor($s.Count / 2)] } else { 999 } }
+                    $a = & $mid $v; $b = & $mid $e
+                    Write-Host "  [$name] phím tới lúc chữ hiện: chế độ V $a ms ($($v.Count) phím), chế độ E $b ms ($($e.Count) phím)"
+                    Check "$name chữ hiện kịp" "V $a ms, E $b ms" $(if ($v.Count -ge 40 -and $e.Count -ge 40 -and $a -le $b + 17) { 'kịp' } else { 'CHẬM' }) 'kịp'
+                }
                 if ($t[0] -eq 'bam') {
                     # Đang gõ dở thì bấm chuột: về đầu ô (chữ mới nằm đó, từ cũ còn nguyên), rồi sang ô khác.
                     foreach ($c in @('text', 'as', 'text', 'áViệt'), @('ta', 'Tooi', 'tav', 'Tôi')) {
@@ -326,7 +377,7 @@ $lang = $null
 try {
     $lang = Set-Language '042a'
     if (-not $lang) { throw 'không chuyển được sang Phím Mộc' }
-    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox', 'DataGridView', 'DoiTen', 'TextBoxCham') { if (-not $Only -or $k -in ($Only -split ',')) { Test-Net $k } } }
+    if ($Apps -contains 'WinForms') { Write-Host '==> WinForms'; foreach ($k in 'TextBox', 'RichTextBox', 'ListView', 'TreeView', 'ListBox', 'ComboBox', 'DataGridView', 'DoiTen', 'TextBoxCham', 'Menu⎇', 'Menu⇅', 'Menu⑨', 'Menu⎈', 'Menu⇧', 'Menu⑩', 'Menu⌘', 'Menu◎', 'Menu◉', 'Menu◍') { if (-not $Only -or ($k -replace '\W') -in ($Only -split ',')) { Test-Net $k } } }
     if ($Apps -contains 'WPF') { Write-Host '==> WPF'; foreach ($k in 'WPF', 'WPFCham') { if (-not $Only -or $k -in ($Only -split ',')) { Test-Net $k } } }
     if ($Apps -contains 'Settings') { Test-Settings }
     if ($Apps -contains 'Excel') { Test-Office 'Excel' 'Excel.Application' 'EXCEL' {

@@ -7,7 +7,9 @@ mod signin;
 
 pub use check::{Problem, find_problems};
 pub use layout::{session_layouts, switch_thread_to};
-pub use signin::{KEEP_ARG, SIGN_IN_ARG, is_per_window, keep_choice, last_sign_in, stop_keeping};
+pub use signin::{
+    KEEP_ARG, SIGN_IN_ARG, describe, is_per_window, select, select_after_install, stop_keeping,
+};
 
 use std::process::Command;
 use std::time::Duration;
@@ -220,6 +222,7 @@ fn reload_hotkeys() {
 /// Thêm Phím Mộc vào danh sách bàn phím, làm mặc định của Tiếng Việt, và tắt phím nóng
 /// Ctrl+Shift của Windows.
 pub fn enable() -> Result<()> {
+    signin::forget_old_values();
     release_hotkey()?;
     add_as_default()
 }
@@ -251,7 +254,7 @@ fn prefers_vietnamese() -> bool {
         .is_some_and(|tag| tag == "vi" || tag.starts_with("vi-"))
 }
 
-/// Đưa Phím Mộc lên đầu danh sách nạp khi đăng nhập. Vẫn cần [`keep_choice`]: mở khoá màn hình
+/// Đưa Phím Mộc lên đầu danh sách nạp khi đăng nhập. Vẫn cần [`select`]: mở khoá màn hình
 /// xong Windows đổi sang bàn phím khác, bất kể cái nào đứng đầu.
 fn start_with_us() -> Result<()> {
     let id = HSTRING::from(our_id());
@@ -335,19 +338,15 @@ fn restore_startup() -> Result<()> {
 /// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ
 /// của bộ cài.
 pub fn forget(keep: bool) -> Result<()> {
-    if keep {
-        [
-            SAVED_HOTKEY,
-            SAVED_STARTUP,
-            signin::LOG,
-            signin::UNLOCK_LOG,
-            signin::CHOICE,
-            phimmoc_config::FAULTS,
-        ]
-        .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
-        .into_iter()
-        .fold(Ok(()), Result::and)
+    let traces = phimmoc_config::delete_traces();
+    let settings = if keep {
+        signin::forget_old_values();
+        [SAVED_HOTKEY, SAVED_STARTUP, phimmoc_config::FAULTS]
+            .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
+            .into_iter()
+            .fold(Ok(()), Result::and)
     } else {
         delete_tree(HKEY_CURRENT_USER, SETTINGS)
-    }
+    };
+    settings.and(traces)
 }

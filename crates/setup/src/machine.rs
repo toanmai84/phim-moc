@@ -106,7 +106,7 @@ fn stamp() -> u128 {
 
 /// Phần mềm diệt virus hay mở file vừa ghi trong chốc lát, làm việc đổi tên bị từ chối: thử lại
 /// vài lần (tối đa khoảng 2 giây) rồi mới coi là lỗi.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut result = fs::rename(from, to);
     for _ in 0..20 {
         if result.is_ok() {
@@ -124,7 +124,8 @@ fn retire(path: &Path) -> Result<()> {
         return Ok(());
     }
     let aside = path.with_extension(format!("old-{}", stamp()));
-    rename(path, &aside).map_err(|e| format!("Không thay được file {}: {e}", path.display()))?;
+    rename_patiently(path, &aside)
+        .map_err(|e| format!("Không thay được file {}: {e}", path.display()))?;
     delete_at_reboot(&aside);
     Ok(())
 }
@@ -142,13 +143,68 @@ fn sweep(dir: &Path) {
     }
 }
 
-/// Ghi file mới với tên tạm rồi mới đổi sang tên chính: không bao giờ có file dở dang.
-fn place(path: &Path, bytes: &[u8]) -> Result<()> {
-    let fail = |e: std::io::Error| format!("Không ghi được file {}: {e}", path.display());
-    let fresh = path.with_extension("new");
-    fs::write(&fresh, bytes).map_err(fail)?;
-    retire(path)?;
-    rename(&fresh, path).map_err(fail)
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// Đưa mọi file mới vào chỗ, hoặc không file nào: bước nào hỏng thì trả lại hết các file cũ, để máy
+/// không bao giờ mất DLL đang đăng ký với Windows.
+fn place(files: &[(PathBuf, &[u8])], rename: Rename) -> Result<()> {
+    let fresh = |path: &Path| path.with_extension("new");
+    let mut done = Vec::new();
+    let result = swap_all(files, rename, &mut done);
+    for (path, _) in files {
+        // Đã vào chỗ thì tên tạm không còn; hỏng giữa chừng thì dọn.
+        if result.is_err() {
+            restore(path, &done);
+        }
+        let _ = fs::remove_file(fresh(path));
+    }
+    if result.is_ok() {
+        for aside in done.iter().filter_map(|(_, aside)| aside.as_ref()) {
+            // Ứng dụng đang mở còn giữ bản cũ thì hẹn xoá.
+            if fs::remove_file(aside).is_err() {
+                delete_at_reboot(aside);
+            }
+        }
+    }
+    result
+}
+
+/// (tên chính, tên riêng của file cũ nếu trước đó có), chỉ gồm những file cũ đã rời chỗ.
+type Moved = (PathBuf, Option<PathBuf>);
+
+fn swap_all(files: &[(PathBuf, &[u8])], rename: Rename, done: &mut Vec<Moved>) -> Result<()> {
+    let fail = |path: &Path, e| format!("Không thay được file {}: {e}", path.display());
+    for (path, bytes) in files {
+        fs::write(path.with_extension("new"), bytes).map_err(|e| fail(path, e))?;
+    }
+    for (path, _) in files {
+        let mut aside = None;
+        if path.exists() {
+            let name = path.with_extension(format!("old-{}", stamp()));
+            rename(path, &name).map_err(|e| fail(path, e))?;
+            aside = Some(name);
+        }
+        done.push((path.clone(), aside));
+        rename(&path.with_extension("new"), path).map_err(|e| fail(path, e))?;
+    }
+    Ok(())
+}
+
+/// Trả file cũ về chỗ của nó.
+fn restore(path: &Path, done: &[Moved]) {
+    let Some((_, aside)) = done.iter().find(|(moved, _)| moved == path) else {
+        return;
+    };
+    // Bản mới có thể đã được nạp: đổi tên thì luôn được, xoá thì không.
+    if path.exists() && fs::remove_file(path).is_err() {
+        let away = path.with_extension(format!("old-{}", stamp()));
+        if rename_patiently(path, &away).is_ok() {
+            delete_at_reboot(&away);
+        }
+    }
+    if let Some(aside) = aside {
+        let _ = rename_patiently(aside, path);
+    }
 }
 
 fn regsvr32(system: &str, dll: &Path, remove: bool) -> Result<()> {
@@ -188,25 +244,27 @@ fn install_files() -> Result<()> {
         return Err("Bộ cài này được build thiếu file (dùng scripts\\build-setup.ps1).".into());
     }
     let dir = install_dir()?;
+    let setup = dir.join(SETUP);
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me_bytes = fs::read(&me).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
     for (arch, bytes, _) in DLLS {
         let sub = dir.join(arch);
         fs::create_dir_all(&sub)
             .map_err(|e| format!("Không tạo được thư mục {}: {e}", sub.display()))?;
         sweep(&sub);
-        place(&sub.join(DLL), bytes)?;
+        files.push((sub.join(DLL), bytes));
     }
+    sweep(&dir);
+    files.push((dir.join(SETTINGS), SETTINGS_BYTES));
+    if !same_file(&me, &setup) {
+        files.push((setup.clone(), &me_bytes));
+    }
+    place(&files, &rename_patiently)?;
     for (arch, _, system) in DLLS {
         regsvr32(system, &dir.join(arch).join(DLL), false)?;
     }
 
-    let setup = dir.join(SETUP);
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let me_bytes = fs::read(&me).map_err(|e| e.to_string())?;
-    sweep(&dir);
-    place(&dir.join(SETTINGS), SETTINGS_BYTES)?;
-    if !same_file(&me, &setup) {
-        place(&setup, &me_bytes)?;
-    }
     shortcut::add(&dir.join(SETTINGS))?;
     // Máy tắt Task Scheduler thì vẫn gõ được, chỉ là đăng nhập xong phải tự chọn Phím Mộc.
     let _ = task::add(&dir);
@@ -278,16 +336,32 @@ pub(crate) fn uninstall() -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let name = format!("phimmoc-{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
 
     #[test]
     fn a_file_held_for_a_moment_is_still_replaced() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = std::env::temp_dir().join(format!("phimmoc-test-{}", std::process::id()));
-        assert!(fs::create_dir_all(&dir).is_ok());
+        let dir = temp("giu");
         let path = dir.join("a.dll");
-        assert!(fs::write(&path, b"cu").is_ok());
+        fs::write(&path, b"cu").unwrap();
         // Không cho ai đổi tên hay xoá, như phần mềm diệt virus đang quét.
         let held = fs::OpenOptions::new().read(true).share_mode(1).open(&path);
         assert!(held.is_ok());
@@ -295,9 +369,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             drop(held);
         });
-        assert_eq!(place(&path, b"moi"), Ok(()));
+        assert_eq!(place(&[(path.clone(), b"moi")], &rename_patiently), Ok(()));
         assert!(scan.join().is_ok());
-        assert_eq!(fs::read(&path).ok().as_deref(), Some(&b"moi"[..]));
+        assert_eq!(fs::read(&path).unwrap(), b"moi");
+        assert_eq!(names(&dir), ["a.dll"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Cài đè mà hỏng ở bất kỳ bước đổi tên nào thì mọi file cũ còn nguyên, không sót file lạ.
+    #[test]
+    fn a_failed_upgrade_keeps_every_old_file() {
+        let dir = temp("hong");
+        let (x64, x86) = (dir.join("x64.dll"), dir.join("x86.dll"));
+        let added = dir.join("them.exe");
+        let files: [(PathBuf, &[u8]); 3] = [
+            (x64.clone(), b"moi 64"),
+            (x86.clone(), b"moi 86"),
+            (added.clone(), b"moi"),
+        ];
+        // Hai file có bản cũ cần hai lần đổi tên, file chưa có cần một.
+        for broken in 0..5 {
+            fs::write(&x64, b"cu 64").unwrap();
+            fs::write(&x86, b"cu 86").unwrap();
+            let step = std::cell::Cell::new(0);
+            let result = place(&files, &|from, to| {
+                if step.replace(step.get() + 1) == broken {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                fs::rename(from, to)
+            });
+            assert!(result.is_err(), "bước {broken}");
+            assert_eq!(fs::read(&x64).unwrap(), b"cu 64", "bước {broken}");
+            assert_eq!(fs::read(&x86).unwrap(), b"cu 86", "bước {broken}");
+            assert_eq!(names(&dir), ["x64.dll", "x86.dll"], "bước {broken}");
+        }
+        assert_eq!(place(&files, &|from, to| fs::rename(from, to)), Ok(()));
+        assert_eq!(fs::read(&x86).unwrap(), b"moi 86");
+        assert_eq!(names(&dir), ["them.exe", "x64.dll", "x86.dll"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

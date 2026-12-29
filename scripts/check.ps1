@@ -1,6 +1,6 @@
 ﻿# Kiểm tra toàn bộ dự án Phím Mộc ngay trên máy.
 # Cách dùng:  .\scripts\check.ps1            (đầy đủ)
-#             .\scripts\check.ps1 -Quick     (bỏ qua build 32-bit và cargo-deny)
+#             .\scripts\check.ps1 -Quick     (bỏ qua các bản release, cargo-deny và cổng mạng)
 param([switch]$Quick)
 
 $ErrorActionPreference = 'Stop'
@@ -20,23 +20,24 @@ function Invoke-Step([string]$Name, [scriptblock]$Cmd) {
 }
 
 Invoke-Step 'Định dạng (cargo fmt)'   { cargo fmt --all -- --check }
-Invoke-Step 'Lint (cargo clippy)'      { cargo clippy --workspace --all-targets -- -D warnings }
+Invoke-Step 'Lint (cargo clippy)'      { cargo clippy --locked --workspace --all-targets -- -D warnings }
 
 if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
-    Invoke-Step 'Test (cargo nextest)' { cargo nextest run --workspace }
+    Invoke-Step 'Test (cargo nextest)' { cargo nextest run --locked --workspace }
 } else {
-    Invoke-Step 'Test (cargo test)'    { cargo test --workspace }
+    Invoke-Step 'Test (cargo test)'    { cargo test --locked --workspace }
 }
-Invoke-Step 'Doc test'                 { cargo test --workspace --doc }
+Invoke-Step 'Doc test'                 { cargo test --locked --workspace --doc }
 
 if (-not $Quick) {
-    Invoke-Step 'Build x64 release'    { cargo build --workspace --release --target x86_64-pc-windows-msvc }
-    Invoke-Step 'Build x86 release'    { cargo build --workspace --release --target i686-pc-windows-msvc }
-    if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
-        Invoke-Step 'Giấy phép & bảo mật (cargo deny)' { cargo deny check }
-    } else {
-        Write-Host "`n(bỏ qua cargo deny: chưa cài — cargo install cargo-deny)" -ForegroundColor Yellow
+    Invoke-Step 'Build x64 release'    { cargo build --locked --workspace --release --target x86_64-pc-windows-msvc }
+    Invoke-Step 'Build x86 release'    { cargo build --locked --workspace --release --target i686-pc-windows-msvc }
+    # Thiếu cargo-deny là trượt: cổng im lặng bỏ qua thì không phải là cổng (cargo install --locked cargo-deny).
+    Invoke-Step 'Giấy phép & bảo mật (cargo deny)' {
+        if (Get-Command cargo-deny -ErrorAction SilentlyContinue) { cargo deny --locked check }
+        else { Write-Host 'Chưa cài cargo-deny.'; cmd /c 'exit 1' }
     }
+    Invoke-Step 'Không có đường ra mạng'          { & "$PSScriptRoot\khong-mang.ps1" }
 }
 
 Write-Host "`nTẤT CẢ ĐỀU QUA ✔" -ForegroundColor Green
