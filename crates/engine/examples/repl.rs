@@ -12,7 +12,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use phimmoc_engine::{Engine, InputMethod, Options, Rescuer, convert, glues_word};
+use phimmoc_engine::{Engine, Extent, InputMethod, Options, Rescuer, convert, glues_word};
 
 fn main() -> io::Result<()> {
     let input_method = match std::env::args().nth(1).as_deref() {
@@ -70,7 +70,7 @@ fn one_way(line: &str, options: &Options) -> String {
 }
 
 fn rescued(line: &str, options: &Options) -> String {
-    match Rescuer::default().rescue(line, false, options) {
+    match Rescuer::default().rescue(line, Extent::Line, options) {
         Some(rescue) => {
             let keep = line.chars().count().saturating_sub(rescue.delete);
             line.chars()

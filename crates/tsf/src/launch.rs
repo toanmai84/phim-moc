@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BSTR, HSTRING, Interface, Result, w};
 
 use crate::trace::trace;
-use crate::{DLL_MODULE, guard, pin_dll};
+use crate::{DLL_MODULE, guard, pin_dll, unsaved};
 
 pub(crate) const SETTINGS_EXE: &str = "phimmoc-settings.exe";
 
@@ -99,11 +99,17 @@ fn wait_until(tries: u32, saved: impl Fn() -> bool) -> bool {
     })
 }
 
-/// Nhờ chương trình cài đặt, chạy ngoài gói của ứng dụng này, ghi một cài đặt chung. Chờ ghi
-/// xong mới về (vài chục ms): đóng menu là ứng dụng được focus và đọc lại cài đặt ngay.
-pub(crate) fn save_outside(setting: Setting) -> bool {
-    let (name, value) = setting;
-    run_outside(&format!("--set {name}={value}")) && wait_until(50, || config::is_saved(setting))
+/// Nhờ chương trình cài đặt, chạy ngoài gói của ứng dụng này, ghi một cài đặt chung. Về ngay, việc ghi làm ở
+/// luồng riêng.
+pub(crate) fn save_outside(setting: Setting) {
+    unsaved::save(setting, |(name, value)| {
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+            return false;
+        }
+        let asked = run_outside(&format!("--set {name}={value}"));
+        unsafe { CoUninitialize() };
+        asked && wait_until(125, || config::saved(name) == Some(value))
+    });
 }
 
 fn run_outside(args: &str) -> bool {

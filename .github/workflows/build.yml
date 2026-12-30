@@ -30,7 +30,7 @@ jobs:
       # Ghim phiên bản: bản phát hành không đổi theo ngày build. Đổi số ở đây là một thay đổi có người xem.
       - name: Rust
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,i686-pc-windows-msvc,aarch64-pc-windows-msvc
           if ($LASTEXITCODE) { exit 1 }
           rustup default 1.100.1
       # Lệnh trong tệp này viết không dấu: PowerShell 5.1 đọc sai chữ có dấu rồi coi là lỗi cú pháp.
@@ -64,6 +64,7 @@ jobs:
           New-Item -ItemType Directory thu | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x64.exe
           Copy-Item target\i686-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-x86.exe
+          Copy-Item target\aarch64-pc-windows-msvc\release\phimmoc-e2e.exe thu\e2e-arm64.exe
           Copy-Item scripts\sandbox-inside.ps1, scripts\settings-ui.ps1, scripts\quick-ui.ps1 thu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -73,13 +74,13 @@ jobs:
           retention-days: 3
 
   # Cài, gõ phím thật, nâng cấp, gỡ, cài lại. windows-2022 cùng đời với Windows 10, windows-2025 cùng đời với
-  # Windows 11 24H2.
+  # Windows 11 24H2, windows-11-arm là máy ARM64.
   cai-thu:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -152,20 +153,3 @@ jobs:
           name: man-hinh-${{ matrix.os }}-${{ matrix.bai }}
           path: C:\man-hinh.png
           retention-days: 3
-
-  # Máy ARM chưa hỗ trợ: bộ cài phải từ chối và không để lại gì.
-  may-arm:
-    needs: build
-    runs-on: windows-11-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: phimmoc-setup
-          path: C:\phimmoc-in
-      - name: Bộ cài từ chối
-        run: |
-          $p = Start-Process C:\phimmoc-in\phimmoc-setup.exe '--install --silent' -PassThru -Wait
-          $left = @('C:\Program Files\PhimMoc', 'HKCU:\Software\PhimMoc', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc' | Where-Object { Test-Path $_ })
-          Write-Host "$([Environment]::OSVersion.Version) $env:PROCESSOR_ARCHITECTURE: mã thoát $($p.ExitCode), còn lại: $($left -join ', ')"
-          if ($p.ExitCode -ne 1 -or $left) { exit 1 }

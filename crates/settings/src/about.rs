@@ -60,7 +60,7 @@ chèn ngày giờ lúc gõ. Thêm chữ tắt giống hệt nội dung (mix, mix
 • Hiểu công thức Excel: =if(, =max( giữ nguyên tên hàm.
 • Ô gõ nhanh (Ctrl+Alt+G) cho game và phần mềm không nhận bộ gõ.
 • Chuyển mã văn bản cũ: TCVN3 (.VnTime), VNI (VNI-Times), Unicode tổ hợp; đổi chữ hoa, chữ thường, bỏ dấu.
-• Ô mật khẩu: tự gõ thẳng, không bỏ dấu (tắt được trong cài đặt).
+• Ô mật khẩu, ô email: tự gõ thẳng, không bỏ dấu (tắt được trong cài đặt).
 
 CÁCH GÕ
 Dấu\tTelex\tVNI\tVí dụ
@@ -153,11 +153,12 @@ fn report() -> String {
         problems.join(" ")
     };
     format!(
-        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}, sửa chữ viết sai: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
-         Phím đổi V/E: {}\r\nBấm hai lần để chữa câu: {}\r\nPhím gỗ cạnh con trỏ: {}\r\nGõ thẳng ở ô mật khẩu: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\n{}\r\nLỗi nội bộ gần đây: {faults}\r\n",
+        "Phím Mộc {VERSION}\r\n{}\r\nKiểu gõ: {method}, đặt dấu {tone}\r\nKiểm tra chính tả: {}, sửa chữ viết sai: {}\r\nTự viết hoa đầu câu: {}\r\nPhím [ ] ra ơ, ư: {}\r\nGõ nhanh phụ âm: {}\r\nEsc bỏ dấu: {}\r\n\
+         Phím đổi V/E: {}\r\nBấm hai lần để chữa câu: {}\r\nPhím gỗ cạnh con trỏ: {}\r\nGõ thẳng ở ô mật khẩu, ô email: {}\r\nGõ tắt: {}, {} mục\r\nCài đặt bàn phím của Windows: {windows}\r\nMỗi cửa sổ một bàn phím: {}\r\n{}\r\nLỗi nội bộ gần đây: {faults}\r\n",
         windows_version(),
         on(saved.spell_check()),
         on(saved.fix_spelling()),
+        on(saved.capitalize()),
         on(saved.bracket_vowels()),
         on(saved.quick_consonants()),
         on(saved.esc_undoes_marks()),

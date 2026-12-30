@@ -130,16 +130,36 @@ try {
     Page 0
     Check 'sửa chữ viết sai mặc định bật' ([PM.W]::Send((Item 150), 0xF0, $z, $z)) 1
     Click 150; $off = Value 'Config' 'FixSpelling'; Click 150; Check 'tắt rồi bật sửa chữ viết sai' "$off $(Value 'Config' 'FixSpelling')" '0 1'
+    Check 'viết hoa đầu câu mặc định tắt' ([PM.W]::Send((Item 155), 0xF0, $z, $z)) 0
+    Click 155; $on = Value 'Config' 'Capitalize'; Click 155; Check 'bật rồi tắt viết hoa đầu câu' "$on $(Value 'Config' 'Capitalize')" '1 0'
     Click 111; $off = [PM.W]::IsWindowEnabled((Item 150)); Click 111; Check 'tắt chính tả thì không sửa chữ' "$off $([PM.W]::IsWindowEnabled((Item 150)))" 'False True'
     # V/E từng ứng dụng.
     Page 3
     Check 'đổi trang thì chỉ hiện trang đó' "$([PM.W]::IsWindowVisible((Item 100))) $([PM.W]::IsWindowVisible((Item 130)))" 'False True'
     Check 'hiện ứng dụng đã nhớ' (Rows 130) 1
-    Check 'chưa chọn ứng dụng thì không đổi được' ([PM.W]::IsWindowEnabled((Item 133))) 'False'
+    Check 'chưa chọn ứng dụng thì không đổi được' "$([PM.W]::IsWindowEnabled((Item 133))) $([PM.W]::IsWindowEnabled((Item 137)))" 'False False'
     foreach ($a in 'Code', 'zed.exe') { Put 131 $a; Click 132 }
     Check 'thêm hai ứng dụng dùng E' "$(Rows 130) $(Value 'Modes' 'code.exe') $(Value 'Modes' 'zed.exe') [$(Text 131)]" '3 1 1 []'
     Click 133; Check 'đổi ứng dụng vừa thêm sang V' "$(Value 'Modes' 'zed.exe') $([PM.W]::IsWindowEnabled((Item 133)))" '0 True'
     Click 133; Check 'đổi lại sang E' (Value 'Modes' 'zed.exe') 1
+    # Viết hoa đầu câu ở ứng dụng đang chọn: nơi viết mã thì mặc định không.
+    function Plain { "$([PM.W]::Send((Item 137), 0xF0, $z, $z))[$(Value 'Capitals' 'zed.exe')$(Value 'Capitals' 'sach.exe')]" }
+    $code = Plain; Click 137; Check 'cho viết hoa đầu câu ở nơi viết mã' "$code $(Plain)" '1[] 0[1]'
+    Click 137; Check 'lại không viết hoa đầu câu ở đó' (Plain) '1[]'
+    Put 131 'sach'; Click 132; $book = Plain; Click 137; Check 'không viết hoa đầu câu ở một ứng dụng' "$book $(Plain)" '0[] 1[0]'
+    Click 134; Check 'quên ứng dụng thì quên cả viết hoa đầu câu' "$(Value 'Capitals' 'sach.exe') $(Rows 130)" ' 3'
+    Put 131 'zed.exe'; Click 132
+    # Cách gõ của ứng dụng đang chọn: 0 như thường, 1 gõ thẳng, 2 TCVN3, 3 VNI Windows.
+    function Output([int]$row) { [void][PM.W]::Send((Item 136), 0x14E, [IntPtr]$row, $z); [void][PM.W]::Send($script:h, 0x111, [IntPtr](136 + 0x10000), (Item 136)) }
+    Output 1; Check 'chọn gõ thẳng' "$(Value 'Output' 'zed.exe') $([PM.W]::Send((Item 136), 0x147, $z, $z)) $([PM.W]::IsWindowEnabled((Item 136)))" '1 1 True'
+    if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-4b.png') }
+    Click 133; Check 'đổi V/E không mất cách gõ' "$(Value 'Modes' 'zed.exe') $(Value 'Output' 'zed.exe')" '0 1'
+    Output 2; $tcvn3 = Value 'Output' 'zed.exe'; Output 3; Check 'chọn bảng mã cũ' "$tcvn3 $(Value 'Output' 'zed.exe') $([PM.W]::Send((Item 136), 0x147, $z, $z))" '2 3 3'
+    if ($Shot) { Save-Shot ($Shot -replace '\.png$', '-4c.png') }
+    Output 0; Check 'về như thường thì không để lại gì' "[$(Value 'Output' 'zed.exe')] $(Rows 130)" '[] 3'
+    Put 131 'game'; Click 135; Output 1; Check 'thêm ứng dụng dùng V rồi chọn gõ thẳng' "$(Value 'Modes' 'game.exe') $(Value 'Output' 'game.exe') $(Rows 130)" '0 1 4'
+    Click 134; Check 'quên ứng dụng thì quên cả cách gõ' "[$(Value 'Modes' 'game.exe')$(Value 'Output' 'game.exe')] $(Rows 130) $([PM.W]::IsWindowEnabled((Item 136)))" '[] 3 False'
+    Put 131 'zed.exe'; Click 132
     Click 134; Check 'quên ứng dụng' "$(Rows 130) $(Value 'Modes' 'zed.exe')" '2 '
     [void][PM.W]::Send((Item 131), 0x14F, [IntPtr]1, $z)
     Check 'danh sách ứng dụng đang mở' ([PM.W]::Send((Item 131), 0x146, $z, $z).ToInt64() -gt 0) 'True'

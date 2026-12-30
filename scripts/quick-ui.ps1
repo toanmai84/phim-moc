@@ -107,6 +107,16 @@ try {
     Check 'về bằng Alt+Tab thì cũng gửi vào cửa sổ vừa dùng' (Text $file) 'chào đồng đội, 5 phút nữa nhé'
     & $E2e type-window "hwnd:$h2" 'Ⓤ' 20 keep | Out-Null
 
+    # Ứng dụng nhận chữ dùng font cũ. Mở bằng phím nóng thì Explorer chạy ô, không theo cài đặt riêng của bài thử.
+    if (-not $Hotkey) {
+        $own = "Software\PhimMocThu-nhanh-$PID"; New-Item "HKCU:\$own\Output" -Force | Out-Null
+        Set-ItemProperty "HKCU:\$own\Output" -Name (Split-Path $E2e -Leaf).ToLower() -Value 3 -Type DWord
+        & $E2e type-window "hwnd:$h2" '⌦' 20 keep | Out-Null
+        $env:PHIMMOC_SETTINGS_KEY = $own
+        try { $q = Open-Quick; Submit $q 'chaof banj'; Closed } finally { $env:PHIMMOC_SETTINGS_KEY = $null; Remove-Item "HKCU:\$own" -Recurse }
+        Check 'ứng dụng dùng bảng mã VNI thì gửi chữ VNI' (Text $file2) 'chaøo baïn'
+    }
+
     # Đang gửi một đoạn dài mà cửa sổ khác lên trước: dừng lại, phần chưa gửi còn trong ô.
     $long = 'abcdefgh ' * 200
     # Có lúc chen vào không kịp, cả đoạn đã sang đủ rồi ô mới đóng: khi đó gửi lại từ đầu.

@@ -17,23 +17,25 @@ const COMMAND: &str = "dau-vet";
 /// giống mật khẩu, câu Việt quên đổi sang V.
 const TYPED: [(&str, bool); 5] = [
     ("Khuyuj ngueechj ngoacj quyeechs ", false),
-    ("em suy nghix ngowi zwkqvjxh7 choangws ", false),
+    ("em veef nghix ngowi zwkqvjxh7 choangws ", false),
     ("The qworplbrint and vexthunkly ", false),
     ("Mk9#wqzptrx@vobimat ", false),
     ("hoom nay ddi khueechs truowngr ", true),
 ];
 /// Giá trị được phép có ngay trong khoá của Phím Mộc. Thêm một giá trị là thêm một thứ bị giữ lại: phải
 /// khai ở đây.
-const OWN_VALUES: [&str; 3] = [
+const OWN_VALUES: [&str; 4] = [
     phimmoc_config::FAULTS,
     "PreviousLayoutHotkey",
     "PreviousStartup",
+    "HiddenKeyboards",
 ];
-const CONFIG_VALUES: [&str; 13] = [
+const CONFIG_VALUES: [&str; 14] = [
     phimmoc_config::INPUT_METHOD,
     phimmoc_config::OLD_TONE_STYLE,
     phimmoc_config::SPELL_CHECK,
     phimmoc_config::FIX_SPELLING,
+    phimmoc_config::CAPITALIZE,
     phimmoc_config::BRACKET_VOWELS,
     phimmoc_config::QUICK_CONSONANTS,
     phimmoc_config::ESC_UNDOES_MARKS,
@@ -178,7 +180,7 @@ fn undeclared(key: &str) -> Vec<String> {
     };
     // `Apps`: khoá rỗng của bản 0.x, còn lại trên máy đã dùng từ hồi đó. Không bản nào sau đó ghi nó.
     let known = |name: &String| {
-        ["Config", "Macros", "Modes"].contains(&name.as_str())
+        ["Config", "Macros", "Modes", "Output", "Capitals"].contains(&name.as_str())
             || name.starts_with("E2E-")
             || (name == "Apps" && key == phimmoc_config::DEFAULT_KEY)
     };

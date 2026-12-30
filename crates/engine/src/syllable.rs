@@ -431,6 +431,17 @@ pub(crate) fn lacks_final(word: &Word) -> bool {
             .any(|open| open.chars().map(decompose).eq(rime.iter().copied()))
 }
 
+/// "nă", "dưo": không từ nào dừng ở đó, "ă" luôn có chữ theo sau và "ưo" luôn thành "ươ".
+pub(crate) fn is_half_open(word: &Word) -> bool {
+    let (start, end) = split(&word.letters);
+    end == word.letters.len()
+        && match &word.letters[start..] {
+            [a] => start > 0 && a.mark == Mark::Breve,
+            [u, o] => (u.base, u.mark, o.base, o.mark) == ('u', Mark::Horn, 'o', Mark::None),
+            _ => false,
+        }
+}
+
 /// Từ đã có dấu mà vần còn thiếu dấu phụ ("yés", "ủe", "líe"): không phải tiếng Việt, gần như
 /// chắc là tiếng Anh (yes, user, lies). Chỉ hỏi khi từ đã gõ xong, vì đang gõ dở thì dấu phụ có
 /// thể tới sau ("viẹt" rồi mới thành "việt"). Đã gõ "đ" thì không tính: chắc chắn là tiếng Việt.

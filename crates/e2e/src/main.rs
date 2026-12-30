@@ -15,6 +15,8 @@
 #![allow(clippy::expect_used)]
 
 mod ansi;
+mod capitals;
+mod charsets;
 mod privacy;
 mod rescue;
 mod slip;
@@ -39,7 +41,10 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
+};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
@@ -75,7 +80,10 @@ use windows::Win32::UI::TextServices::{
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItemButton, ITfLangBarItemMgr, TF_LBI_CLK_LEFT,
 };
-use windows::Win32::UI::TextServices::{IS_DEFAULT, IS_PASSWORD, InputScope};
+use windows::Win32::UI::TextServices::{
+    IS_DEFAULT, IS_EMAIL_SMTPEMAILADDRESS, IS_EMAIL_USERNAME, IS_EMAILNAME_OR_ADDRESS,
+    IS_LOGINNAME, IS_PASSWORD, InputScope,
+};
 use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
     TF_ES_READWRITE, TF_ES_SYNC, TF_SELECTION, TF_SELECTIONSTYLE,
@@ -753,6 +761,17 @@ fn mark_trace(line: &str) {
 
 /// Gõ một dãy phím vào ô đang chọn và so với mô hình.
 fn run_case(host: &mut Host, report: &mut Report, name: &str, keys: &[Key]) {
+    run_case_in(host, report, name, keys, str::to_owned);
+}
+
+/// `encode`: chữ của mô hình như nó phải nằm trong ô.
+fn run_case_in(
+    host: &mut Host,
+    report: &mut Report,
+    name: &str,
+    keys: &[Key],
+    encode: impl Fn(&str) -> String,
+) {
     host.reset();
     // Bộ gõ nhớ những gì người dùng đã dạy tới khi đóng ứng dụng, nên engine của mô hình cũng sống qua các ca.
     let mut engine = std::mem::take(&mut host.taught);
@@ -771,7 +790,7 @@ fn run_case(host: &mut Host, report: &mut Report, name: &str, keys: &[Key]) {
         host.press(k);
     }
     let failed = report.failed;
-    report.check(name, keys, &model.text(), &host.text(0));
+    report.check(name, keys, &encode(&model.text()), &host.text(0));
     host.taught = std::mem::take(&mut model.engine);
     if report.failed > failed && report.failed <= 25 {
         // Phân biệt lỗi của bộ gõ với việc Windows đã chuyển sang bộ gõ khác.
@@ -1751,6 +1770,7 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
         ("mix", "mix"),
         // Có dấu câu hay chữ số: không nằm gọn trong một từ.
         ("g.h", "GitHub"),
+        ("l.as", "lát"),
         ("->", "→"),
         ("t7", "thứ Bảy"),
         ("h2o", "nước"),
@@ -1784,6 +1804,7 @@ fn run_macro_case(host: &mut Host, report: &mut Report) {
             ("vn\r", "Việt Nam\r"),
             ("g.h ", "GitHub "),
             ("Laays g.h, G.H.", "Lấy GitHub, GITHUB."),
+            ("goij l.as nuwax", "gọi lát nữa"),
             ("a -> b->\r", "a → b→\r"),
             ("T7 naof?", "Thứ Bảy nào?"),
             ("uoongs h2o nhes ", "uống nước nhé "),
@@ -3228,6 +3249,70 @@ fn run_password_case(host: &mut Host, report: &mut Report) {
     let _ = unsafe { set_input_scope(edit, IS_DEFAULT) };
 }
 
+/// Ô email, tên đăng nhập: gõ thẳng như ô mật khẩu và theo cùng tuỳ chọn, nhưng chữ thấy được nên gõ tắt và Chữa
+/// câu vẫn dùng được.
+fn run_address_case(host: &mut Host, report: &mut Report) {
+    let edit = host.edits[0];
+    let macros = [
+        phimmoc_config::save_macro("dc", "ten@vi.du"),
+        phimmoc_config::save_macro("d2", "ten2@vi.du"),
+    ];
+    let rescues = phimmoc_config::save(phimmoc_config::rescue_setting(true));
+    let saved = rescues.is_ok() && macros.iter().all(|saved| saved.is_ok());
+    report.check("ô email: lưu gõ tắt", &[], "true", &saved.to_string());
+    for (name, scope) in [
+        ("email", IS_EMAIL_SMTPEMAILADDRESS),
+        ("tên email", IS_EMAIL_USERNAME),
+        ("tên hay email", IS_EMAILNAME_OR_ADDRESS),
+        ("tên đăng nhập", IS_LOGINNAME),
+    ] {
+        if let Err(e) = unsafe { set_input_scope(edit, scope) } {
+            report.check(name, &[], "Ok", &e.to_string());
+            continue;
+        }
+        for (vietnamese, typed, expected) in [
+            (false, "vieejt.nam@vi.du", "vieejt.nam@vi.du"),
+            // Sửa chính tả cũng không chạy.
+            (false, "thawm quan suy nghir ", "thawm quan suy nghir "),
+            (false, "dc ", "ten@vi.du "),
+            (false, "Dc, d2 adc a.dc ", "Ten@vi.du, ten2@vi.du adc a.dc "),
+            // Dấu chấm là một phần của địa chỉ, chưa hết chữ tắt.
+            (false, "dc.nam@vi.du d2.nam ", "dc.nam@vi.du d2.nam "),
+            (false, "dc; dc\r", "ten@vi.du; ten@vi.du\r"),
+            (false, "xin chaof⇄⇄", "xin chào"),
+            (true, "vieejt dc ", "việt ten@vi.du "),
+        ] {
+            let saved = phimmoc_config::save(phimmoc_config::password_setting(vietnamese));
+            if saved.is_err() || !reload_settings(host, report) {
+                break;
+            }
+            host.reset();
+            let keys = parse_keys(typed);
+            for &k in &keys {
+                host.press(k);
+            }
+            let got = host.text(0).replace("\r\n", "\r");
+            report.check(&format!("ô {name}"), &keys, expected, &got);
+        }
+    }
+    let _ = unsafe { set_input_scope(edit, IS_PASSWORD) };
+    let _ = phimmoc_config::save(phimmoc_config::password_setting(false));
+    reload_settings(host, report);
+    host.reset();
+    let keys = parse_keys("dc d2 ");
+    for &k in &keys {
+        host.press(k);
+    }
+    report.check("ô mật khẩu: không gõ tắt", &keys, "dc d2 ", &host.text(0));
+    let _ = unsafe { set_input_scope(edit, IS_DEFAULT) };
+    host.reset();
+    let _ = phimmoc_config::save(phimmoc_config::rescue_setting(false));
+    for name in ["dc", "d2"] {
+        let _ = phimmoc_config::delete_macro(name);
+    }
+    reload_settings(host, report);
+}
+
 /// Ô chỉ đọc: chữ cái phải tới ứng dụng (có thể là phím tắt), chữ trong ô giữ nguyên.
 fn run_read_only_case(host: &mut Host, report: &mut Report) {
     let edit = host.edits[0];
@@ -3312,11 +3397,11 @@ fn run_host_edit(path: &str, kind: &str) -> ExitCode {
         }
     }
     // `kind`: rỗng = ô thường; `password` = ô mật khẩu (dấu chấm); `scope` = ô chỉ khai báo
-    // với Windows rằng nội dung là mật khẩu.
-    let style = if kind == "password" {
-        ES_PASSWORD | ES_AUTOHSCROLL
-    } else {
-        ES_MULTILINE | ES_AUTOVSCROLL
+    // với Windows rằng nội dung là mật khẩu; `motdong` = ô một dòng.
+    let style = match kind {
+        "password" => ES_PASSWORD | ES_AUTOHSCROLL,
+        "motdong" => ES_AUTOHSCROLL,
+        _ => ES_MULTILINE | ES_AUTOVSCROLL,
     };
     let run = || -> Result<()> {
         unsafe {
@@ -3413,10 +3498,12 @@ fn run_host_edit(path: &str, kind: &str) -> ExitCode {
 /// `kind`: `game` = chỉ dùng phím (game, trình phát video, phím tắt một chữ cái); `ve-chu` = tự
 /// vẽ chữ, đặt chỗ hiện chữ khi bộ gõ bắt đầu ghép, không có con trỏ của Windows; `con-tro` = tự vẽ
 /// chữ, có con trỏ của Windows; `tu-lo` = tự hiện chữ đang ghép mà không cho biết chỗ; `tro-chuyen` = `game`, bấm
-/// Enter thì mở, đóng khung trò chuyện, như `tu-lo`; `menu` = chuột phải (hay phím M) mở menu có phím chọn nhanh.
+/// Enter thì mở, đóng khung trò chuyện, như `tu-lo`; `tat-go` = game tắt bộ gõ, chỉ đọc `WM_CHAR`; `menu` = chuột
+/// phải (hay phím M) mở menu có phím chọn nhanh.
 fn run_host_keys(path: &str, kind: &str) -> ExitCode {
     use windows::Win32::UI::Input::Ime::{
-        CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
+        CFS_POINT, COMPOSITIONFORM, HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
+        ImmSetCompositionWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateCaret, CreatePopupMenu, DestroyCaret, DestroyMenu, MF_STRING,
@@ -3500,6 +3587,9 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
                 lpszClassName: w!("PhimMocKeysHost"),
                 ..Default::default()
             });
+            if kind == "tat-tsf" {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            }
             let main = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("PhimMocKeysHost"),
@@ -3514,6 +3604,20 @@ fn run_host_keys(path: &str, kind: &str) -> ExitCode {
                 Some(instance),
                 None,
             )?;
+            if kind == "tat-go" {
+                ImmAssociateContext(main, HIMC::default());
+            }
+            if kind == "game-mk" {
+                set_input_scope(main, IS_PASSWORD)?;
+            }
+            if kind == "tat-tsf" {
+                let mgr: ITfThreadMgr =
+                    CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
+                mgr.Activate()?;
+                let doc = mgr.CreateDocumentMgr()?;
+                mgr.AssociateFocus(main, &doc)?;
+                std::mem::forget((mgr, doc));
+            }
             let started = std::time::Instant::now();
             SetTimer(Some(main), 1, 50, None);
             let mut last = String::from("\0");
@@ -3587,6 +3691,14 @@ fn leave_with_mode_shown() -> Result<bool> {
     Ok(rescue::bubble().is_some())
 }
 
+/// Địa chỉ này nằm trong một DLL đang nạp.
+fn is_loaded(code: *const u16) -> bool {
+    let flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    let mut module = Default::default();
+    unsafe { GetModuleHandleExW(flags, PCWSTR(code), &mut module) }.is_ok()
+}
+
 fn run_lifetime(case: &str) -> ExitCode {
     thread_local! {
         /// Đối tượng của bộ gõ mà ứng dụng chỉ thả lúc luồng kết thúc, sau khi mọi DLL đã
@@ -3628,11 +3740,15 @@ fn run_lifetime(case: &str) -> ExitCode {
             std::process::exit(i32::from(!shown));
         }
         // `CoUninitialize` cuối cùng của tiến trình gỡ mọi DLL của COM, không hỏi
-        // `DllCanUnloadNow`; TSF và bộ đếm giờ thì vẫn có thể gọi vào bộ gõ.
+        // `DllCanUnloadNow`; TSF và bộ đếm giờ thì vẫn có thể gọi vào bộ gõ. Trên máy ARM64, DLL đã đăng ký chỉ trỏ tới
+        // DLL thật nên hỏi theo địa chỉ của mã, không theo tên.
         "gỡ COM" => {
-            let made = start().and_then(|()| service()).map(drop).is_ok();
+            // SAFETY: mọi đối tượng COM bắt đầu bằng con trỏ tới bảng hàm của nó.
+            let code = start()
+                .and_then(|()| service())
+                .map(|made| unsafe { **made.as_raw().cast::<*const *const u16>() });
             unsafe { CoUninitialize() };
-            made && unsafe { GetModuleHandleW(w!("phimmoc_tsf.dll")) }.is_ok()
+            code.is_ok_and(is_loaded)
         }
         _ => false,
     };
@@ -3741,7 +3857,18 @@ fn main() -> ExitCode {
     let code = match std::env::args().nth(1).as_deref() {
         Some("stress") => stress::run(std::env::args().nth(2).as_deref()),
         Some("rieng-tu") => ExitCode::SUCCESS,
-        _ => run_all(random_cases, seed),
+        // Chỉ một nhóm: `phimmoc-e2e bang-ma 200`, `phimmoc-e2e viet-hoa 200 [hạt giống]`.
+        Some(name @ ("bang-ma" | "viet-hoa")) => {
+            let random = std::env::args().nth(2).and_then(|n| n.parse().ok());
+            let group = if name == "bang-ma" {
+                charsets::run
+            } else {
+                capitals::run
+            };
+            let seed = std::env::args().nth(3).and_then(|n| n.parse().ok());
+            run_all(random.unwrap_or(60), Some(group), seed.unwrap_or(7))
+        }
+        _ => run_all(random_cases, None, seed),
     };
     // Sau mọi lượt gõ, kể cả lượt sai: chữ đã gõ không được nằm lại ở đâu.
     let kept = privacy::check();
@@ -3755,7 +3882,11 @@ fn main() -> ExitCode {
     code
 }
 
-fn run_all(random_cases: usize, seed: u64) -> ExitCode {
+/// Một nhóm ca, kèm số ca ngẫu nhiên và hạt giống.
+type Group = fn(&mut Host, &mut Report, usize, u64);
+
+/// `only`: chỉ chạy nhóm này.
+fn run_all(random_cases: usize, only: Option<Group>, seed: u64) -> ExitCode {
     // Mô hình tham chiếu không biết chữa câu: các ca khác bấm Ctrl+Shift hai lần liền chỉ là đổi hai lần.
     let _ = phimmoc_config::save(phimmoc_config::rescue_setting(false));
     let mut host = match Host::new() {
@@ -3782,6 +3913,30 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     }
     host.switch_to(0);
 
+    only.unwrap_or(run_groups)(&mut host, &mut report, random_cases, seed);
+    // Bộ gõ chặn được mọi panic, nên gõ ra đúng chưa chắc là không có lỗi bên trong.
+    let faults = phimmoc_config::faults().join("; ");
+    report.check("lỗi nội bộ", &[], "", &faults);
+
+    let arch = if cfg!(target_pointer_width = "64") {
+        "x64"
+    } else {
+        "x86"
+    };
+    println!(
+        "[{arch}] {} ca đúng, {} ca sai ({:.1}s, hạt giống {seed})",
+        report.passed,
+        report.failed,
+        started.elapsed().as_secs_f64()
+    );
+    if report.failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u64) {
     let sentences = [
         "Tieengs Vieejt ddepj quas",
         "Hoaf binhf, thuyr thur, khoer khoawns",
@@ -3812,13 +3967,13 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "won't is_valid muons Hues hoxcj VIeetj THanh, NGuyeenx",
     ];
     for s in sentences {
-        run_case(&mut host, &mut report, "câu", &keys_of(s));
+        run_case(host, report, "câu", &keys_of(s));
     }
 
     let mut with_back = keys_of("Vieejt");
     with_back.extend([Key::Back, Key::Back]);
     with_back.extend(keys_of("eejt nam"));
-    run_case(&mut host, &mut report, "xoá giữa từ", &with_back);
+    run_case(host, report, "xoá giữa từ", &with_back);
 
     let typed = |text: &str| -> Vec<Key> {
         let back = |c| if c == '⌫' { Key::Back } else { Key::Char(c) };
@@ -3842,6 +3997,11 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         ("nguoif ⌫⌫i", "người"),
         ("yes ⌫⌫u", "yeu"),
         ("moot ⌫j nam", "một nam"),
+        // Lỡ dấu cách giữa từ: "tron" đã thành "trong", "naw" đã trả về phím.
+        ("anh tron ⌫g nha", "anh trong nha"),
+        ("naw ⌫m nay", "năm nay"),
+        // Từ thứ ba cho biết từ thứ nhất không sai: "đặc biệt" về lại "đặt biệt | danh".
+        ("cho ddawtj bieetj danh ", "cho đặt biệt danh "),
         ("xin data keep ⌫⌫t", "xin data keet"),
         // Trong câu Anh, xoá đi gõ lại đúng từ đó thì ra chữ Việt.
         ("we go with been ", "we go with been "),
@@ -3884,7 +4044,7 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
             host.reset();
             for (i, part) in text.split('✂').enumerate() {
                 if i > 0 {
-                    terminate_composition(&host);
+                    terminate_composition(host);
                 }
                 for k in typed(part) {
                     host.press(k);
@@ -3905,12 +4065,12 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     toggle.extend(keys_of("Vieejt "));
     toggle.push(Key::Toggle);
     toggle.extend(keys_of("Vieejt"));
-    run_case(&mut host, &mut report, "Ctrl+Shift", &toggle);
+    run_case(host, report, "Ctrl+Shift", &toggle);
 
     let mut toggle_mid = keys_of("Vieej");
     toggle_mid.push(Key::Toggle);
     toggle_mid.extend(keys_of("t"));
-    run_case(&mut host, &mut report, "Ctrl+Shift giữa từ", &toggle_mid);
+    run_case(host, report, "Ctrl+Shift giữa từ", &toggle_mid);
 
     for (name, text, want) in [
         ("sửa ngay", "em suy nghir cuxa", "em suy nghĩ của"),
@@ -3932,13 +4092,13 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         .chain([Key::Back])
         .chain(keys_of("ngowi "))
         .collect();
-    run_case(&mut host, &mut report, "lỡ phím rồi xoá", &slip);
+    run_case(host, report, "lỡ phím rồi xoá", &slip);
     let cut: Vec<Key> = keys_of("cungr va")
         .into_iter()
         .chain([Key::Cut])
         .chain(keys_of("ayj "))
         .collect();
-    run_case(&mut host, &mut report, "chữ sai rồi bị chốt ngang", &cut);
+    run_case(host, report, "chữ sai rồi bị chốt ngang", &cut);
     // Xoá chữ vừa được sửa rồi gõ lại y như cũ: người dùng muốn thế.
     host.reset();
     let mut insist = keys_of("hieeux ");
@@ -3949,13 +4109,13 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     }
     report.check("gõ lại thì để yên", &insist, "hiễu ", &host.text(0));
 
-    run_focus_case(&mut host, &mut report, &keys_of("ddaa"), &[Key::Back]);
-    run_focus_case(&mut host, &mut report, &keys_of("Vieej"), &keys_of("as"));
-    run_focus_case(&mut host, &mut report, &keys_of("thuowr"), &keys_of("nhaf"));
+    run_focus_case(host, report, &keys_of("ddaa"), &[Key::Back]);
+    run_focus_case(host, report, &keys_of("Vieej"), &keys_of("as"));
+    run_focus_case(host, report, &keys_of("thuowr"), &keys_of("nhaf"));
 
     run_selection_case(
-        &mut host,
-        &mut report,
+        host,
+        report,
         "con trỏ về đầu",
         "Vieej",
         (0, 0),
@@ -3963,8 +4123,8 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "áViệ",
     );
     run_selection_case(
-        &mut host,
-        &mut report,
+        host,
+        report,
         "con trỏ giữa câu",
         "an Vieej",
         (2, 2),
@@ -3972,27 +4132,19 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         "aná Việ",
     );
     run_selection_case(
-        &mut host,
-        &mut report,
+        host,
+        report,
         "bôi đen rồi gõ đè",
         "xin chaof",
         (0, 3),
         "Tooi",
         "Tôi chào",
     );
-    run_selection_case(
-        &mut host,
-        &mut report,
-        "bôi đen hết",
-        "abc dde",
-        (0, 6),
-        "ddaa",
-        "đâ",
-    );
+    run_selection_case(host, report, "bôi đen hết", "abc dde", (0, 6), "ddaa", "đâ");
 
     run_selection_case(
-        &mut host,
-        &mut report,
+        host,
+        report,
         "bấm về đầu từ rồi dấu cách",
         "Vieej",
         (0, 0),
@@ -4011,8 +4163,8 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
             ("xin chaof", (0, 3), " a", " a chào"),
         ] {
             run_selection_case(
-                &mut host,
-                &mut report,
+                host,
+                report,
                 "bấm chỗ khác rồi dấu cách",
                 first,
                 sel,
@@ -4025,7 +4177,7 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
         for k in keys_of("an Vieej") {
             host.press(k);
         }
-        select(&host, 0, 0);
+        select(host, 0, 0);
         host.press(Key::Toggle);
         host.press(Key::Char('x'));
         report.check("bấm chỗ khác rồi Ctrl+Shift", &[], "xan Việ", &host.text(0));
@@ -4033,51 +4185,34 @@ fn run_all(random_cases: usize, seed: u64) -> ExitCode {
     host.trust_test.set(false);
     host.app_moves.set(false);
 
-    run_lifetime_cases(&mut report);
-    run_indicator_case(&mut host, &mut report);
-    run_language_switch_case(&mut host, &mut report);
-    run_menu_case(&mut host, &mut report);
-    run_trust_test_case(&mut host, &mut report);
-    run_app_memory_case(&mut host, &mut report);
-    run_toggle_key_case(&mut host, &mut report);
-    rescue::run(&mut host, &mut report);
-    rescue::run_bubble(&mut host, &mut report);
-    run_password_case(&mut host, &mut report);
-    run_read_only_case(&mut host, &mut report);
-    run_packet_case(&mut host, &mut report);
-    run_bracket_case(&mut host, &mut report);
-    run_busy_case(&mut host, &mut report);
-    run_long_word_case(&mut host, &mut report);
-    run_macro_case(&mut host, &mut report);
+    run_lifetime_cases(report);
+    run_indicator_case(host, report);
+    run_language_switch_case(host, report);
+    run_menu_case(host, report);
+    run_trust_test_case(host, report);
+    run_app_memory_case(host, report);
+    run_toggle_key_case(host, report);
+    rescue::run(host, report);
+    rescue::run_bubble(host, report);
+    run_password_case(host, report);
+    run_address_case(host, report);
+    run_read_only_case(host, report);
+    run_packet_case(host, report);
+    run_bracket_case(host, report);
+    run_busy_case(host, report);
+    run_long_word_case(host, report);
+    run_macro_case(host, report);
+    charsets::run(host, report, random_cases / 4, seed);
+    capitals::run(host, report, random_cases, seed);
 
     let mut rng = Rng(seed | 1);
     for esc in [false, true] {
         let _ = phimmoc_config::save(phimmoc_config::esc_setting(esc));
         host.reset();
-        reload_settings(&mut host, &mut report);
+        reload_settings(host, report);
         for _ in 0..random_cases.div_ceil(2) {
             let keys = random_keys(&mut rng, esc);
-            run_case(&mut host, &mut report, "ngẫu nhiên", &keys);
+            run_case(host, report, "ngẫu nhiên", &keys);
         }
-    }
-    // Bộ gõ chặn được mọi panic, nên gõ ra đúng chưa chắc là không có lỗi bên trong.
-    let faults = phimmoc_config::faults().join("; ");
-    report.check("lỗi nội bộ", &[], "", &faults);
-
-    let arch = if cfg!(target_pointer_width = "64") {
-        "x64"
-    } else {
-        "x86"
-    };
-    println!(
-        "[{arch}] {} ca đúng, {} ca sai ({:.1}s, hạt giống {seed})",
-        report.passed,
-        report.failed,
-        started.elapsed().as_secs_f64()
-    );
-    if report.failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
     }
 }

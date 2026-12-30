@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
+use phimmoc_engine::{Charset, convert_charset};
 use phimmoc_tsf::{CLSID_PHIMMOC, LANGID_VIETNAMESE, PROFILE_PHIMMOC};
 use windows::Win32::Foundation::{E_ACCESSDENIED, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -30,7 +31,7 @@ use windows::core::{Result, w};
 
 use crate::layout::{Form, Item, Kind, Page, row};
 use crate::window::{View, common_proc};
-use crate::{ID_CLOSE, focus, item, send, set_text, text_of, warn};
+use crate::{ID_CLOSE, app_of, focus, item, send, set_text, text_of, warn};
 
 const ID_SEND: i32 = IDOK.0;
 const ID_LINE: i32 = 300;
@@ -344,7 +345,9 @@ fn wait_until_read(target: HWND, keys: usize) {
 /// Gửi từng đoạn: game chỉ nhận được vài phím mỗi khung hình. Người dùng chuyển sang cửa sổ khác
 /// thì dừng, không gõ nhầm chỗ. Trả về phần chưa gửi, kèm mấy đoạn cuối: phím mà ứng dụng chưa kịp
 /// đọc lúc mất tiền cảnh thì Windows bỏ đi, nên thà trùng vài chữ còn hơn mất.
-fn deliver(text: &str, target: HWND) -> String {
+///
+/// `charset`: bảng mã của chữ trong ứng dụng kia (xem [`phimmoc_config::Output`]).
+fn deliver(text: &str, target: HWND, charset: Charset) -> String {
     let chars: Vec<char> = text.chars().collect();
     let left = |done: usize| {
         let from = done.saturating_sub(KEPT) * PART;
@@ -355,7 +358,11 @@ fn deliver(text: &str, target: HWND) -> String {
         if away() {
             return left(i);
         }
-        let keys = inputs(&String::from_iter(part));
+        let mut part = String::from_iter(part);
+        if charset != Charset::Unicode {
+            part = convert_charset(&part, Charset::Unicode, charset);
+        }
+        let keys = inputs(&part);
         unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
         std::thread::sleep(Duration::from_millis(15));
         wait_until_read(target, keys.len());
@@ -420,7 +427,8 @@ fn submit(window: HWND) {
         let _ = unsafe { ShowWindow(window, SW_HIDE) };
         // Cho ứng dụng một nhịp để ô nhập của nó nhận lại tiêu điểm.
         std::thread::sleep(Duration::from_millis(80));
-        let left = deliver(&text, target);
+        let charset = app_of(target).map(|app| phimmoc_config::output_of(&app).charset());
+        let left = deliver(&text, target, charset.unwrap_or(Charset::Unicode));
         if left.is_empty() {
             let _ = unsafe { DestroyWindow(window) };
             return;

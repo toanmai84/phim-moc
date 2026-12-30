@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use phimmoc_engine::{
-    Charset, InputMethod, Macros, Options, Rescuer, ToneStyle, convert, convert_charset,
+    Charset, Extent, InputMethod, Macros, Options, Rescuer, ToneStyle, convert, convert_charset,
     detect_charset,
 };
 use proptest::prelude::*;
@@ -218,7 +218,7 @@ fn correct_sentences_are_left_alone() {
             if line.is_ascii() || !line.chars().any(char::is_lowercase) {
                 continue;
             }
-            let fixed = Rescuer::default().rescue(&keys, false, &o).map(|r| {
+            let fixed = Rescuer::default().rescue(&keys, Extent::Line, &o).map(|r| {
                 let kept = keys.chars().count() - r.delete;
                 keys.chars().take(kept).chain(r.insert.chars()).collect()
             });

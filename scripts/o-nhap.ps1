@@ -1,9 +1,9 @@
 ﻿# Gõ thật vào các loại ô nhập mà người dùng bộ gõ khác hay báo lỗi: Excel, PowerPoint, ô WinForms
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
-# -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
+# -VietHoa: thử tự viết hoa đầu câu ở WPF và trình duyệt, thay cho các ca thường. -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai)
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai, [switch]$VietHoa)
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -51,6 +51,12 @@ $plain = @(
     # ⇆ là Ctrl+Shift hai lần liền: chữa câu gõ lúc quên bật V, rồi gõ tiếp.
     @('⇄hoom nay ddi hocj⇆, ddepj', 'hôm nay đi học, đẹp')
 )
+# Như trên, khi bật tự viết hoa đầu câu.
+$capital = @(
+    @('xin chaof. hoom nay', 'Xin chào. Hôm nay'), @('cuxa em. suy nghir ', 'Của em. Suy nghĩ '), @('⇄one. two⇄ ba? boons', 'One. Two ba? Bốn'),
+    @('a⌫nh. em', 'anh. Em'), @('⇄a⌫ dog. it⇄', 'a dog. It'), @('TP. hues, v.v. nhes', 'TP. huế, v.v. nhé')
+)
+if ($VietHoa) { $plain = $capital }
 
 # Cửa sổ .NET: chạy trong tiến trình riêng, ghi chữ của ô đang có con trỏ ra file.
 $hostScript = @'
@@ -181,13 +187,13 @@ function Test-Office([string]$name, [string]$progId, [string]$proc, [scriptblock
 $page = @'
 <!doctype html><meta charset="utf-8"><title>PhimMocO</title><style>input,div,canvas{display:block;width:80vw;min-height:30px;border:1px solid;margin:3px}</style>
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
-<input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
+<input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc"><input id=thu aria-label="thu" inputmode=email>
 <input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy"><input id=muon aria-label="muon"><input id=tre aria-label="tre"><input id=nhan aria-label="nhan"><input id=do aria-label="do">
 <div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><textarea id=cham></textarea><div id=lag contenteditable></div><canvas id=ec tabindex=0 height=30></canvas><input id=thua aria-label="thua"><input id=nghi aria-label="nghi"><input id=chude aria-label="chude"><input id=lech aria-label="lech"><input id=lien aria-label="lien"><input id=nang aria-label="nang"><input id=dungtay aria-label="dungtay"><textarea id=quen aria-label="quen"></textarea><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
 const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[],hien=[],luc=0;
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-let line='';const toi=[],tags=[],typed=i=>$(i).value.slice(0,$(i).selectionStart);const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,toi:toi.length+' phím, mở từ '+Math.round(performance.now())+' ms, phím đầu lúc '+Math.round(toi[0]||0)+(document.hasFocus()?'':', trang không có tiền cảnh'),mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,muon:$('muon').value,tre:$('tre').value,nhan:$('nhan').value,thua:$('thua').value,nghi:$('nghi').value,chude:typed('chude'),lech:typed('lech'),lien:$('lien').value,nang:$('nang').value,quen:line,dungtay:tags.concat(typed('dungtay')||[]).join('|'),tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),do:$('do').value,phim:keys.join(''),hien:hien.join(' ')})};
+let line='';const toi=[],tags=[],typed=i=>$(i).value.slice(0,$(i).selectionStart);const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,toi:toi.length+' phím, mở từ '+Math.round(performance.now())+' ms, phím đầu lúc '+Math.round(toi[0]||0)+(document.hasFocus()?'':', trang không có tiền cảnh'),mail:$('mail').value,thu:$('thu').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,muon:$('muon').value,tre:$('tre').value,nhan:$('nhan').value,thua:$('thua').value,nghi:$('nghi').value,chude:typed('chude'),lech:typed('lech'),lien:$('lien').value,nang:$('nang').value,quen:line,dungtay:tags.concat(typed('dungtay')||[]).join('|'),tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),do:$('do').value,phim:keys.join(''),hien:hien.join(' ')})};
 // Chỉ báo kết quả từ lúc đã vẽ khung hình đầu: phím tới trước đó thì trình duyệt bỏ đi, bàn phím nào cũng vậy.
 requestAnimationFrame(()=>requestAnimationFrame(()=>setInterval(show,50)));
 const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
@@ -244,8 +250,27 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
     $lbl = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'phimmoc-kq'
     $edit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Edit)
     $slowText = 'tieengs vieejt ddepj quas, nguwowif vieejt gox raats nhanh '
-    foreach ($t in @(
-        @('mail', 'vieejtnam@a.vn⇥', 'focus', 'pw'), @('mail', 'vieejt⇥', 'mail', 'việt'),
+    $capital = @(
+        @('ce', 'xin chaof. hoom nay ddi hocj', 'ce', 'Xin chào. Hôm nay đi học'), @('ce', 'xin chaof⏎tooi laf', 'ce', "Xin chào`nTôi là"), @('ce', '⇄one. two is⏎three⇄', 'ce', "One. Two is`nThree"),
+        @('ce', 'a⌫nh, em. ddi', 'ce', 'anh, em. Đi'), @('ce', '⇄a⌫ dog. it is⇄', 'ce', 'a dog. It is'), @('ce', 'cuxa em. suwr lys ', 'ce', 'Của em. Xử lý '), @('ce', 'this option is new. this is ', 'ce', 'This option is new. This is '),
+        @('text', 'ddi. ddaau ', 'text', 'Đi. Đâu abc'), @('ec', 'xin chaof. hoom nay', 'ec', 'Xin chào. Hôm nay'), @('ec', '⇄one. two is⇄', 'ec', 'One. Two is'),
+        @('chat', 'xin chaof⏎vieejt. nam⏎ok⏎', 'chat', 'Xin chào|Việt. Nam|Ok'), @('chat', '⇄hello. this is⏎ok⏎⇄', 'chat', 'Hello. This is|Ok'), @('ta', 'xin chaof⏎vieejt. nam⏎⇄ok. yes⏎⇄', 'ta', 'Xin chào|Việt. Nam|Ok. Yes'),
+        @('moi', 'xin chaof⏎vieejt. nam⏎⇄ok. yes⏎⇄', 'moi', 'Xin chào|Việt. Nam|Ok. Yes'), @('cham', 'xin chaof⏎vieejt. nam⏎⇄ok. yes⏎⇄', 'cham', 'Xin chào|Việt. Nam|Ok. Yes', 'Xin chào|việt. Nam|Ok. Yes'),
+        @('muon', 'tieengs vieejt. nam nhes', 'muon', 'Tiếng việt. Nam nhé'), @('muon', '⇄this is. music of ⇄', 'muon', 'This is. Music of '), @('muon', 'a⌫nh. ddi', 'muon', 'anh. Đi'),
+        @('tre', 'tieengs vieejt. nam nhes', 'tre', 'Tiếng việt. Nam nhé'), @('nghi', 'tieengs… vieejt. nam', 'nghi', 'Tiếng việt. Nam'),
+        # Trang chậm hơn tay gõ thì có chữ không kịp viết hoa, nhưng không được viết hoa nhầm chỗ.
+        @('lag', 'xin chaof. ddi hocj⏎', 'lag', 'Xin chào. Đi học', 'Xin chào. đi học'), @('lag', '⇄this works. yes it is⏎⇄', 'lag', 'This works. Yes it is', 'This works. yes it is'), @('nang', '⇄this is. music of ⇄', 'nang', 'This is. Music of '),
+        # Ⓚ: trang khựng ngay trước phím đầu, các phím dồn lại một lượt.
+        @('ta', 'Ⓚxin chaof. nam⏎', 'ta', 'Xin chào. Nam'), @('ta', '⇄Ⓚthis is. music⏎⇄', 'ta', 'This is. Music'),
+        # Ô luôn trông trống (cửa sổ lệnh trong trang): chỉ từ đầu tiên có thể thành chữ hoa.
+        @('quen', 'vieejt nam ddi hocj⏎', 'quen', 'Việt nam đi học$ ', 'việt nam đi học$ '), @('quen', '⇄git add. now⏎⇄', 'quen', 'Git add. now$ ', 'git add. now$ '),
+        @('mail', 'vieejt⇥', 'mail', 'vieejt'), @('mail', '⇄an.ba⇥⇄', 'mail', 'an.ba'), @('thu', 'an@a.vn', 'thu', 'an@a.vn'), @('pw', 'vieejt', 'pw', 'vieejt'), @('pw', '⇄abc⇄', 'pw', 'abc'),
+        @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('diachi', 'gox tieengs', '', 'gõ tiếng'), @('diachi', '⇄abc. now⇄', '', 'abc. now')
+    )
+    $usual = @(
+        # Ô `autocomplete=username` thì không thử: Edge và Chrome báo nó là ô thường, bộ gõ không phân biệt được.
+        @('mail', 'vieejtnam@a.vn⇥', 'focus', 'pw'), @('mail', 'vieejt⇥', 'mail', 'vieejt'), @('mail', 'suy nghir ⇥', 'mail', 'suy nghir'),
+        @('thu', 'vieejt.nam@a.vn', 'thu', 'vieejt.nam@a.vn'),
         @('pw', 'vieejt', 'pw', 'vieejt'),
         @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
@@ -295,7 +320,8 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('ce', 'ddi⑨ddi⑨ddi', 'ce', 'điddiđi'), @('ce', 'ddi⑩ddi⑩ddi', 'ce', 'điddiđi'), @('ce', 'ddi⌘ddi⌘ddi', 'ce', 'điddiđi'), @('ce', 'ddi ◎ddi ◉ddi ', 'ce', 'đi đi đi '), @('ce', 'ddi ◍ddi ◍ddi ', 'ce', 'đi đi đi '), @('ce', 'ddi⎈ddi⎈ddi', 'ce', 'điddiđi'), @('text', 'ddi⇧ddi⇧Ddi LAF ', 'text', 'điddiĐi LÀ abc'),
         @('ce', 'em suy nghir cungx vaayj, suwax chuwax xong', 'ce', 'em suy nghĩ cũng vậy, sửa chữa xong'), @('text', 'suwr lys cuxa em ', 'text', 'xử lý của em abc'),
         @('diachi', 'Vieejt Nam', '', 'Việt Nam'), @('diachi', 'gox tieengs', '', 'gõ tiếng')
-    )) {
+    )
+    foreach ($t in $(if ($VietHoa) { $capital } else { $usual })) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
         if ($Keys -and $t[1] -notmatch $Keys) { continue }
         Set-Toggle $t[1]
@@ -430,6 +456,8 @@ $config = 'HKCU:\Software\PhimMoc\Config'; $modes = 'HKCU:\Software\PhimMoc\Mode
 if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
 $oldMethod = (Get-ItemProperty $config).InputMethod
 $oldToggle = (Get-ItemProperty $config).ToggleKey
+$oldCapital = (Get-ItemProperty $config).Capitalize
+Set-ItemProperty $config -Name Capitalize -Value ([int][bool]$VietHoa) -Type DWord
 $oldModes = @{}
 foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
     $v = (Get-ItemProperty $modes -Name $e -ErrorAction SilentlyContinue).$e
@@ -509,6 +537,7 @@ finally {
     & "$PSScriptRoot\dll-thu.ps1" -Off
     if ($lang -and $lang -ne '042a') { [void](Set-Language $lang) }
     if ($null -eq $oldToggle) { Remove-ItemProperty $config -Name ToggleKey -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name ToggleKey -Value $oldToggle -Type DWord }
+    if ($null -eq $oldCapital) { Remove-ItemProperty $config -Name Capitalize -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name Capitalize -Value $oldCapital -Type DWord }
     if ($null -eq $oldMethod) { Remove-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name InputMethod -Value $oldMethod -Type DWord }
     foreach ($e in $oldModes.Keys) { Set-ItemProperty $modes -Name $e -Value $oldModes[$e] -Type DWord }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue

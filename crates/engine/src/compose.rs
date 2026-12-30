@@ -259,11 +259,18 @@ fn is_known(word: &Word) -> bool {
     real::is_real(word) || shorter().is_some_and(|w| real::is_real(&w))
 }
 
-/// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee"): gõ thêm là thành "một", "tiên".
+/// Từ được trả lại nguyên phím chỉ vì gõ thiếu ("moot", "tiee", "naw", "duwo"): gõ thêm là thành "một",
+/// "tiên", "năm", "dương".
 pub(crate) fn lacks_more(keys: &[char], options: &Options) -> bool {
     options.spell_check
-        && compose(keys, options)
-            .is_ok_and(|w| syllable::lacks_tone(&w) || syllable::lacks_final(&w))
+        && compose(keys, options).is_ok_and(|w| {
+            syllable::lacks_tone(&w) || syllable::lacks_final(&w) || syllable::is_half_open(&w)
+        })
+}
+
+/// Các phím này ra một từ tiếng Việt có thật.
+pub(crate) fn makes_real_word(keys: &[char], options: &Options) -> bool {
+    compose(keys, options).is_ok_and(|w| syllable::is_valid(&w) && real::is_real(&w))
 }
 
 /// `Err`: từ hiện nguyên chuỗi đó (đã huỷ dấu, hoặc không phải âm tiết tiếng Việt).
@@ -429,6 +436,10 @@ fn is_code(keys: &[char], options: &Options) -> bool {
     if first == second || !digits.iter().all(char::is_ascii_digit) {
         return false;
     }
+    // "Xe i10": gõ dấu cho chữ "i" đứng một mình rồi lại bỏ dấu thì không ai làm.
+    if matches!((letters, digits), (['i'], ['1'..='3', '0'])) {
+        return true;
+    }
     if let [letter] = letters {
         return letter.is_ascii_uppercase() && is_vowel_key(*letter);
     }
@@ -465,6 +476,11 @@ pub(crate) fn is_label(keys: &[char], options: &Options) -> bool {
             keys,
             ['C' | 'N' | 'S', 'O', '2'] | ['E' | 'I' | 'O' | 'U', '1'..='5'] | ['A', '2' | '5']
         )
+}
+
+/// "i3", "i5" sau "core", "chip"…: tên bộ xử lý, dù viết hoa hay viết thường.
+pub(crate) fn is_processor(keys: &[char], options: &Options) -> bool {
+    options.input_method == InputMethod::Vni && matches!(keys, ['I' | 'i', '3' | '5'])
 }
 
 /// Số tiền kiểu VNI: "000d9" → 000đ (chữ số ở VNI cũng thuộc từ). Gõ thêm "9" thì huỷ.

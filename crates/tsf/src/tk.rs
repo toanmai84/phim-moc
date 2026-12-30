@@ -12,6 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, SendMessageW, WM_CHAR, WM_UNICHAR};
 
+use crate::coding;
+
 /// Cửa sổ đang nhận phím, nếu là của Tk ("TkChild", "TkTopLevel").
 pub(crate) fn focused() -> Option<HWND> {
     let window = unsafe { GetFocus() };
@@ -24,7 +26,7 @@ pub(crate) fn focused() -> Option<HWND> {
 /// Gõ `text` vào cửa sổ Tk. Tk xếp từng chữ vào hàng đợi của nó rồi trả lời ngay.
 pub(crate) fn type_out(window: HWND, text: &str) {
     without_commands(|| {
-        for unit in text.encode_utf16() {
+        for unit in coding::wide(text) {
             // Chữ có dấu trong bảng Latin-1 ("ã", "ý") mà tới bằng WM_CHAR thì Tk giải mã theo bảng
             // mã Windows của bàn phím tiếng Việt, ra chữ khác.
             let message = if (0x80..=0xff).contains(&unit) {

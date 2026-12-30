@@ -5,12 +5,15 @@
 
 use std::ffi::c_void;
 
+use phimmoc_engine::Extent;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ES_READONLY, GWL_STYLE, GetWindowLongW, IsWindowUnicode, SendMessageW, WM_GETTEXTLENGTH,
+    ES_MULTILINE, ES_READONLY, GWL_STYLE, GetWindowLongW, IsWindowUnicode, SendMessageW, WM_CHAR,
+    WM_GETTEXTLENGTH,
 };
 
+use crate::coding;
 use crate::rescue::{is_break, tail};
 use crate::service::{Shared, focused_class};
 
@@ -30,7 +33,7 @@ pub(crate) fn rescue(state: &Shared) -> Option<bool> {
         return None;
     }
     let field = Field::of(window, &focused_class())?;
-    let rescue = state.borrow_mut().rescue(&field.text, field.cut)?;
+    let rescue = state.borrow_mut().rescue(&field.text, field.extent)?;
     field.replace(tail(&field.text, rescue.delete), &rescue.insert);
     state.borrow_mut().rescued(&rescue);
     Some(rescue.vietnamese)
@@ -52,6 +55,36 @@ pub(crate) fn take_back(text: &str) -> bool {
     whole
 }
 
+/// Chữ từ đầu dòng tới con trỏ, trong ô nhập nhiều dòng. Ô một dòng thường là để nhập tên, đường dẫn: `None`.
+pub(crate) fn before_caret() -> Option<String> {
+    let field = lines()?;
+    (field.extent == Extent::Line).then_some(field.text)
+}
+
+/// Gõ `c` vào ô nhập nhiều dòng, y như người dùng vừa gõ nó.
+pub(crate) fn type_char(c: char) -> bool {
+    let Some(field) = lines() else {
+        return false;
+    };
+    let once = LPARAM(1);
+    unsafe { SendMessageW(field.window, WM_CHAR, Some(WPARAM(c as usize)), Some(once)) };
+    true
+}
+
+/// Thay `old` ngay trước con trỏ bằng `new`, trong ô nhập nhiều dòng.
+pub(crate) fn replace_last(old: &str, new: &str) -> bool {
+    let field = lines().filter(|f| f.text.ends_with(old) && !matches!(f.extent, Extent::Selection));
+    field.inspect(|f| f.replace(old, new)).is_some()
+}
+
+/// Ô nhập nhiều dòng đang nhận phím.
+fn lines() -> Option<Field> {
+    let window = unsafe { GetFocus() };
+    let many = unsafe { GetWindowLongW(window, GWL_STYLE) } & ES_MULTILINE != 0;
+    let field = Field::of(window, &focused_class()).filter(|_| many)?;
+    matches!(field.kind, Kind::Edit).then_some(field)
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Edit,
@@ -63,8 +96,7 @@ struct Field {
     window: HWND,
     kind: Kind,
     text: String,
-    /// Chữ bị cắt ngang ở đầu.
-    cut: bool,
+    extent: Extent,
     end: usize,
 }
 
@@ -100,20 +132,15 @@ impl Field {
         let from = &raw mut start as usize;
         send(window, EM_GETSEL, from, (&raw mut end).cast());
         let (start, end) = (start as usize, end as usize);
-        let (mut text, mut cut) = edit_line(window, end);
+        let (mut text, cut) = edit_line(window, end);
+        let mut extent = if cut { Extent::Cut } else { Extent::Line };
         if start != end {
             // Vùng bôi đen phải nằm gọn trong phần vừa đọc của một dòng.
             let skipped = text.len().checked_sub(end - start)?;
             text = text.split_off(skipped);
-            cut = false;
+            extent = Extent::Selection;
         }
-        Self::new(
-            window,
-            Kind::Edit,
-            String::from_utf16_lossy(&text),
-            cut,
-            end,
-        )
+        Self::new(window, Kind::Edit, coding::read(&text), extent, end)
     }
 
     fn scintilla(window: HWND) -> Option<Self> {
@@ -158,15 +185,20 @@ impl Field {
         // Bỏ cả chữ đầu tiên nếu nó bị cắt giữa chừng.
         let whole = bytes.iter().position(|b| b & 0xC0 != 0x80).unwrap_or(0);
         let text = String::from_utf8(bytes.split_off(whole)).ok()?;
-        Self::new(window, Kind::Scintilla, text, from > start, end)
+        let extent = match (selected != end, from > start) {
+            (true, _) => Extent::Selection,
+            (_, true) => Extent::Cut,
+            _ => Extent::Line,
+        };
+        Self::new(window, Kind::Scintilla, text, extent, end)
     }
 
-    fn new(window: HWND, kind: Kind, text: String, cut: bool, end: usize) -> Option<Self> {
+    fn new(window: HWND, kind: Kind, text: String, extent: Extent, end: usize) -> Option<Self> {
         (!text.contains(is_break)).then_some(Self {
             window,
             kind,
             text,
-            cut,
+            extent,
             end,
         })
     }
@@ -178,15 +210,17 @@ impl Field {
             Kind::Edit => {
                 const EM_SETSEL: u32 = 0xB1;
                 const EM_REPLACESEL: u32 = 0xC2;
-                let start = self.end.saturating_sub(old.encode_utf16().count());
-                let new: Vec<u16> = new.encode_utf16().chain([0]).collect();
+                let start = self.end.saturating_sub(coding::units(old));
+                let mut new = coding::wide(new);
+                new.push(0);
                 send(window, EM_SETSEL, start, self.end as *const c_void);
                 send(window, EM_REPLACESEL, 1, new.as_ptr().cast());
             }
             Kind::Scintilla => {
                 const SCI_REPLACETARGET: u32 = 2194;
                 const SCI_SETEMPTYSELECTION: u32 = 2556;
-                let start = self.end.saturating_sub(old.len());
+                let new = coding::encode(new);
+                let start = self.end.saturating_sub(coding::encode(old).len());
                 ask(window, SCI_SETTARGETSTART, start);
                 ask(window, SCI_SETTARGETEND, self.end);
                 send(window, SCI_REPLACETARGET, new.len(), new.as_ptr().cast());
@@ -281,20 +315,20 @@ mod tests {
         }
     }
 
-    fn read(edit: &Edit) -> Option<(String, bool)> {
-        Field::of(edit.0, "WindowsForms10.EDIT.app.0").map(|f| (f.text, f.cut))
+    fn read(edit: &Edit) -> Option<(String, Extent)> {
+        Field::of(edit.0, "WindowsForms10.EDIT.app.0").map(|f| (f.text, f.extent))
     }
 
     #[test]
     fn a_line_is_read_up_to_the_caret_and_replaced() {
         let edit = Edit::new("một\r\nxin chaof em", ES_MULTILINE, 900, 14, 14);
-        assert_eq!(read(&edit), Some(("xin chaof".into(), false)));
+        assert_eq!(read(&edit), Some(("xin chaof".into(), Extent::Line)));
         if let Some(field) = Field::of(edit.0, "Edit") {
             field.replace("chaof", "chào");
         }
         assert_eq!(edit.text(), "một\r\nxin chào em");
         // Con trỏ đứng ngay sau chữ vừa thay.
-        assert_eq!(read(&edit), Some(("xin chào".into(), false)));
+        assert_eq!(read(&edit), Some(("xin chào".into(), Extent::Line)));
         // Hoàn tác được.
         const EM_UNDO: u32 = 0xC7;
         send(edit.0, EM_UNDO, 0, std::ptr::null());
@@ -307,19 +341,20 @@ mod tests {
         let text = format!("dòng trên\r\n{line}");
         let end = text.encode_utf16().count();
         let edit = Edit::new(&text, ES_MULTILINE, 150, end, end);
-        assert_eq!(read(&edit), Some((line, false)));
+        assert_eq!(read(&edit), Some((line, Extent::Line)));
         // Dài quá thì chỉ đọc phần cuối.
         let line = "chữ dài ".repeat(400);
         let end = line.encode_utf16().count();
         let edit = Edit::new(&line, ES_MULTILINE, 150, end, end);
-        let (text, cut) = read(&edit).unwrap_or_default();
-        assert!(cut && line.ends_with(&text) && text.encode_utf16().count() >= READ);
+        let (text, extent) = read(&edit).unwrap_or((String::new(), Extent::Line));
+        assert_eq!(extent, Extent::Cut);
+        assert!(line.ends_with(&text) && text.encode_utf16().count() >= READ);
     }
 
     #[test]
     fn a_selection_within_one_line_is_read_alone() {
         let edit = Edit::new("một\r\nhai ba", ES_MULTILINE, 900, 5, 8);
-        assert_eq!(read(&edit), Some(("hai".into(), false)));
+        assert_eq!(read(&edit), Some(("hai".into(), Extent::Selection)));
         let edit = Edit::new("một\r\nhai ba", ES_MULTILINE, 900, 1, 8);
         assert_eq!(read(&edit), None);
     }
@@ -331,6 +366,6 @@ mod tests {
         }
         let edit = Edit::new("chaof", 0, 900, 5, 5);
         assert!(Field::of(edit.0, "Button").is_none());
-        assert_eq!(read(&edit), Some(("chaof".into(), false)));
+        assert_eq!(read(&edit), Some(("chaof".into(), Extent::Line)));
     }
 }

@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GWL_EXSTYLE, GetWindowLongW, IsWindowVisible, WS_EX_LAYERED,
 };
 
-fn mode(host: &Host) -> &'static str {
+pub(crate) fn mode(host: &Host) -> &'static str {
     let text = indicator(host).and_then(|button| unsafe { button.GetText() });
     match text.map(|text| String::from_utf16_lossy(&text)).as_deref() {
         Ok("E") => "E",
@@ -20,7 +20,7 @@ fn mode(host: &Host) -> &'static str {
 }
 
 /// Đặt chữ có sẵn vào ô (như chữ gõ từ trước), con trỏ hoặc vùng bôi đen ở `at`.
-fn fill(host: &mut Host, text: &str, at: Option<(usize, usize)>) {
+pub(crate) fn fill(host: &mut Host, text: &str, at: Option<(usize, usize)>) {
     host.reset();
     // `reset` có thể vừa đổi V/E: một phím khác ở giữa để lần đó không tính vào hai lần liền.
     const VK_F13: u16 = 0x7C;
@@ -35,7 +35,7 @@ fn fill(host: &mut Host, text: &str, at: Option<(usize, usize)>) {
     pump();
 }
 
-fn twice(host: &mut Host) {
+pub(crate) fn twice(host: &mut Host) {
     host.press(Key::Toggle);
     host.press(Key::Toggle);
 }
@@ -83,6 +83,13 @@ pub(crate) fn run(host: &mut Host, report: &mut Report) {
         ("", None, "", "V"),
         // Chỉ dòng đang gõ.
         ("ddi\r\nxin chaof", None, "ddi\r\nxin chào", "V"),
+        // Câu Anh sai đứng sau câu Việt đúng: câu Việt để yên.
+        (
+            "Hôm nay anh đi học. Thí í the bét ",
+            None,
+            "Hôm nay anh đi học. This is the best ",
+            "E",
+        ),
         // Con trỏ ở giữa câu: chỉ phần đứng trước.
         ("xin chaof car nhaf", Some((9, 9)), "xin chào car nhaf", "V"),
         // Bôi đen: đúng phần đó.
@@ -116,6 +123,40 @@ pub(crate) fn run(host: &mut Host, report: &mut Report) {
     twice(host);
     let want = format!("{long}hôm nay đi học");
     report.check("chữa cuối đoạn dài", &[], &want, &host.text(0));
+
+    // Ứng dụng đang giữ văn bản, không cho sửa ngay: rảnh thì chữa, trừ khi đã có phím khác.
+    for (text, during, right, after) in [
+        ("xin chaof", "", "xin chào", "V"),
+        ("Thí í the bét ", "", "This is the best ", "E"),
+        ("Anh ở bên em", "", "Anh ở bên em", "V"),
+        ("xin chaof", "x", "xin chaofx", "V"),
+        ("xin chaof", "⇄", "xin chaof", "E"),
+    ] {
+        fill(host, text, None);
+        let ptr: *mut Host = host;
+        // SAFETY: mọi lời gọi ở cùng luồng, lần lượt; `while_busy` chỉ đọc hai trường mà `press` không đụng tới.
+        let held = while_busy(unsafe { &*ptr }, || {
+            twice(unsafe { &mut *ptr });
+            for k in parse_keys(during) {
+                unsafe { (*ptr).press(k) };
+            }
+        });
+        let got = format!("{} {} {}", held.is_ok(), mode(host), host.text(0));
+        let want = format!("true {after} {right}");
+        let name = format!("ứng dụng đang bận: chữa {text:?} rồi {during:?}");
+        report.check(&name, &[], &want, &got);
+        host.english = mode(host) == "E";
+    }
+    // Chữa xong lúc bận thì vẫn trả lại được.
+    fill(host, "xin chaof", None);
+    let ptr: *mut Host = host;
+    // SAFETY: như trên.
+    let held = while_busy(unsafe { &*ptr }, || twice(unsafe { &mut *ptr }));
+    twice(host);
+    let got = format!("{} {} {}", held.is_ok(), mode(host), host.text(0));
+    let want = "true E xin chaof";
+    report.check("chữa lúc bận rồi trả lại", &[], want, &got);
+    host.english = mode(host) == "E";
 
     // Có phím khác ở giữa thì không phải bấm hai lần liền.
     fill(host, "xin chaof ", None);

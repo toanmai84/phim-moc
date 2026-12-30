@@ -4,6 +4,7 @@
 //! - `HKCR\CLSID\{CLSID}`: tên hiển thị; `InprocServer32` = đường dẫn DLL, `ThreadingModel=Apartment`.
 //! - Profile TSF cho tiếng Việt (0x042A) và các category (bàn phím, ứng dụng Store, khay hệ thống).
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE, RPC_E_CHANGED_MODE, WIN32_ERROR};
@@ -40,6 +41,7 @@ fn clsid_key() -> String {
     format!("CLSID\\{{{CLSID_PHIMMOC:?}}}")
 }
 
+/// File để ứng dụng nạp. Trên máy ARM64 đó là DLL chuyển tiếp nằm cạnh file này (`scripts/arm64x.ps1`).
 fn dll_path() -> Result<String> {
     let mut buf = vec![0u16; 32_768];
     let module = HMODULE(DLL_MODULE.load(Ordering::Relaxed));
@@ -47,7 +49,10 @@ fn dll_path() -> Result<String> {
     if len == 0 || len >= buf.len() {
         return Err(Error::from_thread());
     }
-    Ok(String::from_utf16_lossy(&buf[..len]))
+    let own = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    let front = own.with_file_name("phimmoc_tsf.dll");
+    let path = if front.is_file() { front } else { own };
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn check(code: WIN32_ERROR) -> Result<()> {

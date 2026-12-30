@@ -8,14 +8,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::SystemInformation::{
+    GetSystemWindowsDirectoryW, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
+};
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, IsWow64Process2};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{GUID, PCWSTR};
 
 use phimmoc_tsf::DISPLAY_NAME;
 
-use crate::{Result, VERSION, shortcut, task, wide};
+use crate::{Note, Result, VERSION, shortcut, task, wide};
 use phimmoc_config::registry::{delete_tree, get_string, set_dword, set_string};
 
 const DLL: &str = "phimmoc_tsf.dll";
@@ -24,19 +26,59 @@ const SETUP: &str = "phimmoc-setup.exe";
 pub(crate) const SETTINGS: &str = "phimmoc-settings.exe";
 const SETTINGS_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/settings.exe"));
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhimMoc";
-/// (thư mục con, nội dung DLL, thư mục hệ thống có regsvr32 cùng kiến trúc)
-const DLLS: [(&str, &[u8], &str); 2] = [
-    (
-        "x64",
-        include_bytes!(concat!(env!("OUT_DIR"), "/X64.dll")),
-        "System32",
-    ),
-    (
-        "x86",
-        include_bytes!(concat!(env!("OUT_DIR"), "/X86.dll")),
-        "SysWOW64",
-    ),
-];
+const X64_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/X64.dll"));
+
+/// Một thư mục con chứa bộ gõ cho một loại ứng dụng; `DLL` trong đó là file đăng ký với Windows.
+struct Part {
+    dir: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+    /// Thư mục hệ thống có regsvr32 cùng kiến trúc.
+    system: &'static str,
+}
+
+const X64: Part = Part {
+    dir: "x64",
+    files: &[(DLL, X64_BYTES)],
+    system: "System32",
+};
+const X86: Part = Part {
+    dir: "x86",
+    files: &[(DLL, include_bytes!(concat!(env!("OUT_DIR"), "/X86.dll")))],
+    system: "SysWOW64",
+};
+/// Máy ARM64: ứng dụng ARM64 và ứng dụng x64 giả lập dùng chung một chỗ đăng ký, nên file đăng ký là DLL chuyển
+/// tiếp kiểu ARM64X (`scripts/arm64x.ps1`): Windows chọn file thật theo loại ứng dụng đang nạp nó.
+const ARM64: Part = Part {
+    dir: "arm64",
+    files: &[
+        (
+            "phimmoc_arm64.dll",
+            include_bytes!(concat!(env!("OUT_DIR"), "/ARM64.dll")),
+        ),
+        ("phimmoc_x64.dll", X64_BYTES),
+        (DLL, include_bytes!(concat!(env!("OUT_DIR"), "/ARM64X.dll"))),
+    ],
+    system: "System32",
+};
+
+/// Những phần hợp với máy này.
+fn parts() -> [Part; 2] {
+    [if is_arm64() { ARM64 } else { X64 }, X86]
+}
+
+/// Windows của máy là bản ARM64; chính bộ cài thì đang chạy giả lập.
+fn is_arm64() -> bool {
+    let (mut own, mut native) = (IMAGE_FILE_MACHINE(0), IMAGE_FILE_MACHINE(0));
+    let asked = unsafe { IsWow64Process2(GetCurrentProcess(), &mut own, Some(&mut native)) };
+    asked.is_ok() && native == IMAGE_FILE_MACHINE_ARM64
+}
+
+/// Vì sao không cài được bộ cài này lên máy này: build ở máy thiếu công cụ thì không có phần ARM64, mà cài nửa vời
+/// thì ứng dụng ARM64 không gõ được.
+pub(crate) fn unsupported() -> Option<&'static str> {
+    let empty = ARM64.files.iter().any(|(_, bytes)| bytes.is_empty());
+    (is_arm64() && empty).then_some("Bộ cài này không có phần cho máy ARM64.")
+}
 
 pub(crate) fn known_folder(id: &GUID) -> Result<PathBuf> {
     unsafe {
@@ -229,7 +271,7 @@ fn regsvr32(system: &str, dll: &Path, remove: bool) -> Result<()> {
     }
 }
 
-pub(crate) fn install() -> Result<()> {
+pub(crate) fn install() -> Result<Note> {
     // Cài bằng tài khoản quản trị khác thì bàn phím nền của người dùng không nằm ở tài khoản này.
     let prepared = phimmoc_keyboard::prepare().unwrap_or(false);
     let result = install_files();
@@ -239,8 +281,10 @@ pub(crate) fn install() -> Result<()> {
     result
 }
 
-fn install_files() -> Result<()> {
-    if SETTINGS_BYTES.is_empty() || DLLS.iter().any(|(_, bytes, _)| bytes.is_empty()) {
+fn install_files() -> Result<Note> {
+    let parts = parts();
+    let missing = |part: &Part| part.files.iter().any(|(_, bytes)| bytes.is_empty());
+    if SETTINGS_BYTES.is_empty() || parts.iter().any(missing) {
         return Err("Bộ cài này được build thiếu file (dùng scripts\\build-setup.ps1).".into());
     }
     let dir = install_dir()?;
@@ -248,12 +292,12 @@ fn install_files() -> Result<()> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let me_bytes = fs::read(&me).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
-    for (arch, bytes, _) in DLLS {
-        let sub = dir.join(arch);
+    for part in &parts {
+        let sub = dir.join(part.dir);
         fs::create_dir_all(&sub)
             .map_err(|e| format!("Không tạo được thư mục {}: {e}", sub.display()))?;
         sweep(&sub);
-        files.push((sub.join(DLL), bytes));
+        files.extend(part.files.iter().map(|(name, b)| (sub.join(name), *b)));
     }
     sweep(&dir);
     files.push((dir.join(SETTINGS), SETTINGS_BYTES));
@@ -261,13 +305,17 @@ fn install_files() -> Result<()> {
         files.push((setup.clone(), &me_bytes));
     }
     place(&files, &rename_patiently)?;
-    for (arch, _, system) in DLLS {
-        regsvr32(system, &dir.join(arch).join(DLL), false)?;
+    for part in &parts {
+        regsvr32(part.system, &dir.join(part.dir).join(DLL), false)?;
+    }
+    // Bản tới 2.2.1 trên máy ARM64 chỉ có phần x64; chỗ đăng ký của nó vừa trỏ sang phần ARM64.
+    if parts.iter().all(|part| part.dir != X64.dir) {
+        remove_files(&dir, &X64)?;
     }
 
     shortcut::add(&dir.join(SETTINGS))?;
     // Máy tắt Task Scheduler thì vẫn gõ được, chỉ là đăng nhập xong phải tự chọn Phím Mộc.
-    let _ = task::add(&dir);
+    let note = task::add(&dir).err().map(|_| task::NOT_ADDED.into());
     let root = HKEY_LOCAL_MACHINE;
     let quoted = format!("\"{}\"", setup.display());
     set_string(root, UNINSTALL_KEY, "DisplayName", DISPLAY_NAME)?;
@@ -299,40 +347,54 @@ fn install_files() -> Result<()> {
     )?;
     set_dword(root, UNINSTALL_KEY, "NoModify", 1)?;
     set_dword(root, UNINSTALL_KEY, "NoRepair", 1)?;
-    let dlls: usize = DLLS.iter().map(|(_, b, _)| b.len()).sum();
+    let dlls = parts.iter().flat_map(|part| part.files);
+    let dlls: usize = dlls.map(|(_, bytes)| bytes.len()).sum();
     let size = dlls + SETTINGS_BYTES.len() + me_bytes.len();
-    set_dword(root, UNINSTALL_KEY, "EstimatedSize", (size / 1024) as u32)
+    set_dword(root, UNINSTALL_KEY, "EstimatedSize", (size / 1024) as u32)?;
+    Ok(note)
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
+/// Bỏ các file của một phần, và thư mục của nó.
+fn remove_files(dir: &Path, part: &Part) -> Result<()> {
+    let sub = dir.join(part.dir);
+    let mut result = Ok(());
+    for (name, _) in part.files {
+        result = result.and(retire(&sub.join(name)));
+    }
+    sweep(&sub);
+    if fs::remove_dir(&sub).is_err() && sub.exists() {
+        delete_at_reboot(&sub);
+    }
+    result
+}
+
 /// Gỡ từng phần, phần nào lỗi thì vẫn làm tiếp phần sau; báo lỗi đầu tiên.
-pub(crate) fn uninstall() -> Result<()> {
+pub(crate) fn uninstall() -> Result<Note> {
     let dir = install_dir()?;
     let mut result = Ok(());
-    for (arch, _, system) in DLLS {
-        let sub = dir.join(arch);
-        let dll = sub.join(DLL);
+    for part in &[ARM64, X64, X86] {
+        let dll = dir.join(part.dir).join(DLL);
         if dll.exists() {
-            result = result.and(regsvr32(system, &dll, true));
+            result = result.and(regsvr32(part.system, &dll, true));
         }
-        result = result.and(retire(&dll));
-        sweep(&sub);
-        if fs::remove_dir(&sub).is_err() && sub.exists() {
-            delete_at_reboot(&sub);
-        }
+        result = result.and(remove_files(&dir, part));
     }
-    task::remove();
+    let note = task::remove().err().map(|_| task::NOT_REMOVED.into());
     result = result.and(shortcut::remove());
     result = result.and(retire(&dir.join(SETTINGS)));
+    // Còn phần chưa gỡ được thì để lại mục gỡ cài đặt và chương trình gỡ, để người dùng gỡ lại được.
+    result?;
+    delete_tree(HKEY_LOCAL_MACHINE, UNINSTALL_KEY)?;
     // Chính chương trình này thường đang chạy từ đây: đổi tên và hẹn xoá.
-    result = result.and(retire(&dir.join(SETUP)));
+    retire(&dir.join(SETUP))?;
     if fs::remove_dir(&dir).is_err() && dir.exists() {
         delete_at_reboot(&dir);
     }
-    result.and(delete_tree(HKEY_LOCAL_MACHINE, UNINSTALL_KEY))
+    Ok(note)
 }
 
 #[cfg(test)]

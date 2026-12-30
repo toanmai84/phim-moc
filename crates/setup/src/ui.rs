@@ -11,10 +11,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, SW_SHOWNORMAL, SendMessageW};
-use windows::core::{HRESULT, HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HRESULT, HSTRING, PCWSTR, w};
 
 use crate::machine::{self, Age};
-use crate::{Result, VERSION, install, uninstall};
+use crate::{Note, Result, VERSION, install, uninstall};
 
 const GO_INSTALL: i32 = 101;
 const ASK_REMOVE: i32 = 102;
@@ -38,12 +38,16 @@ struct Page {
     links: Vec<(i32, String)>,
     busy: bool,
     icon: Option<PCWSTR>,
+    /// Ô đánh dấu dưới các nút, lúc đầu để trống.
+    ask: &'static str,
 }
 
 #[derive(Default)]
 struct Dialog {
-    working: Option<Receiver<Result<()>>>,
+    working: Option<Receiver<Result<Note>>>,
     removing: bool,
+    /// Người dùng đánh dấu ẩn bàn phím Telex, VNI của Windows.
+    hide: bool,
     /// Nút có hình khiên của trang đang hiện. Chỉ gửi thông điệp cho nút có thật.
     shields: Vec<i32>,
 }
@@ -105,6 +109,7 @@ impl Page {
             pszExpandedControlText: w!("Ẩn chi tiết"),
             pszCollapsedControlText: w!("Bộ cài sẽ làm gì?"),
             pszFooter: leak(self.footer),
+            pszVerificationText: leak(self.ask),
             pfCallback: Some(callback),
             lpCallbackData: dialog as isize,
             ..Default::default()
@@ -112,7 +117,10 @@ impl Page {
     }
 }
 
-fn first_page(installed: Option<&str>) -> Page {
+const ASK_HIDE: &str = "Ẩn bàn phím Telex, VNI có sẵn của Windows, để khi chọn VIE luôn là Phím Mộc. Gỡ Phím Mộc thì chúng được trả lại.";
+
+/// `ask_hide`: người dùng đang có bàn phím Telex hay VNI của Windows.
+fn first_page(installed: Option<&str>, ask_hide: bool) -> Page {
     let install = |title: String, note: &str| (GO_INSTALL, format!("{title}\n{note}"));
     let (body, first) = match installed {
         None => (
@@ -151,6 +159,7 @@ fn first_page(installed: Option<&str>) -> Page {
         ),
         footer: ABOUT,
         links,
+        ask: if ask_hide { ASK_HIDE } else { "" },
         ..Default::default()
     }
 }
@@ -187,7 +196,15 @@ fn busy_page(removing: bool) -> Page {
     }
 }
 
-fn done_page(removing: bool, result: &Result<()>) -> Page {
+fn done_page(removing: bool, result: &Result<Note>) -> Page {
+    let mut page = finished(removing, result);
+    if let Ok(Some(note)) = result {
+        page.body = format!("{}\n\n{note}", page.body);
+    }
+    page
+}
+
+fn finished(removing: bool, result: &Result<Note>) -> Page {
     match result {
         Err(e) => Page {
             head: if removing { "Chưa gỡ xong" } else { "Chưa cài xong" }.into(),
@@ -195,12 +212,12 @@ fn done_page(removing: bool, result: &Result<()>) -> Page {
             icon: Some(TD_ERROR_ICON),
             ..Default::default()
         },
-        Ok(()) if removing => Page {
+        Ok(_) if removing => Page {
             head: "Đã gỡ Phím Mộc".into(),
             body: "Ứng dụng đang mở còn giữ bộ gõ tới khi đóng; vài file cũ được dọn ở lần khởi động máy sau.".into(),
             ..Default::default()
         },
-        Ok(()) => Page {
+        Ok(_) => Page {
             head: "Đã cài xong Phím Mộc".into(),
             body: "• Alt+Shift hoặc Win+Space: chọn Phím Mộc.\n\
                    • Ctrl+Shift: đổi Việt / Anh.\n\
@@ -232,12 +249,14 @@ fn start(window: HWND, dialog: *mut Dialog, removing: bool, keep: bool) {
     }
     show(window, busy_page(removing), dialog);
     let parent = window.0 as isize;
+    // SAFETY: như trên.
+    let hide = unsafe { (*dialog).hide };
     std::thread::spawn(move || {
         let work = || {
             if removing {
                 uninstall(false, keep, HWND(parent as _))
             } else {
-                install(false, HWND(parent as _))
+                install(false, hide, HWND(parent as _))
             }
         };
         let _ = tx.send(work());
@@ -285,6 +304,8 @@ unsafe extern "system" fn callback(
             }
         }
         TDN_TIMER => poll(window, dialog),
+        // SAFETY: xem `start`.
+        TDN_VERIFICATION_CLICKED => unsafe { (*dialog).hide = w.0 != 0 },
         // Đang làm dở thì không cho đóng.
         TDN_BUTTON_CLICKED if busy => return S_FALSE,
         TDN_BUTTON_CLICKED => match w.0 as i32 {
@@ -323,8 +344,13 @@ pub(crate) fn run(removing: bool) -> Result<()> {
     let page = if removing {
         remove_page()
     } else {
-        first_page(machine::installed_version().as_deref())
+        first_page(
+            machine::installed_version().as_deref(),
+            phimmoc_keyboard::has_windows_keyboards(),
+        )
     };
     let config = page.config(&raw mut dialog);
-    unsafe { TaskDialogIndirect(config, None, None, None) }.map_err(|e| e.to_string())
+    // Không đưa chỗ nhận kết quả thì Windows hiện ô đánh dấu nhưng khoá nó, không ai bấm được.
+    let mut ticked = BOOL::default();
+    unsafe { TaskDialogIndirect(config, None, None, Some(&mut ticked)) }.map_err(|e| e.to_string())
 }

@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+mod capital;
 mod charset;
 mod compose;
 mod english;
@@ -33,13 +34,14 @@ mod spell;
 mod syllable;
 mod words;
 
-pub use charset::{Charset, convert_charset, detect_charset};
+pub use capital::starts_sentence;
+pub use charset::{Charset, convert_charset, detect_charset, read_charset};
 pub use letters::{LetterStyle, restyle};
 pub use macros::{
     MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, Refused, Symbols, ends_macro, fill_time,
     glues_word, is_function_name,
 };
-pub use rescue::{Rescue, Rescuer};
+pub use rescue::{Extent, Rescue, Rescuer};
 pub use sentence::Earlier;
 
 /// Số phím tối đa của một từ. Quá số này engine ngừng xử lý từ đó
@@ -153,6 +155,9 @@ pub struct Engine {
     nearby: spell::Nearby,
     /// Phím của từ vừa chốt mà đã được sửa chính tả, và chữ đã sửa.
     spelled: Option<(String, String)>,
+    /// Đang gõ tiếp một từ đã được sửa ("tron" → "trong"): các phím người dùng đã gõ. Phím kế ghép với chúng ra
+    /// một từ thật ("trong") thì đó mới là từ định gõ, không phải "trongg".
+    misspelt: Option<Vec<char>>,
 }
 
 impl Engine {
@@ -204,6 +209,7 @@ impl Engine {
         self.overflow = false;
         self.literal = false;
         self.after_digit = false;
+        self.misspelt = None;
     }
 
     /// Từ sắp gõ dính liền một chữ số không đi qua [`push_key`](Self::push_key).
@@ -267,6 +273,15 @@ impl Engine {
         if self.keys.is_empty() && self.after_digit && matches!(key, 'w' | 'W') {
             self.literal = true;
         }
+        if let Some(mut typed) = self.misspelt.take() {
+            typed.push(key);
+            if compose::makes_real_word(&typed, &self.options) {
+                self.keys = typed;
+                return self.recompute();
+            }
+            // "ng", "nh" tới bằng hai phím: "thững" sau "thữ" (đã sửa thành "thử") phải chờ thêm.
+            self.misspelt = key.eq_ignore_ascii_case(&'n').then_some(typed);
+        }
         self.keys.push(key);
         self.literal |= self.formula.claims(&self.keys, None);
         self.recompute()
@@ -279,6 +294,7 @@ impl Engine {
     /// đang hiện nguyên phím đã gõ thì bỏ phím cuối, để gõ nhầm một phím ("vieetjd") xoá đi
     /// là chữ có dấu trở lại.
     pub fn backspace(&mut self) -> Option<Edit> {
+        self.misspelt = None;
         if self.overflow || self.keys.is_empty() {
             // Ứng dụng tự xoá chữ đứng trước: không còn biết ở đó có gì.
             self.sentence = sentence::Sentence::default();
@@ -412,12 +428,21 @@ impl Engine {
         }
     }
 
-    /// Kiểu VNI: chữ số là của một mã ("A4", "lớp A2"), không phải phím dấu.
+    /// Kiểu VNI: chữ số là của một mã ("A4", "lớp A2", "core i5"), không phải phím dấu.
     fn is_vni_code(&self) -> bool {
-        self.options.spell_check
-            && !self.after_letter
-            && (compose::is_sheet_size(&self.keys, &self.options)
-                || self.after_small && compose::is_label(&self.keys, &self.options))
+        if !self.options.spell_check || self.after_letter || self.keys.len() < 2 {
+            return false;
+        }
+        if compose::is_sheet_size(&self.keys, &self.options) {
+            // "Ầm ĩ", "ồn ã" là từ ghép.
+            return !matches!(self.nearby.last().as_str(), "ầm" | "ồn");
+        }
+        self.after_small && compose::is_label(&self.keys, &self.options)
+            || compose::is_processor(&self.keys, &self.options)
+                && matches!(
+                    self.nearby.last().as_str(),
+                    "core" | "cpu" | "chip" | "intel"
+                )
     }
 
     /// Chữ đứng trước từ đang gõ, để nhận ra câu tiếng Anh. `cut`: chữ bị cắt ngang ở đầu.
@@ -448,6 +473,12 @@ impl Engine {
         } else {
             self.sentence.notice_deleted(text, keys, &self.options);
         }
+    }
+
+    /// Từ đang gõ chắc chắn mở đầu văn bản, dù [`set_final`](Self::set_final) nói là không đọc được chữ đứng trước:
+    /// chữ hoa của nó không phải là tên riêng.
+    pub fn opens_text(&mut self) {
+        self.nearby.open();
     }
 
     /// Từ hiện tại sắp được chốt vì ký tự `next`, hoặc `next` đứng ngoài mọi từ: ghi nhận để hiểu
@@ -497,9 +528,6 @@ impl Engine {
         if !self.keys.is_empty() || self.overflow {
             self.spelled = None;
         }
-        if !self.fixes_spelling() {
-            return None;
-        }
         if self.overflow {
             self.nearby.forget();
             return None;
@@ -509,6 +537,11 @@ impl Engine {
             return None;
         }
         let word = restored.unwrap_or(&self.shown).to_owned();
+        if !self.fixes_spelling() {
+            // Tắt sửa chính tả thì vẫn cần biết từ đứng trước ("ầm ĩ" ở VNI).
+            self.nearby.push(&word, &word, next, false);
+            return None;
+        }
         let raw = word.chars().eq(self.keys.iter().copied());
         let typed = match restored {
             Some(_) if !raw => self.unfixed(),
@@ -523,6 +556,20 @@ impl Engine {
         let own = !self.literal && !in_formula && !self.sentence.is_typed_again(&self.keys);
         self.nearby.push(&typed, &word, next, own);
         earlier.map(|(shown, keys)| Earlier {
+            shown,
+            keys,
+            gap: ' ',
+        })
+    }
+
+    /// Như [`end_word`](Self::end_word), nhưng `word` là từ cuối và chưa có gì theo sau: chỉ xem nó có cho biết
+    /// từ ngay trước viết sai, hay đã bị sửa oan, không.
+    pub(crate) fn revised_by(&mut self, word: &str) -> Option<Earlier> {
+        if !self.fixes_spelling() || self.overflow || self.keys.is_empty() || self.is_final {
+            return None;
+        }
+        let (shown, keys) = self.nearby.revise(word, &self.options)?;
+        Some(Earlier {
             shown,
             keys,
             gap: ' ',
@@ -573,8 +620,17 @@ impl Engine {
         if let Some((typed, word)) = &self.spelled
             && typed.eq_ignore_ascii_case(keys)
         {
+            let whole = word.chars().count() == text.chars().count();
+            let mut typed: Vec<char> = typed.chars().collect();
             let keys: String = compose::keys_for(&[], word, &self.options).iter().collect();
             if self.resume_keys(&keys, text) {
+                // Ứng dụng có thể đã viết hoa chữ đầu.
+                if let (Some(old), Some(&now)) = (typed.first_mut(), self.keys.first())
+                    && old.eq_ignore_ascii_case(&now)
+                {
+                    *old = now;
+                }
+                self.misspelt = whole.then_some(typed);
                 return true;
             }
         }
@@ -693,6 +749,90 @@ mod tests {
         for (input, expected) in cases {
             assert_eq!(convert(input, &o), *expected, "{method:?}: {input}");
         }
+    }
+
+    /// Gõ các phím này rồi dấu cách. `cut`: lỡ một dấu cách sau bấy nhiêu phím, xoá đi rồi gõ tiếp.
+    fn typed_with_a_slip(keys: &[char], cut: Option<usize>, options: &Options) -> Option<String> {
+        const ENGLISH: &[&str] = &[
+            "aws", "ux", "oar", "born", "buys", "cheer", "des", "disc", "dir", "down", "hex",
+            "hoax", "pawn", "pos", "risc", "sees", "soon", "torn", "trees",
+        ];
+        let mut engine = Engine::new(options.clone());
+        engine.read_before("", false, None);
+        let (first, rest) = keys.split_at(cut.unwrap_or(0));
+        if !first.is_empty() {
+            for &key in first {
+                engine.push_key(key);
+            }
+            let typed = engine.current_keys();
+            let word = engine
+                .restored(Some(' '))
+                .unwrap_or_else(|| engine.current_word().to_owned());
+            engine.end_word(' ');
+            engine.reset();
+            engine.backspace();
+            if !engine.resume(&typed, &word) {
+                // Từ tiếng Anh hay mã ("a4") đã gõ xong thì không ghép tiếp.
+                let is_code = word.ends_with(|c: char| c.is_ascii_digit()) && word.len() == 2;
+                let kept = is_code || ENGLISH.contains(&word.as_str());
+                return if kept { None } else { Some(word) };
+            }
+            engine.read_before("", false, None);
+        }
+        for &key in rest {
+            engine.push_key(key);
+        }
+        let word = engine.restored(Some(' '));
+        Some(word.unwrap_or_else(|| engine.current_word().to_owned()))
+    }
+
+    /// Chữ đã sửa ("tron" → "trong") hay đã trả về phím ("naw") mà quay lại gõ tiếp thì vẫn ra từ định gõ.
+    #[test]
+    fn a_slipped_space_changes_nothing() {
+        let mut wrong = vec![];
+        for method in [
+            InputMethod::Telex,
+            InputMethod::SimpleTelex,
+            InputMethod::Vni,
+        ] {
+            let options = opts(method);
+            for word in real::all() {
+                let keys = compose::keys_for(&[], &word, &options);
+                // "gếm" sai luật viết phụ âm đầu: bảng chỉ nhận cho rộng.
+                if !keys.iter().all(char::is_ascii) || matches!(keys[..], ['g', 'e', ..]) {
+                    continue;
+                }
+                let whole = typed_with_a_slip(&keys, None, &options).unwrap_or_default();
+                for cut in 1..keys.len() {
+                    let Some(slipped) = typed_with_a_slip(&keys, Some(cut), &options) else {
+                        continue;
+                    };
+                    if slipped != whole {
+                        let (a, b) = keys.split_at(cut);
+                        let (a, b): (String, String) = (a.iter().collect(), b.iter().collect());
+                        wrong.push(format!(
+                            "{method:?}: {a} ⌫{b} -> {slipped}, không phải {whole}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Quay lại từ đã sửa mà muốn thêm vào chính chữ đã sửa thì vẫn được.
+    #[test]
+    fn a_fixed_word_can_still_be_extended() {
+        let options = Options::default();
+        let slip = |first: &str, rest: &str| {
+            let keys: Vec<char> = first.chars().chain(rest.chars()).collect();
+            typed_with_a_slip(&keys, Some(first.chars().count()), &options)
+        };
+        assert_eq!(slip("tron", "g").as_deref(), Some("trong"));
+        assert_eq!(slip("oon", "g").as_deref(), Some("ông"));
+        assert_eq!(slip("naw", "m").as_deref(), Some("năm"));
+        assert_eq!(slip("nghir", "x").as_deref(), Some("nghĩ"));
+        assert_eq!(slip("nghanh", "f").as_deref(), Some("ngành"));
     }
 
     /// "Nguyeenr (" rồi xoá cả ngoặc lẫn dấu cách: từ đã sửa thành "Nguyễn" vẫn mở lại được.
@@ -894,10 +1034,10 @@ mod tests {
             word
         };
         assert_eq!(typed(&mut engine), "lít");
-        let rescue = rescuer.rescue("gửi em cái lít", false, &options);
+        let rescue = rescuer.rescue("gửi em cái lít", Extent::Line, &options);
         rescue.iter().for_each(|rescue| engine.heed(rescue));
         assert_eq!(typed(&mut engine), "list");
-        let back = rescuer.rescue("gửi em cái list", false, &options);
+        let back = rescuer.rescue("gửi em cái list", Extent::Line, &options);
         back.iter().for_each(|rescue| engine.heed(rescue));
         assert_eq!(typed(&mut engine), "lít");
     }
@@ -1335,6 +1475,14 @@ mod tests {
                 ("khi1 CO2 ", "khí CO2 "),
                 ("lop71 A2 ", "lớp A2 "),
                 ("chip I5 ", "chip I5 "),
+                ("laptop core i5 mo71i ", "laptop core i5 mới "),
+                ("CPU i3, Intel Core i5 ", "CPU i3, Intel Core i5 "),
+                ("xe i10 mo71i ", "xe i10 mới "),
+                ("giay61 a4 ", "giấy a4 "),
+                // "Ầm ĩ", "ồn ã" là từ ghép, không phải khổ giấy.
+                ("kho63 a62m i4 lam8 ", "khổ ầm ĩ lăm "),
+                ("la2m o6n2 a4 le6n ", "làm ồn ã lên "),
+                ("O62n a4 qua1 ", "Ồn ã quá "),
                 // Các phím ấy khi đúng là bỏ dấu.
                 ("SO2 HUYET61 ", "SÒ HUYẾT "),
                 ("chau6 A1 ", "châu Á "),
@@ -1348,6 +1496,15 @@ mod tests {
                 ("da61u nga4: u4 ", "dấu ngã: ũ "),
             ],
         );
+    }
+
+    #[test]
+    fn vni_codes_do_not_need_spelling_fixes() {
+        let o = Options {
+            fix_spelling: false,
+            ..opts(InputMethod::Vni)
+        };
+        assert_eq!(convert("a62m i4, core i5 ", &o), "ầm ĩ, core i5 ");
     }
 
     #[test]

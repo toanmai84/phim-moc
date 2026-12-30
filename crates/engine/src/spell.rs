@@ -13,6 +13,8 @@
 //! phải gặp nhiều gấp ít nhất hai trăm lần cặp viết sai; cặp kém chắc hơn thì đã được duyệt từng cặp một.
 //! Chữ sai mà cũng là một từ hay dùng ("đặt", "tìm", "bảng") thì từ đứng cạnh còn phải gắn chặt với chữ đúng,
 //! vì nó có thể mở đầu một cụm khác: "đặt | sản phẩm", "tìm | năng lượng".
+//! Từ ghép thật mà một nửa trông như lỗi ("khẩn trương | trình", "thuế suất | hiện hành", "ngâm trong | mộc
+//! nhĩ") thì nằm ở hai cột "không sửa": từ ghép đứng bên nào cũng thắng cặp ở bên kia.
 //! Mỗi dòng: `sai|luôn là|không sửa khi đứng sau|không sửa khi đứng trước|đúng<sau các từ này>trước các từ này|…`,
 //! xếp theo thứ tự byte. `^` là đầu câu, `.` là dấu câu hay hết dòng.
 
@@ -42,6 +44,24 @@ const SURNAMES: &[&str] = &[
 
 /// Đứng ngay trước thì đủ chắc chữ sau là sai, dù từ sau nữa là gì: "suy nghỉ việc", "vất vã quá".
 const SURE: &[&str] = &["suy", "vất", "thư"];
+
+/// Hai chữ này là một từ: chữ sau của nó không rủ rê chữ kế tiếp. "Khả năng | xuất 150 chuyến" không phải
+/// "năng suất", "nhu cầu | than" không phải "cầu thang".
+const ONE_WORD: &[&str] = &[
+    "khả năng",
+    "chức năng",
+    "tính năng",
+    "kỹ năng",
+    "kĩ năng",
+    "nhu cầu",
+    "yêu cầu",
+];
+
+/// Hai từ sau đi với nhau thì từ đầu lại đúng: sửa thành (cột một), chữ đã gõ, từ kế, rồi các từ sau nữa.
+const TAKEN_BACK: &[(&str, &str, &str, &str)] = &[
+    ("đặc", "đặt", "biệt", "danh hiệu thự"),
+    ("truyền", "chuyền", "thông", "minh"),
+];
 
 /// Nhớ một chỗ trong văn bản bằng bấy nhiêu chữ đứng trước nó.
 const TAIL: usize = 48;
@@ -253,8 +273,16 @@ fn last_word(text: &str) -> Option<(&str, &str)> {
 
 /// Ngữ cảnh mà một từ sắp gõ sau `text` nhìn thấy.
 fn side(text: &str, known: bool) -> String {
-    if let Some((_, word)) = last_word(text) {
-        return plain(word);
+    if let Some((before, word)) = last_word(text) {
+        let word = plain(word);
+        // Phần lớn các từ dừng ở đây.
+        if !ONE_WORD.iter().any(|two| two.ends_with(word.as_str())) {
+            return word;
+        }
+        let two = last_word(before).map(|(_, first)| format!("{} {word}", plain(first)));
+        return two
+            .filter(|two| ONE_WORD.contains(&two.as_str()))
+            .unwrap_or(word);
     }
     match text.trim_end_matches(is_space).chars().next_back() {
         None if known => START.to_owned(),
@@ -313,6 +341,16 @@ impl Nearby {
         self.own &= own && last(text).is_some_and(|word| Some(word) == last(&self.text));
         self.known = !is_final || !text.is_empty();
         text.clone_into(&mut self.text);
+    }
+
+    /// Từ đứng ngay trước, cách một dấu cách: chữ thường, dấu đặt kiểu mới. Rỗng là không có hay không rõ.
+    pub(crate) fn last(&self) -> String {
+        last_word(&self.text).map_or_else(String::new, |(_, word)| plain(word))
+    }
+
+    /// Không có chữ nào đứng trước.
+    pub(crate) fn open(&mut self) {
+        self.known |= self.text.is_empty();
     }
 
     /// Không còn biết chữ đứng trước là gì.
@@ -441,6 +479,12 @@ impl Nearby {
         } else {
             &after
         };
+        if let Some((shown, typed)) = self.take_back(before, earlier, after) {
+            let front = last_word(before).map_or("", |(front, _)| front);
+            self.text = format!("{front}{typed} ");
+            self.before_fix = None;
+            return Some((shown, typed));
+        }
         // "Lẫn trốn": lúc sửa "lẩn" chỉ mới thấy từ trước, giờ từ sau cho biết chữ gốc đúng.
         let restored = self.before_fix.take().filter(|typed| {
             entry(&plain(typed)).is_some_and(|e| {
@@ -466,6 +510,28 @@ impl Nearby {
         remember(&mut self.fixed, place);
         self.text = format!("{before}{fixed} ");
         Some((earlier, fixed))
+    }
+}
+
+impl Nearby {
+    /// "Đặt biệt" đã sửa thành "đặc biệt", rồi `after` cho biết là "đặt | biệt danh".
+    fn take_back(&self, before: &str, middle: &str, after: &str) -> Option<(String, String)> {
+        let (front, first) = last_word(before)?;
+        let (shown, next) = (plain(first), plain(middle));
+        let (right, wrong, ..) = TAKEN_BACK.iter().find(|(right, _, second, thirds)| {
+            *right == shown && *second == next && has(thirds, after)
+        })?;
+        let place = tail(front);
+        let ours = |f: &Fixed| f.right == *right && f.wrong == *wrong && f.place == place;
+        if !self.fixed.iter().any(ours) {
+            return None;
+        }
+        let typed = Case::of(first)?.apply(wrong);
+        let space = before.chars().next_back()?;
+        Some((
+            format!("{first}{space}{middle}"),
+            format!("{typed}{space}{middle}"),
+        ))
     }
 }
 

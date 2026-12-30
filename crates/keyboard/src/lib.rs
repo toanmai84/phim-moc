@@ -1,10 +1,12 @@
 //! Phần của người dùng đang đăng nhập: danh sách bàn phím và phím nóng Ctrl+Shift. Bộ cài dùng
 //! để cài và gỡ, cửa sổ cài đặt dùng để kiểm tra và sửa ([`check`]).
 
+mod builtin;
 mod check;
 mod layout;
 mod signin;
 
+pub use builtin::{has_windows_keyboards, hide_windows_keyboards};
 pub use check::{Problem, find_problems};
 pub use layout::{session_layouts, switch_thread_to};
 pub use signin::{
@@ -120,6 +122,14 @@ fn current_layouts() -> Vec<String> {
 /// Phím Mộc theo cách ghi của Windows, dạng `042a:{…}{…}`.
 fn our_id() -> String {
     format!("{LANGID_VIETNAMESE:04x}:{{{CLSID_PHIMMOC:?}}}{{{PROFILE_PHIMMOC:?}}}")
+}
+
+/// Phím Mộc có trong danh sách bàn phím của người dùng.
+fn is_listed() -> bool {
+    let ours = our_id();
+    current_layouts()
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(&ours))
 }
 
 fn layout_or_tip(flags: u32) -> Result<()> {
@@ -271,9 +281,7 @@ fn add_as_default() -> Result<()> {
     // nhập, nên phải xem trước và đặt lại sau. Người đã có Phím Mộc mà chọn bắt đầu bằng bàn phím
     // khác thì giữ ý họ.
     let before = startup_layout();
-    let is_new = !current_layouts()
-        .iter()
-        .any(|k| k.eq_ignore_ascii_case(&our_id()));
+    let is_new = !is_listed();
     let start = is_new || prefers_vietnamese() || before.as_deref().is_some_and(is_vietnamese);
     if let Some(layout) = before.filter(|l| is_new && !is_vietnamese(l)) {
         set_string(HKEY_CURRENT_USER, SETTINGS, SAVED_STARTUP, &layout)?;
@@ -295,10 +303,62 @@ fn add_as_default() -> Result<()> {
     )
 }
 
+/// Việc trả Windows lại như trước khi cài, từng phần. Phần nào hỏng thì [`forget`] để lại giá trị cũ của
+/// phần đó: xoá đi thì không còn cách nào trả đúng nữa.
+pub struct Restored {
+    keyboards: Result<()>,
+    hotkey: Result<()>,
+    /// Bàn phím của Windows vừa hiện lại.
+    shown: Vec<String>,
+}
+
+impl Restored {
+    /// Những gì chưa trả lại được, kèm lý do, để nói với người dùng.
+    pub fn problem(&self) -> Option<String> {
+        let failed: Vec<String> = [
+            ("phím nóng đổi bàn phím của Windows", &self.hotkey),
+            ("danh sách bàn phím của Windows", &self.keyboards),
+        ]
+        .into_iter()
+        .filter_map(|(what, result)| Some(format!("{what} ({})", result.as_ref().err()?)))
+        .collect();
+        (!failed.is_empty()).then(|| failed.join(", "))
+    }
+
+    /// Việc gỡ dừng giữa chừng mà bộ gõ còn nguyên: đưa mọi thứ lại như lúc chưa gỡ.
+    pub fn undo(self) -> Result<()> {
+        let enabled = enable();
+        // Bước trên hỏng thì vẫn làm bước này, miễn là Tiếng Việt còn bàn phím để gõ.
+        let hidden = if is_listed() {
+            builtin::hide_again(&self.shown)
+        } else {
+            Ok(())
+        };
+        enabled.and(hidden)
+    }
+
+    fn still_needed(&self) -> Vec<&'static str> {
+        [
+            (SAVED_HOTKEY, &self.hotkey),
+            (SAVED_STARTUP, &self.keyboards),
+            (builtin::HIDDEN, &self.keyboards),
+        ]
+        .into_iter()
+        .filter_map(|(name, result)| result.is_err().then_some(name))
+        .collect()
+    }
+}
+
 /// Trả bàn phím và phím nóng của Windows lại như trước khi cài. Chưa xoá gì của người dùng:
-/// [`enable`] đưa lại được như cũ nếu việc gỡ dừng giữa chừng.
-pub fn disable() -> Result<()> {
-    let tip = layout_or_tip(ILOT_UNINSTALL).and(forget_default());
+/// [`Restored::undo`] đưa lại được như cũ nếu việc gỡ dừng giữa chừng.
+pub fn disable() -> Restored {
+    // Trước khi bỏ Phím Mộc: Tiếng Việt mà hết bàn phím thì Windows bỏ luôn ngôn ngữ đó, thêm lại sẽ nằm cuối
+    // danh sách.
+    let (shown, builtin) = builtin::show_hidden();
+    let listed = is_listed();
+    let removed = layout_or_tip(ILOT_UNINSTALL);
+    // Người dùng đã tự bỏ Phím Mộc khỏi danh sách, hay lần gỡ trước đã bỏ rồi, thì không còn gì để bỏ.
+    let tip = if listed { removed } else { Ok(()) }.and(forget_default());
     let hotkey = match get_string(HKEY_CURRENT_USER, SETTINGS, SAVED_HOTKEY) {
         Some(old) if old.is_empty() => delete_value(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY),
         Some(old) => set_string(HKEY_CURRENT_USER, TOGGLE, LAYOUT_HOTKEY, &old),
@@ -307,7 +367,11 @@ pub fn disable() -> Result<()> {
     reload_hotkeys();
     let startup = restore_startup();
     let base = undo_prepare();
-    tip.and(hotkey).and(startup).and(base)
+    Restored {
+        keyboards: builtin.and(tip).and(startup).and(base),
+        hotkey,
+        shown,
+    }
 }
 
 /// Bỏ Phím Mộc thì Windows tự chọn bàn phím đứng đầu, có khi khác lúc chưa cài: trả lại như cũ.
@@ -337,16 +401,117 @@ fn restore_startup() -> Result<()> {
 
 /// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ
 /// của bộ cài.
-pub fn forget(keep: bool) -> Result<()> {
+pub fn forget(keep: bool, restored: &Restored) -> Result<()> {
     let traces = phimmoc_config::delete_traces();
-    let settings = if keep {
+    if keep {
         signin::forget_old_values();
-        [SAVED_HOTKEY, SAVED_STARTUP, phimmoc_config::FAULTS]
-            .map(|name| delete_value(HKEY_CURRENT_USER, SETTINGS, name))
-            .into_iter()
-            .fold(Ok(()), Result::and)
+    }
+    forget_settings(SETTINGS, keep, &restored.still_needed()).and(traces)
+}
+
+/// `needed`: những giá trị phải để lại dù người dùng chọn gỡ sạch.
+fn forget_settings(key: &str, keep: bool, needed: &[&str]) -> Result<()> {
+    if !keep && needed.is_empty() {
+        return delete_tree(HKEY_CURRENT_USER, key);
+    }
+    let (values, keys) = if keep {
+        let ours = [
+            SAVED_HOTKEY,
+            SAVED_STARTUP,
+            builtin::HIDDEN,
+            phimmoc_config::FAULTS,
+        ];
+        (ours.map(String::from).to_vec(), Vec::new())
     } else {
-        delete_tree(HKEY_CURRENT_USER, SETTINGS)
+        (
+            value_names(HKEY_CURRENT_USER, key),
+            subkeys(HKEY_CURRENT_USER, key),
+        )
     };
-    settings.and(traces)
+    let values = values
+        .iter()
+        .filter(|name| !needed.contains(&name.as_str()))
+        .map(|name| delete_value(HKEY_CURRENT_USER, key, name));
+    let keys = keys
+        .iter()
+        .map(|name| delete_tree(HKEY_CURRENT_USER, &format!(r"{key}\{name}")));
+    values.chain(keys).fold(Ok(()), Result::and)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOTKEY_LEFT: Restored = Restored {
+        keyboards: Ok(()),
+        hotkey: Err(String::new()),
+        shown: Vec::new(),
+    };
+    const KEYBOARDS_LEFT: Restored = Restored {
+        keyboards: Err(String::new()),
+        hotkey: Ok(()),
+        shown: Vec::new(),
+    };
+    const ALL_DONE: Restored = Restored {
+        keyboards: Ok(()),
+        hotkey: Ok(()),
+        shown: Vec::new(),
+    };
+
+    /// Tạo một khoá cài đặt riêng, dọn nó như lúc gỡ, trả về những gì còn lại.
+    fn after_forgetting(keep: bool, restored: &Restored) -> Result<(Vec<String>, Vec<String>)> {
+        let name = format!("{keep}{}", restored.still_needed().len());
+        let key = format!(r"Software\PhimMocThu-{}-{name}", std::process::id());
+        for value in [
+            SAVED_HOTKEY,
+            SAVED_STARTUP,
+            builtin::HIDDEN,
+            phimmoc_config::FAULTS,
+            "ToggleKey",
+        ] {
+            set_string(HKEY_CURRENT_USER, &key, value, "1")?;
+        }
+        set_string(
+            HKEY_CURRENT_USER,
+            &format!(r"{key}\Macros"),
+            "vn",
+            "Việt Nam",
+        )?;
+        forget_settings(&key, keep, &restored.still_needed())?;
+        let mut values = value_names(HKEY_CURRENT_USER, &key);
+        values.sort();
+        let left = (values, subkeys(HKEY_CURRENT_USER, &key));
+        delete_tree(HKEY_CURRENT_USER, &key)?;
+        Ok(left)
+    }
+
+    /// Bản 2.2.1 xoá luôn giá trị cũ của phím nóng dù chưa trả lại được: Ctrl+Shift của Windows mất hẳn.
+    #[test]
+    fn what_could_not_be_restored_is_not_forgotten() -> Result<()> {
+        let (values, keys) = after_forgetting(false, &HOTKEY_LEFT)?;
+        assert_eq!(values, [SAVED_HOTKEY]);
+        assert!(keys.is_empty(), "{keys:?}");
+        let (values, keys) = after_forgetting(true, &HOTKEY_LEFT)?;
+        assert_eq!(values, [SAVED_HOTKEY, "ToggleKey"]);
+        assert_eq!(keys, ["Macros"]);
+        let (values, _) = after_forgetting(false, &KEYBOARDS_LEFT)?;
+        assert_eq!(values, [builtin::HIDDEN, SAVED_STARTUP]);
+        assert!(
+            HOTKEY_LEFT
+                .problem()
+                .is_some_and(|p| p.contains("phím nóng"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn everything_restored_leaves_nothing_behind() -> Result<()> {
+        let (values, keys) = after_forgetting(false, &ALL_DONE)?;
+        assert!(values.is_empty() && keys.is_empty(), "{values:?} {keys:?}");
+        let (values, keys) = after_forgetting(true, &ALL_DONE)?;
+        assert_eq!(values, ["ToggleKey"]);
+        assert_eq!(keys, ["Macros"]);
+        assert_eq!(ALL_DONE.problem(), None);
+        Ok(())
+    }
 }

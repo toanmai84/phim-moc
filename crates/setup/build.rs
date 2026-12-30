@@ -1,7 +1,6 @@
-//! Nhúng hai DLL và cửa sổ cài đặt (đường dẫn trong `PHIMMOC_DLL_X64`, `PHIMMOC_DLL_X86`,
-//! `PHIMMOC_SETTINGS_EXE`, do `scripts/build-setup.ps1` đặt), biểu tượng, phiên bản và
-//! manifest vào bộ cài. Không đặt biến thì nhúng file
-//! rỗng để `cargo check`/`clippy` vẫn chạy; bộ cài như vậy từ chối cài.
+//! Nhúng các DLL và cửa sổ cài đặt (đường dẫn trong các biến `PHIMMOC_…` bên dưới, do `scripts/build-setup.ps1`
+//! đặt), biểu tượng, phiên bản và manifest vào bộ cài. Không đặt biến thì nhúng file rỗng để `cargo check`/`clippy`
+//! vẫn chạy; bộ cài như vậy từ chối cài. Thiếu hai DLL cho ARM64 thì nó chỉ từ chối máy ARM64.
 
 use std::path::PathBuf;
 use std::{env, fs, io};
@@ -13,6 +12,8 @@ fn main() -> io::Result<()> {
     for (var, name) in [
         ("PHIMMOC_DLL_X64", "X64.dll"),
         ("PHIMMOC_DLL_X86", "X86.dll"),
+        ("PHIMMOC_DLL_ARM64", "ARM64.dll"),
+        ("PHIMMOC_DLL_ARM64X", "ARM64X.dll"),
         ("PHIMMOC_SETTINGS_EXE", "settings.exe"),
     ] {
         println!("cargo:rerun-if-env-changed={var}");

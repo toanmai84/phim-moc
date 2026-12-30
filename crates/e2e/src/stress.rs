@@ -147,6 +147,11 @@ fn latency(host: &mut Host, report: &mut Report, name: &str, text: &str) {
     report.check(name, &[], "nhanh", verdict);
 }
 
+fn capitalize(host: &mut Host, report: &mut Report, on: bool) {
+    let _ = phimmoc_config::save(phimmoc_config::capitalize_setting(on));
+    reload_settings(host, report);
+}
+
 /// Trộn ngẫu nhiên mọi việc người dùng hay làm, `times` việc liền. Trả về phần giữ lại sau mỗi việc, và thời gian
 /// lâu nhất của một việc ở nửa đầu, nửa sau.
 fn soak(host: &mut Host, seed: u64, times: usize) -> ([f64; 4], [Duration; 2]) {
@@ -255,6 +260,15 @@ pub(super) fn run(only: Option<&str>) -> ExitCode {
         let _ = key_times(&mut host, &"a".repeat(1800));
         latency(&mut host, &mut report, "giữ lì một phím", &"a".repeat(200));
         host.reset();
+        // Đọc chữ trước con trỏ ở đầu mỗi từ, cả ở E.
+        capitalize(&mut host, &mut report, true);
+        let short = sentence.to_lowercase().repeat(12);
+        latency(&mut host, &mut report, "tự viết hoa", &short);
+        host.reset();
+        host.press(Key::Toggle);
+        latency(&mut host, &mut report, "tự viết hoa, ở E", &short);
+        host.reset();
+        capitalize(&mut host, &mut report, false);
     }
 
     if wants("ro") {
@@ -288,6 +302,21 @@ pub(super) fn run(only: Option<&str>) -> ExitCode {
             || change_box(&mut host),
         );
         host.reset();
+        capitalize(&mut host, &mut report, true);
+        let raise = |host: &mut Host| {
+            for key in parse_keys("a⌫n. an ⇄a⌫n. an ⇄") {
+                host.press(key);
+            }
+            host.reset();
+        };
+        leaks(
+            &mut report,
+            "tự viết hoa rồi trả lại",
+            plain_sentence,
+            40,
+            || raise(&mut host),
+        );
+        capitalize(&mut host, &mut report, false);
         leaks(&mut report, "vẽ nút V/E", none, 2000, || {
             if let Ok(button) = indicator(&host) {
                 unsafe {

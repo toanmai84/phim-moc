@@ -26,7 +26,7 @@ mod window;
 use std::cell::RefCell;
 use std::process::ExitCode;
 
-use phimmoc_config::{self as config, ToggleKey};
+use phimmoc_config::{self as config, App, Output, ToggleKey};
 use phimmoc_engine::{InputMethod, MAX_MACRO_NAME, MAX_MACRO_TEXT, MacroError, Macros, ToneStyle};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
@@ -67,6 +67,8 @@ const ID_APP: i32 = 131;
 const ID_APP_ADD: i32 = 132;
 const ID_APP_SWITCH: i32 = 133;
 const ID_APP_FORGET: i32 = 134;
+const ID_APP_ADD_V: i32 = 135;
+const ID_OUTPUT: i32 = 136;
 const ID_CHECK: i32 = 140;
 const ID_ABOUT: i32 = 141;
 const ID_PASSWORD: i32 = 113;
@@ -81,6 +83,8 @@ const ID_TOGGLE_CTRL: i32 = 151;
 const ID_TOGGLE_ALT: i32 = 152;
 const ID_TOGGLE_SHIFT: i32 = 153;
 const ID_TOGGLE_NOTE: i32 = 154;
+const ID_CAPITALIZE: i32 = 155;
+const ID_APP_CAPITALS: i32 = 137;
 
 const METHODS: [(InputMethod, &str); 3] = [
     (InputMethod::Telex, "&Telex"),
@@ -95,7 +99,7 @@ thread_local! {
     /// Bảng gõ tắt đang hiện, cùng thứ tự với danh sách trên cửa sổ.
     static SHOWN: RefCell<Macros> = RefCell::default();
     /// Chế độ các ứng dụng đang hiện, cùng thứ tự với danh sách trên cửa sổ.
-    static APPS: RefCell<Vec<(String, bool)>> = RefCell::default();
+    static APPS: RefCell<Vec<App>> = RefCell::default();
 }
 
 fn own_view(window: HWND) -> Option<HWND> {
@@ -233,6 +237,7 @@ fn load_options(window: HWND) {
     set_check(window, ID_BRACKET, saved.bracket_vowels());
     allow_bracket(window);
     set_check(window, ID_QUICK, saved.quick_consonants());
+    set_check(window, ID_CAPITALIZE, saved.capitalize());
     set_check(window, ID_ESC, saved.esc_undoes_marks());
     set_check(window, ID_USE_MACROS, saved.use_macros());
     set_check(window, ID_RESCUE, saved.twice_rescues());
@@ -297,30 +302,69 @@ fn load_macros(window: HWND) {
 
 /// Đọc lại chế độ các ứng dụng (có thể vừa đổi bằng Ctrl+Shift); chọn `select` nếu có.
 fn load_apps(window: HWND, select: Option<&str>) {
-    let apps = config::app_modes();
-    let rows = apps.iter().map(|(name, english)| {
-        let mode = if *english {
-            "E – tiếng Anh"
-        } else {
-            "V – tiếng Việt"
-        };
-        (name.as_str(), mode)
-    });
-    let chosen = apps.iter().position(|(name, _)| select == Some(name));
+    let apps = config::apps();
+    let rows = apps.iter().map(|app| (app.name.as_str(), describe(app)));
+    let chosen = apps.iter().position(|app| select == Some(&app.name));
     fill_list(item(window, ID_APPS), rows, chosen);
     APPS.set(apps);
     app_selection_changed(window);
 }
 
-fn selected_app(window: HWND) -> Option<(String, bool)> {
+/// Cột thứ hai của danh sách.
+fn describe(app: &App) -> &'static str {
+    match (app.english, app.output) {
+        (true, Output::Normal) => "E – tiếng Anh",
+        (false, Output::Normal) => "V – tiếng Việt",
+        (true, Output::Direct) => "E – tiếng Anh, gõ thẳng",
+        (false, Output::Direct) => "V – tiếng Việt, gõ thẳng",
+        (true, Output::Tcvn3) => "E – tiếng Anh, TCVN3",
+        (false, Output::Tcvn3) => "V – tiếng Việt, TCVN3",
+        (true, Output::Vni) => "E – tiếng Anh, VNI Windows",
+        (false, Output::Vni) => "V – tiếng Việt, VNI Windows",
+    }
+}
+
+/// Cách gõ, cùng thứ tự với [`Output::ALL`].
+const OUTPUTS: [&str; Output::ALL.len()] = [
+    "Như thường",
+    "Gõ thẳng, cho game và phần mềm tắt bộ gõ",
+    "Bảng mã TCVN3, cho font .VnTime (ABC)",
+    "Bảng mã VNI Windows, cho font VNI-Times",
+];
+
+fn selected_app(window: HWND) -> Option<App> {
     let row = selected_row(item(window, ID_APPS))?;
     APPS.with_borrow(|apps| apps.get(row).cloned())
 }
 
 fn app_selection_changed(window: HWND) {
-    let chosen = selected_app(window).is_some();
-    for id in [ID_APP_SWITCH, ID_APP_FORGET] {
-        let _ = unsafe { EnableWindow(item(window, id), chosen) };
+    let chosen = selected_app(window);
+    for id in [ID_APP_SWITCH, ID_APP_FORGET, ID_OUTPUT, ID_APP_CAPITALS] {
+        let _ = unsafe { EnableWindow(item(window, id), chosen.is_some()) };
+    }
+    let plain = chosen.as_ref().is_some_and(|app| !app.capitals);
+    set_check(window, ID_APP_CAPITALS, plain);
+    let output = chosen.map_or(Output::Normal, |app| app.output);
+    let row = Output::ALL.iter().position(|o| *o == output).unwrap_or(0);
+    send(item(window, ID_OUTPUT), CB_SETCURSEL, row, 0);
+}
+
+/// Người dùng chọn cách gõ cho ứng dụng đang chọn trong danh sách.
+fn change_output(window: HWND) {
+    let row = send(item(window, ID_OUTPUT), CB_GETCURSEL, 0, 0);
+    let output = usize::try_from(row).ok().and_then(|r| Output::ALL.get(r));
+    if let (Some(app), Some(&output)) = (selected_app(window), output) {
+        saved(window, config::save_app_output(&app.name, output));
+        load_apps(window, Some(&app.name));
+    }
+}
+
+fn change_capitals(window: HWND) {
+    if let Some(app) = selected_app(window) {
+        let on = !is_checked(window, ID_APP_CAPITALS);
+        saved(window, config::save_app_capitals(&app.name, on));
+        load_apps(window, Some(&app.name));
+        let _ = unsafe { SetFocus(Some(item(window, ID_APP_CAPITALS))) };
     }
 }
 
@@ -332,11 +376,10 @@ fn save_app(window: HWND, app: &str, english: bool) -> bool {
     done
 }
 
-fn add_app(window: HWND) {
+fn add_app(window: HWND, english: bool) {
     match config::parse_app(&text_of(item(window, ID_APP))) {
-        // Ứng dụng lạ vốn đã bắt đầu bằng V, nên thêm vào bảng là để dùng E.
         Some(app) => {
-            if save_app(window, &app, true) {
+            if save_app(window, &app, english) {
                 set_text(item(window, ID_APP), "");
             }
         }
@@ -349,14 +392,14 @@ fn add_app(window: HWND) {
 }
 
 fn switch_app(window: HWND) {
-    if let Some((app, english)) = selected_app(window) {
-        save_app(window, &app, !english);
+    if let Some(app) = selected_app(window) {
+        save_app(window, &app.name, !app.english);
     }
 }
 
 fn forget_app(window: HWND) {
-    if let Some((app, _)) = selected_app(window)
-        && saved(window, config::forget_app(&app))
+    if let Some(app) = selected_app(window)
+        && saved(window, config::forget_app(&app.name))
     {
         load_apps(window, None);
         let _ = unsafe { SetFocus(Some(item(window, ID_APPS))) };
@@ -383,7 +426,8 @@ fn running_apps() -> Vec<String> {
     apps
 }
 
-fn app_of(window: HWND) -> Option<String> {
+/// Tên file chạy của ứng dụng có cửa sổ này.
+pub(crate) fn app_of(window: HWND) -> Option<String> {
     let mut pid = 0;
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
@@ -510,16 +554,23 @@ fn command(window: HWND, id: i32, code: u32) {
     if id == ID_TOGGLE && code == CBN_SELCHANGE {
         change_toggle(window);
     }
-    if code != BN_CLICKED || id == ID_APP || id == ID_TOGGLE {
+    if id == ID_OUTPUT && code == CBN_SELCHANGE {
+        change_output(window);
+    }
+    if code != BN_CLICKED || [ID_APP, ID_TOGGLE, ID_OUTPUT].contains(&id) {
         return;
     }
     match id {
         // Enter: tuỳ trang đang mở.
         ID_ADD if window::current_page() == PAGE_MACROS => add_macro(window),
-        ID_ADD if window::current_page() == PAGE_APPS && typing_app(window) => add_app(window),
-        ID_APP_ADD => add_app(window),
+        ID_ADD if window::current_page() == PAGE_APPS && typing_app(window) => {
+            add_app(window, true);
+        }
+        ID_APP_ADD => add_app(window, true),
+        ID_APP_ADD_V => add_app(window, false),
         ID_APP_SWITCH => switch_app(window),
         ID_APP_FORGET => forget_app(window),
+        ID_APP_CAPITALS => change_capitals(window),
         ID_CLOSE => {
             let _ = unsafe { DestroyWindow(window) };
         }
@@ -552,6 +603,10 @@ fn command(window: HWND, id: i32, code: u32) {
         }
         ID_QUICK => {
             let setting = config::quick_setting(is_checked(window, id));
+            saved(window, config::save(setting));
+        }
+        ID_CAPITALIZE => {
+            let setting = config::capitalize_setting(is_checked(window, id));
             saved(window, config::save(setting));
         }
         ID_ESC => {
@@ -614,7 +669,7 @@ extern "system" fn wndproc(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
             // Lần đầu các nút chưa được tạo: `item` trả về cửa sổ rỗng, không sao.
             if w.0 & 0xffff != WA_INACTIVE as usize {
                 load_options(window);
-                let chosen = selected_app(window).map(|(app, _)| app);
+                let chosen = selected_app(window).map(|app| app.name);
                 load_apps(window, chosen.as_deref());
             }
             common_proc(window, msg, w, l)
@@ -644,6 +699,15 @@ const SETTINGS: View = View {
             let text = ToggleKey::key_name(key).unwrap_or_else(|| "(không)".into());
             let text = HSTRING::from(text);
             send(keys, CB_ADDSTRING, 0, text.as_ptr() as isize);
+        }
+        for text in OUTPUTS {
+            let text = HSTRING::from(text);
+            send(
+                item(window, ID_OUTPUT),
+                CB_ADDSTRING,
+                0,
+                text.as_ptr() as isize,
+            );
         }
         send(item(window, ID_NAME), EM_SETLIMITTEXT, MAX_MACRO_NAME, 0);
         send(item(window, ID_TEXT), EM_SETLIMITTEXT, MAX_MACRO_TEXT, 0);
@@ -683,7 +747,12 @@ fn form() -> Form {
                 "Sửa chữ viết sai: su&y nghỉ → suy nghĩ, sử lý → xử lý",
             )])
             .indent(20),
-            row([check(ID_PASSWORD, "Không gõ tiếng Việt t&rong ô mật khẩu")]).after(12),
+            row([check(ID_CAPITALIZE, "Tự viết h&oa chữ đầu câu")]),
+            row([check(
+                ID_PASSWORD,
+                "Không gõ tiếng Việt t&rong ô mật khẩu, ô email",
+            )])
+            .after(12),
             row([check(
                 ID_ESC,
                 "Phím E&sc trả lại các phím đã gõ của từ (tét → test)",
@@ -740,7 +809,7 @@ fn form() -> Form {
         )
         .wide(Width::Fill(120))]),
         row([Item::new(
-            Kind::List(70, 190),
+            Kind::List(70, 125),
             ID_APPS,
             "V/E của từng ứng dụng",
         )])
@@ -748,13 +817,20 @@ fn form() -> Form {
         row([
             button(ID_APP_SWITCH, "Đổ&i V/E"),
             button(ID_APP_FORGET, "&Quên"),
+            label("&Cách gõ:").at_right(),
+            Item::new(Kind::Pick, ID_OUTPUT, "").wide(Width::Units(260)),
         ])
         .after(8),
+        row([check(
+            ID_APP_CAPITALS,
+            "Không tự viết &hoa đầu câu ở ứng dụng này",
+        )]),
         row([
             Item::new(Kind::PickOrType, ID_APP, "")
                 .wide(Width::Fill(150))
                 .under("Ứng &dụng khác:"),
             button(ID_APP_ADD, "Dùng &E"),
+            button(ID_APP_ADD_V, "Dùng &V"),
         ])
         .after(8),
     ];

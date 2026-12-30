@@ -1,4 +1,5 @@
-//! Bộ cài Phím Mộc: `phimmoc-setup.exe [--install | --uninstall [--keep-settings]] [--silent]`.
+//! Bộ cài Phím Mộc:
+//! `phimmoc-setup.exe [--install [--hide-windows-keyboards] | --uninstall [--keep-settings]] [--silent]`.
 //!
 //! Chia làm hai phần vì tài khoản nâng quyền có thể khác tài khoản đang dùng máy:
 //! - Phần **máy** (cần Admin, bản sao của chính chương trình này chạy qua UAC): chép DLL vào
@@ -25,10 +26,7 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND};
 use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
-use windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_AMD64;
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, INFINITE, IsWow64Process2, WaitForSingleObject,
-};
+use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{
     IsUserAnAdmin, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
@@ -38,6 +36,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 pub(crate) use phimmoc_config::Result;
+
+/// Việc đã xong, nhưng có điều người dùng cần biết.
+pub(crate) type Note = Option<String>;
+
+/// Mã thoát khi đã xong mà có [`Note`]. Phần máy cũng báo về bằng mã này.
+const DONE_WITH_NOTE: u32 = 3;
 
 const TITLE: PCWSTR = w!("Phím Mộc");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -50,15 +54,8 @@ fn message(text: &str, style: MESSAGEBOX_STYLE) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), TITLE, style) };
 }
 
-/// Bản hiện tại chỉ có DLL x64 và x86. Máy ARM64 cần DLL ARM64: không cài nửa vời.
-fn supported_machine() -> bool {
-    let (mut process, mut native) = Default::default();
-    unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) }.is_ok()
-        && native == IMAGE_FILE_MACHINE_AMD64
-}
-
 /// Chạy phần máy: ngay trong tiến trình này nếu đã có quyền, không thì qua hộp thoại UAC.
-fn machine_step(uninstall: bool, silent: bool, parent: HWND) -> Result<()> {
+fn machine_step(uninstall: bool, silent: bool, parent: HWND) -> Result<Note> {
     if unsafe { IsUserAnAdmin() }.as_bool() {
         return if uninstall {
             machine::uninstall()
@@ -97,39 +94,57 @@ fn machine_step(uninstall: bool, silent: bool, parent: HWND) -> Result<()> {
         let got = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
         got.map_err(|e| e.to_string())?;
-        if code == 0 {
-            Ok(())
-        } else {
+        match code {
+            0 => Ok(None),
+            DONE_WITH_NOTE if uninstall => Ok(Some(task::NOT_REMOVED.into())),
+            DONE_WITH_NOTE => Ok(Some(task::NOT_ADDED.into())),
             // Tiến trình có quyền đã hiện lý do cụ thể.
-            Err("Phần cần quyền quản trị không hoàn tất.".into())
+            _ => Err("Phần cần quyền quản trị không hoàn tất.".into()),
         }
     }
 }
 
-const NOT_X64: &str = "Bản này chỉ dùng cho Windows 64-bit (x64), chưa hỗ trợ máy ARM.";
+const NOT_HIDDEN: &str = "Chưa ẩn được bàn phím Telex, VNI có sẵn của Windows. Muốn ẩn thì mở Settings → Time & language → Language & region, bấm dấu ba chấm ở Tiếng Việt → Language options, rồi bỏ chúng khỏi mục Keyboards.";
 
-fn install(silent: bool, parent: HWND) -> Result<()> {
-    if !supported_machine() {
-        return Err(NOT_X64.into());
+/// `hide`: người dùng đồng ý ẩn bàn phím Telex, VNI có sẵn của Windows.
+fn install(silent: bool, hide: bool, parent: HWND) -> Result<Note> {
+    if let Some(why) = machine::unsupported() {
+        return Err(why.into());
     }
     let was_keeping = user::stop_keeping();
     let prepared = user::prepare();
-    if let Err(e) = prepared
+    let mut note = match prepared
         .clone()
         .and_then(|_| machine_step(false, silent, parent))
     {
-        if prepared == Ok(true) {
-            let _ = user::undo_prepare();
+        Ok(note) => note,
+        Err(e) => {
+            if prepared == Ok(true) {
+                let _ = user::undo_prepare();
+            }
+            // Không cấp quyền quản trị thì bản cũ còn nguyên: chạy lại chương trình vừa tắt.
+            if was_keeping {
+                keep_choice(silent);
+            }
+            return Err(e);
         }
-        // Không cấp quyền quản trị thì bản cũ còn nguyên: chạy lại chương trình vừa tắt.
-        if was_keeping {
-            keep_choice(silent);
-        }
-        return Err(e);
-    }
+    };
     let enabled = user::enable();
+    // Phím Mộc chưa vào được danh sách thì đừng ẩn bàn phím Tiếng Việt đang dùng được.
+    if hide && enabled.is_ok() && user::hide_windows_keyboards().is_err() {
+        note = Some(note.map_or_else(|| NOT_HIDDEN.into(), |n| format!("{n}\n\n{NOT_HIDDEN}")));
+    }
     keep_choice(silent);
-    enabled
+    finish(enabled, note)
+}
+
+/// Phần của người dùng hỏng thì vẫn nói luôn điều phần máy cần báo.
+fn finish(result: Result<()>, note: Note) -> Result<Note> {
+    match (result, note) {
+        (Ok(()), note) => Ok(note),
+        (Err(e), Some(note)) => Err(format!("{e}\n\n{note}")),
+        (Err(e), None) => Err(e),
+    }
 }
 
 /// Chạy chương trình nhớ bàn phím ngay, không đợi tới lần đăng nhập sau. Bộ cài đang có quyền quản trị
@@ -145,22 +160,37 @@ fn keep_choice(silent: bool) {
 }
 
 /// `keep`: để lại bảng gõ tắt và cài đặt của người dùng.
-fn uninstall(silent: bool, keep: bool, parent: HWND) -> Result<()> {
+fn uninstall(silent: bool, keep: bool, parent: HWND) -> Result<Note> {
     // Bỏ khỏi danh sách bàn phím trước, lúc DLL còn đăng ký. Lỗi ở đây không chặn việc gỡ.
     let was_keeping = user::stop_keeping();
-    let user = user::disable();
-    if let Err(e) = machine_step(true, silent, parent) {
+    let restored = user::disable();
+    let note = match machine_step(true, silent, parent) {
+        Ok(note) => note,
         // Không cấp quyền quản trị thì bộ gõ còn nguyên: đưa bàn phím trở lại, không để người
         // dùng mất bộ gõ (và mất bảng gõ tắt) trong khi bộ cài báo là chưa thay đổi gì.
-        if !user::find_problems().contains(&user::Problem::NotInstalled) {
-            let _ = user::enable();
+        Err(e) if !user::find_problems().contains(&user::Problem::NotInstalled) => {
+            let _ = restored.undo();
             if was_keeping {
                 keep_choice(silent);
             }
+            return Err(e);
         }
-        return Err(e);
-    }
-    user.and(user::forget(keep))
+        Err(e) => {
+            return Err(format!(
+                "{e}\n\nGõ tắt, cài đặt của bạn và những gì Phím Mộc nhớ để trả bàn phím Windows như cũ \
+                 còn nguyên. Gỡ lại lần nữa để làm nốt."
+            ));
+        }
+    };
+    let forgotten = user::forget(keep, &restored);
+    let result = match restored.problem() {
+        Some(what) => Err(format!(
+            "Đã gỡ bộ gõ, nhưng chưa trả lại được {what}.\n\nPhím Mộc còn giữ giá trị cũ của phần này: cài \
+             lại rồi gỡ lần nữa thì được trả lại."
+        )),
+        None => forgotten,
+    };
+    finish(result, note)
 }
 
 /// Từ đây mọi DLL nạp theo tên chỉ được lấy từ System32, không lấy trong thư mục chứa bộ cài (thường là
@@ -188,33 +218,42 @@ fn main() {
         } else {
             machine::uninstall()
         };
-        if let Err(e) = result {
-            if !silent {
-                message(&e, MB_ICONERROR);
+        match result {
+            Ok(None) => return,
+            Ok(Some(_)) => std::process::exit(DONE_WITH_NOTE as i32),
+            Err(e) => {
+                if !silent {
+                    message(&e, MB_ICONERROR);
+                }
+                std::process::exit(1);
             }
-            std::process::exit(1);
         }
-        return;
     }
 
     let removing = has("--uninstall");
     let result = if !silent {
-        if removing || supported_machine() {
-            ui::run(removing)
-        } else {
-            Err(NOT_X64.into())
+        match machine::unsupported().filter(|_| !removing) {
+            Some(why) => Err(why.into()),
+            None => ui::run(removing).map(|()| None),
         }
     } else if removing {
         uninstall(true, has("--keep-settings"), HWND::default())
     } else {
-        install(true, HWND::default())
+        install(true, has("--hide-windows-keyboards"), HWND::default())
     };
-    if let Err(e) = result {
-        if !silent {
-            message(&e, MB_ICONERROR);
+    match result {
+        Ok(None) => {}
+        Ok(Some(note)) => {
+            eprintln!("{note}");
+            std::process::exit(DONE_WITH_NOTE as i32);
         }
-        eprintln!("{e}");
-        std::process::exit(1);
+        Err(e) => {
+            if !silent {
+                message(&e, MB_ICONERROR);
+            }
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
     }
 }
 

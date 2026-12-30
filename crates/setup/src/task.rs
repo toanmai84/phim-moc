@@ -16,6 +16,10 @@ use crate::machine::{SETTINGS, windows_dir};
 
 const NAME: &str = "PhimMoc";
 
+/// Hai việc này hỏng thì bộ gõ vẫn cài được, gỡ được: chỉ báo cho người dùng biết.
+pub(crate) const NOT_ADDED: &str = "Chưa tạo được tác vụ PhimMoc trong Task Scheduler của Windows. Bộ gõ vẫn dùng bình thường, chỉ là sau khi đăng nhập hay mở khoá màn hình, nếu thấy ENG thì bạn bấm Win+Space để chọn lại Phím Mộc. Chạy lại bộ cài để thử tạo lần nữa.";
+pub(crate) const NOT_REMOVED: &str = "Chưa xoá được tác vụ PhimMoc trong Task Scheduler của Windows. Chương trình của nó đã gỡ nên nó không chạy được gì nữa. Muốn xoá hẳn thì mở Task Scheduler, bấm chuột phải vào PhimMoc rồi chọn Delete.";
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -89,9 +93,12 @@ pub(crate) fn add(dir: &Path) -> Result<()> {
     result
 }
 
-/// Không có tác vụ (cài từ bản cũ, hoặc người dùng đã xoá) thì thôi.
-pub(crate) fn remove() {
-    let _ = schtasks(&["/Delete", "/F", "/TN", NAME]);
+/// Không có tác vụ (cài từ bản cũ, hoặc người dùng đã xoá) thì coi như xong.
+pub(crate) fn remove() -> Result<()> {
+    // Mỗi tác vụ là một tệp ở đây. Lời báo lỗi của schtasks theo ngôn ngữ của Windows, không phân biệt được.
+    let file = windows_dir().join(r"System32\Tasks").join(NAME);
+    let result = schtasks(&["/Delete", "/F", "/TN", NAME]);
+    if file.exists() { result } else { Ok(()) }
 }
 
 #[cfg(test)]

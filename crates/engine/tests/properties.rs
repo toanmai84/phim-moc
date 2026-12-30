@@ -1,8 +1,8 @@
 //! Property test: engine không panic và luôn giữ các bất biến với mọi chuỗi phím.
 
 use phimmoc_engine::{
-    Charset, Engine, InputMethod, LetterStyle, MAX_WORD_KEYS, Options, Rescuer, ToneStyle,
-    convert_charset, detect_charset, restyle,
+    Charset, Engine, Extent, InputMethod, LetterStyle, MAX_WORD_KEYS, Macros, Options, Rescuer,
+    ToneStyle, convert_charset, detect_charset, restyle,
 };
 use proptest::prelude::*;
 use unicode_normalization::UnicodeNormalization;
@@ -99,8 +99,11 @@ fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
                     let length = text.chars().count();
                     prop_assert!(edit.delete <= length, "xoá quá cả văn bản");
                     let mut removed = text.chars().skip(length - edit.delete);
-                    let in_words =
-                        |c: char| c.is_alphabetic() || matches!(c, ' ' | '\u{a0}' | '\'' | '’');
+                    // "[", "]" cũng là phím của từ khi chúng gõ ra "ơ", "ư".
+                    let bracket = |c| options.bracket_vowels && matches!(c, '[' | ']');
+                    let in_words = |c: char| {
+                        c.is_alphabetic() || bracket(c) || matches!(c, ' ' | '\u{a0}' | '\'' | '’')
+                    };
                     prop_assert!(removed.all(in_words), "xoá lấn ra ngoài các từ: {text:?}");
                     prop_assert!(edit.insert.ends_with(*k));
                 }
@@ -292,22 +295,22 @@ proptest! {
     fn rescue_can_be_undone(
         o in options(),
         text in "([a-zA-Z]{1,7}[0-9]?[ ,.\\-/\n]|(ddi|nhaf|hocj|the|is|lít|bét|ở) |\\PC){0,14}",
-        cut in any::<bool>(),
+        extent in prop::sample::select(vec![Extent::Line, Extent::Cut, Extent::Selection]),
     ) {
         let mut rescuer = Rescuer::default();
-        if let Some(rescue) = rescuer.rescue(&text, cut, &o) {
+        if let Some(rescue) = rescuer.rescue(&text, extent, &o) {
             let count = text.chars().count();
             prop_assert!(rescue.delete <= count);
             let kept: String = text.chars().take(count - rescue.delete).collect();
             let fixed = kept.clone() + &rescue.insert;
             prop_assert_ne!(&fixed, &text);
-            let back = rescuer.rescue(&fixed, cut, &o);
+            let back = rescuer.rescue(&fixed, extent, &o);
             let restored = back.map(|back| {
                 let keep = fixed.chars().count() - back.delete;
                 fixed.chars().take(keep).chain(back.insert.chars()).collect::<String>()
             });
             prop_assert_eq!(restored, Some(text));
-            prop_assert_eq!(rescuer.rescue("", cut, &o), None);
+            prop_assert_eq!(rescuer.rescue("", extent, &o), None);
         }
     }
 }
@@ -328,5 +331,40 @@ proptest! {
         }
         let plain = restyle(&text, LetterStyle::NoMarks);
         prop_assert!(!plain.to_lowercase().chars().any(|c| !c.is_ascii() && VIETNAMESE.contains(c)));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Gõ tắt ở ô gõ thẳng: chữ sắp thay luôn nằm ở cuối, là cả một từ, và là chữ tắt đã lưu.
+    #[test]
+    fn a_macro_typed_straight_only_replaces_its_own_name(
+        o in options(),
+        names in prop::collection::vec("[a-zđơư]{1,4}", 1..6),
+        before in "[ -~đĐơƯấß\u{301}😀]{0,12}|\\PC{0,12}",
+        pick in any::<prop::sample::Index>(),
+        glue in "[ ,(.@/0-9a-z]?",
+        upper in any::<bool>(),
+    ) {
+        let mut macros = Macros::default();
+        for name in &names {
+            prop_assert!(macros.insert(name, "Nội dung.").is_ok());
+        }
+        let name = pick.get(&names);
+        let name = if upper { name.to_uppercase() } else { name.clone() };
+        for text in [before.clone(), format!("{before}{glue}{name}")] {
+            let Some((typed, put)) = macros.expand_before(&text, &o) else { continue };
+            prop_assert!(!typed.is_empty() && typed.chars().all(char::is_alphabetic));
+            prop_assert!(text.ends_with(&typed));
+            let ahead = text[..text.len() - typed.len()].chars().next_back();
+            prop_assert!(!ahead.is_some_and(|c| c.is_alphanumeric() || "@./".contains(c)));
+            prop_assert_eq!(put.to_lowercase(), "nội dung.");
+            // Hỏi lại cùng một phím thì không thay thêm lần nữa.
+            let after = format!("{}{put}", &text[..text.len() - typed.len()]);
+            prop_assert_eq!(macros.expand_before(&after, &o), None);
+        }
+        let alone = macros.expand_before(&name, &o);
+        prop_assert!(alone.is_some_and(|(typed, _)| typed == name));
     }
 }

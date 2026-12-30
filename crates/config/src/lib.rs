@@ -6,14 +6,18 @@
 //! mặc định.
 //!
 //! - `Config\InputMethod`: kiểu gõ; `OldToneStyle`: đặt dấu kiểu cũ (òa, úy); `SpellCheck`: kiểm
-//!   tra chính tả; `FixSpelling`: sửa chữ viết sai (hỏi với ngã…); `ToggleKey`: phím tắt đổi V/E; `VietnameseInPassword`: bỏ dấu cả ở ô mật khẩu;
+//!   tra chính tả; `FixSpelling`: sửa chữ viết sai (hỏi với ngã…); `ToggleKey`: phím tắt đổi V/E; `VietnameseInPassword`: bỏ dấu cả ở ô mật khẩu, ô email;
 //!   `BracketVowels`: Telex, phím `[` `]` ra ơ, ư.
 //!   `QuickConsonants`: gõ nhanh phụ âm (cc ra ch, g cuối từ ra ng).
 //!   `EscUndoesMarks`: Esc trả lại nguyên phím của từ đang gõ. `UseMacros`: dùng gõ tắt.
 //!   `TwiceRescues`: bấm phím đổi V/E hai lần liền thì chữa câu vừa gõ sai chế độ.
 //!   `ShowModeAtCaret`: đổi V/E thì hiện phím gỗ V/E cạnh con trỏ.
+//!   `Capitalize`: tự viết hoa đầu câu.
 //!   Dùng chung mọi nơi.
 //! - `Macros\<chữ tắt>`: nội dung gõ tắt (chữ tắt viết thường).
+//! - `Output\<tên exe>`: cách đưa chữ vào ứng dụng ([`Output`]). Chỉ có ứng dụng mà người dùng đã tự chọn.
+//! - `Capitals\<tên exe>`: 0 = ứng dụng này không tự viết hoa đầu câu, 1 = có, khác với mặc định của nó
+//!   ([`capitalizes_by_default`]).
 //! - `Modes\<tên exe>`: chế độ của từng ứng dụng, 1 = tiếng Anh, 0 = tiếng Việt. Chỉ có
 //!   ứng dụng mà người dùng đã từng bấm đổi V/E.
 //!
@@ -34,7 +38,7 @@ pub use toggle::ToggleKey;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use phimmoc_engine::{InputMethod, Macros, ToneStyle};
+use phimmoc_engine::{Charset, InputMethod, Macros, ToneStyle};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -58,6 +62,7 @@ pub const ESC_UNDOES_MARKS: &str = "EscUndoesMarks";
 pub const USE_MACROS: &str = "UseMacros";
 pub const TWICE_RESCUES: &str = "TwiceRescues";
 pub const SHOW_MODE_AT_CARET: &str = "ShowModeAtCaret";
+pub const CAPITALIZE: &str = "Capitalize";
 pub const TOGGLE_KEY: &str = "ToggleKey";
 pub const VIETNAMESE_IN_PASSWORD: &str = "VietnameseInPassword";
 
@@ -149,6 +154,10 @@ pub fn use_macros_setting(on: bool) -> Setting {
     (USE_MACROS, u32::from(on))
 }
 
+pub fn capitalize_setting(on: bool) -> Setting {
+    (CAPITALIZE, u32::from(on))
+}
+
 pub fn rescue_setting(on: bool) -> Setting {
     (TWICE_RESCUES, u32::from(on))
 }
@@ -181,6 +190,7 @@ pub fn parse_setting(text: &str) -> Option<Setting> {
         (QUICK_CONSONANTS, 1),
         (ESC_UNDOES_MARKS, 1),
         (USE_MACROS, 1),
+        (CAPITALIZE, 1),
         (TWICE_RESCUES, 1),
         (SHOW_MODE_AT_CARET, 1),
         (VIETNAMESE_IN_PASSWORD, 1),
@@ -194,21 +204,33 @@ pub fn save((name, value): Setting) -> Result<()> {
     set_dword(HKEY_CURRENT_USER, &config_key(), name, value)
 }
 
-/// Cài đặt này đã nằm trong registry chưa.
-pub fn is_saved((name, value): Setting) -> bool {
-    get_dword(HKEY_CURRENT_USER, &config_key(), name) == Some(value)
+/// Giá trị đang nằm trong registry của một cài đặt chung.
+pub fn saved(name: &str) -> Option<u32> {
+    get_dword(HKEY_CURRENT_USER, &config_key(), name)
 }
 
 /// Các cài đặt chung, đọc từ một lần mở khoá. Chưa lưu gì hay không đọc được thì là mặc định.
-pub struct Config(Option<registry::Key>);
+pub struct Config {
+    key: Option<registry::Key>,
+    chosen: Vec<Setting>,
+}
 
 impl Config {
     pub fn open() -> Self {
-        Self(registry::Key::open(HKEY_CURRENT_USER, &config_key()))
+        Self::open_with(Vec::new())
+    }
+
+    /// `chosen`: những lựa chọn vừa có, dùng thay cho giá trị trong registry.
+    pub fn open_with(chosen: Vec<Setting>) -> Self {
+        let key = registry::Key::open(HKEY_CURRENT_USER, &config_key());
+        Self { key, chosen }
     }
 
     fn read(&self, name: &str) -> Option<u32> {
-        self.0.as_ref()?.dword(name)
+        match self.chosen.iter().find(|(n, _)| *n == name) {
+            Some(&(_, value)) => Some(value),
+            None => self.key.as_ref()?.dword(name),
+        }
     }
 
     /// Kiểu gõ đã lưu; chưa lưu, không đọc được hoặc giá trị lạ thì là Telex.
@@ -258,6 +280,11 @@ impl Config {
         self.read(USE_MACROS) != Some(0)
     }
 
+    /// Tự viết hoa đầu câu; chưa lưu thì không.
+    pub fn capitalize(&self) -> bool {
+        self.read(CAPITALIZE) == Some(1)
+    }
+
     /// Bấm phím đổi V/E hai lần liền thì chữa câu vừa gõ; chưa lưu thì có.
     pub fn twice_rescues(&self) -> bool {
         self.read(TWICE_RESCUES) != Some(0)
@@ -268,7 +295,7 @@ impl Config {
         self.read(SHOW_MODE_AT_CARET) != Some(0)
     }
 
-    /// Bỏ dấu cả ở ô mật khẩu; chưa lưu thì không (gõ thẳng).
+    /// Bỏ dấu cả ở ô mật khẩu, ô email; chưa lưu thì không (gõ thẳng).
     pub fn vietnamese_in_password(&self) -> bool {
         self.read(VIETNAMESE_IN_PASSWORD) == Some(1)
     }
@@ -378,6 +405,98 @@ fn parent_name() -> Option<String> {
     Some(String::from_utf16_lossy(&name[..end]))
 }
 
+/// Cách đưa chữ vào một ứng dụng.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Output {
+    #[default]
+    Normal,
+    /// Gõ thẳng: thay chữ ngay trong hàng đợi của ứng dụng, cho nơi tắt bộ gõ (game…).
+    Direct,
+    /// Chữ ra theo bảng mã cũ TCVN3, cho font .VnTime.
+    Tcvn3,
+    /// Chữ ra theo bảng mã cũ VNI Windows, cho font VNI-Times.
+    Vni,
+}
+
+impl Output {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Direct, Self::Tcvn3, Self::Vni];
+
+    /// Bảng mã của chữ nằm trong ứng dụng.
+    pub fn charset(self) -> Charset {
+        match self {
+            Self::Normal | Self::Direct => Charset::Unicode,
+            Self::Tcvn3 => Charset::Tcvn3,
+            Self::Vni => Charset::Vni,
+        }
+    }
+
+    fn from_code(code: u32) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|o| *o as u32 == code)
+            .unwrap_or_default()
+    }
+}
+
+fn output_key() -> String {
+    format!(r"{}\Output", root())
+}
+
+/// Cách đưa chữ vào `app`; chưa chọn hoặc giá trị lạ thì như thường.
+pub fn output_of(app: &str) -> Output {
+    get_dword(HKEY_CURRENT_USER, &output_key(), app).map_or(Output::Normal, Output::from_code)
+}
+
+/// Cách đưa chữ vào ứng dụng hiện tại.
+pub fn app_output() -> Output {
+    mode_owner().map_or(Output::Normal, output_of)
+}
+
+/// `app`: như ở [`save_app_mode`].
+pub fn save_app_output(app: &str, output: Output) -> Result<()> {
+    match output {
+        Output::Normal => delete_value(HKEY_CURRENT_USER, &output_key(), app),
+        _ => set_dword(HKEY_CURRENT_USER, &output_key(), app, output as u32),
+    }
+}
+
+fn capitals_key() -> String {
+    format!(r"{}\Capitals", root())
+}
+
+/// Nơi viết mã, gõ lệnh: dòng mới không phải là câu mới.
+const CODE_APPS: [&str; 9] = [
+    "code.exe",
+    "code - insiders.exe",
+    "vscodium.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "zed.exe",
+    "devenv.exe",
+    "windowsterminal.exe",
+    "wezterm-gui.exe",
+];
+
+/// Người dùng chưa chọn riêng cho `app` thì có tự viết hoa đầu câu ở đó không.
+pub fn capitalizes_by_default(app: &str) -> bool {
+    !CODE_APPS.contains(&app)
+}
+
+/// Có tự viết hoa đầu câu ở `app` không, khi đã bật cài đặt chung ([`Config::capitalize`]).
+pub fn capitalizes_in(app: &str) -> bool {
+    get_dword(HKEY_CURRENT_USER, &capitals_key(), app)
+        .map_or_else(|| capitalizes_by_default(app), |v| v != 0)
+}
+
+/// `app`: như ở [`save_app_mode`].
+pub fn save_app_capitals(app: &str, on: bool) -> Result<()> {
+    if on == capitalizes_by_default(app) {
+        delete_value(HKEY_CURRENT_USER, &capitals_key(), app)
+    } else {
+        set_dword(HKEY_CURRENT_USER, &capitals_key(), app, u32::from(on))
+    }
+}
+
 fn modes_key() -> String {
     format!(r"{}\Modes", root())
 }
@@ -390,18 +509,32 @@ pub fn app_english() -> Option<bool> {
     read(owner).or_else(|| (own == CONSOLE).then(|| read(own)).flatten())
 }
 
-/// Các ứng dụng đã nhớ chế độ, xếp theo tên (`true`: tiếng Anh).
-pub fn app_modes() -> Vec<(String, bool)> {
-    let key = modes_key();
-    let mut modes: Vec<_> = registry::value_names(HKEY_CURRENT_USER, &key)
-        .into_iter()
-        .filter_map(|name| {
-            let value = get_dword(HKEY_CURRENT_USER, &key, &name)?;
-            Some((name, value != 0))
+/// Những gì đang nhớ về một ứng dụng.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub name: String,
+    pub english: bool,
+    pub output: Output,
+    /// Tự viết hoa đầu câu, khi đã bật cài đặt chung.
+    pub capitals: bool,
+}
+
+/// Các ứng dụng đã nhớ chế độ hay cách gõ, xếp theo tên.
+pub fn apps() -> Vec<App> {
+    let names = |key: String| registry::value_names(HKEY_CURRENT_USER, &key);
+    let mut all = names(modes_key());
+    all.extend(names(output_key()));
+    all.extend(names(capitals_key()));
+    all.sort();
+    all.dedup();
+    all.into_iter()
+        .map(|name| App {
+            english: get_dword(HKEY_CURRENT_USER, &modes_key(), &name).is_some_and(|v| v != 0),
+            output: output_of(&name),
+            capitals: capitalizes_in(&name),
+            name,
         })
-        .collect();
-    modes.sort();
-    modes
+        .collect()
 }
 
 /// `app`: tên file chạy viết thường (từ [`app_name`] hoặc [`parse_app`]).
@@ -409,8 +542,10 @@ pub fn save_app_mode(app: &str, english: bool) -> Result<()> {
     set_dword(HKEY_CURRENT_USER, &modes_key(), app, u32::from(english))
 }
 
-/// Quên chế độ của một ứng dụng: lần mở sau nó bắt đầu bằng tiếng Việt.
+/// Quên một ứng dụng: lần mở sau nó bắt đầu bằng tiếng Việt, gõ như thường.
 pub fn forget_app(app: &str) -> Result<()> {
+    save_app_output(app, Output::Normal)?;
+    delete_value(HKEY_CURRENT_USER, &capitals_key(), app)?;
     delete_value(HKEY_CURRENT_USER, &modes_key(), app)
 }
 

@@ -89,6 +89,21 @@ pub fn detect_charset(text: &str) -> Charset {
     best.0
 }
 
+/// Đọc chữ của một ô được cho là dùng bảng mã `charset`. `None` khi không chắc: có bảng mã khác đọc hợp hơn, hoặc
+/// ghi lại thì không ra đúng như cũ.
+pub fn read_charset(text: &str, charset: Charset) -> Option<String> {
+    if charset == Charset::Unicode || text.is_ascii() {
+        return Some(text.to_string());
+    }
+    let own = score(text, charset);
+    let likely = [Charset::Unicode, Charset::Tcvn3, Charset::Vni]
+        .into_iter()
+        .all(|other| score(text, other) <= own);
+    let unicode = convert_charset(text, charset, Charset::Unicode);
+    let same = own > 0 && likely && convert_charset(&unicode, Charset::Unicode, charset) == text;
+    same.then_some(unicode)
+}
+
 /// Số từ có dấu đọc được trừ số từ có dấu không đọc được, khi đọc theo bảng mã `charset`.
 fn score(text: &str, charset: Charset) -> i64 {
     // Chữ cái ngoài Latin-1 (ạ, ế, ơ, đ) hay dấu rời: không thể là văn bản 8 bit.
@@ -381,6 +396,26 @@ mod tests {
             let old = convert_charset(SAMPLE, Unicode, charset);
             assert_eq!(detect_charset(&old), charset);
             assert_eq!(convert_charset(&old, charset, Unicode), SAMPLE);
+        }
+    }
+
+    #[test]
+    fn a_box_is_read_only_when_its_charset_is_certain() {
+        for (charset, text, read) in [
+            (Tcvn3, "TiÕng ViÖt ", Some("Tiếng Việt ")),
+            (Vni, "Tieáng Vieät ", Some("Tiếng Việt ")),
+            (Tcvn3, "plain text", Some("plain text")),
+            (Tcvn3, "Tiếng Việt ", None),
+            (Vni, "TiÕng ViÖt ", None),
+            (Tcvn3, "Tieáng Vieät ", None),
+            (Vni, "30°C ", None),
+            (Unicode, "TiÕng", Some("TiÕng")),
+        ] {
+            assert_eq!(
+                read_charset(text, charset).as_deref(),
+                read,
+                "{charset:?} {text}"
+            );
         }
     }
 

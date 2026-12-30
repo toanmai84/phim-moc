@@ -245,6 +245,33 @@ fn tones(word: &Word) -> Option<u8> {
     Some(tones_at(row, column(&letters)).unwrap_or(0))
 }
 
+/// Mọi chữ có trong bảng, dấu thanh đặt kiểu mới.
+#[cfg(test)]
+pub(crate) fn all() -> Vec<String> {
+    use Tone::{Acute, Dot, Grave, Hook, None, Tilde};
+    const EACH: [Tone; 6] = [None, Grave, Acute, Hook, Tilde, Dot];
+    let mut all = vec![];
+    for (initial, row) in ROWS {
+        for (rime, tones) in RIMES.split(' ').zip(row.bytes()) {
+            let there = |t: &Tone| (tones - b'0') & 1 << *t as u8 != 0;
+            for tone in EACH.into_iter().filter(there) {
+                let letters = format!("{initial}{rime}")
+                    .chars()
+                    .map(|c| {
+                        let (base, mark, _) = syllable::take_apart(c);
+                        let mut letter = Letter::from_key(base);
+                        letter.mark = mark;
+                        letter
+                    })
+                    .collect();
+                let word = Word { letters, tone };
+                all.push(syllable::render(&word, crate::ToneStyle::Modern));
+            }
+        }
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

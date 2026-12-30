@@ -5,7 +5,9 @@
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
+use std::time::Instant;
 
+use phimmoc_engine::Extent;
 use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, ITfRange, TF_ANCHOR_END, TF_ANCHOR_START,
     TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READWRITE, TF_ES_SYNC, TF_SELECTION,
@@ -13,18 +15,18 @@ use windows::Win32::UI::TextServices::{
 use windows::core::{Result, implement};
 
 use crate::service::{
-    Shared, focused_context, is_imm32, open_word, set_english, settle_word, takes_text,
-    update_or_give_up,
+    Shared, edit_when_free, focused_context, is_busy, is_imm32, open_word, same_object,
+    set_english, settle_word, show_mode, takes_text, update_or_give_up,
 };
 use crate::thread::ThreadBound;
 use crate::trace::trace;
-use crate::{boxes, guard};
+use crate::{boxes, coding, guard, late};
 
 /// Đọc nhiều nhất bao nhiêu đơn vị UTF-16 trước con trỏ. Ô nào có thứ không phải chữ trong đoạn dài thì thử
 /// lại với đoạn ngắn.
 const READ: [usize; 2] = [1000, 128];
 
-/// Chữa câu ở ô đang gõ rồi đổi sang chế độ nên dùng tiếp. `false`: không có gì để chữa.
+/// Chữa câu ở ô đang gõ rồi đổi sang chế độ nên dùng tiếp. `false`: không có gì để chữa, hay phải đợi ứng dụng rảnh.
 pub(crate) fn run(state: &Shared, ctx: Option<&ITfContext>) -> bool {
     let Some(ctx) = ctx.cloned().or_else(|| focused_context(state)) else {
         return false;
@@ -48,12 +50,21 @@ pub(crate) fn run(state: &Shared, ctx: Option<&ITfContext>) -> bool {
 fn in_context(state: &Shared, ctx: &ITfContext) -> Option<bool> {
     let tid = state.borrow().client_id;
     let fixed = Answer::default();
-    let session: ITfEditSession = RescueSession {
-        inner: ThreadBound::new((state.clone(), ctx.clone(), fixed.clone())),
-    }
-    .into();
+    let session = |later: bool| -> ITfEditSession {
+        RescueSession {
+            inner: ThreadBound::new((state.clone(), ctx.clone(), fixed.clone())),
+            later,
+        }
+        .into()
+    };
     let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
-    let asked = unsafe { ctx.RequestEditSession(tid, &session, flags) };
+    let asked = unsafe { ctx.RequestEditSession(tid, &session(false), flags) };
+    if is_busy(&asked) {
+        state.borrow_mut().rescue_asked = Some(Instant::now());
+        let later = edit_when_free(ctx, tid, &session(true));
+        trace!("ứng dụng đang bận, chữa câu sau: {later:?}");
+        return fixed.get();
+    }
     let Some(vietnamese) = fixed.get() else {
         trace!("không chữa: {asked:?}");
         return None;
@@ -69,12 +80,26 @@ type Answer = Rc<Cell<Option<bool>>>;
 #[implement(ITfEditSession)]
 struct RescueSession {
     inner: ThreadBound<(Shared, ITfContext, Answer)>,
+    /// Đã phải xếp hàng đợi ứng dụng: người gọi không đợi, nên tự chốt và tự đổi chế độ.
+    later: bool,
+}
+
+/// Đợi tới giờ thì người dùng còn muốn chữa không: chưa bấm phím nào khác, vẫn ở ô ấy, và chưa quá lâu.
+fn is_still_wanted(state: &Shared, ctx: &ITfContext) -> bool {
+    let asked = state.borrow_mut().rescue_asked.take();
+    asked.is_some_and(|asked| asked.elapsed() <= late::BEHIND)
+        && state.borrow().composed.is_empty()
+        && focused_context(state).is_some_and(|now| same_object(&now, ctx))
 }
 
 impl ITfEditSession_Impl for RescueSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
         guard(|| {
             let (state, ctx, fixed) = self.inner.get()?;
+            if self.later && !is_still_wanted(state, ctx) {
+                trace!("thôi chữa câu: đã gõ tiếp, đã sang ô khác hay đợi quá lâu");
+                return Ok(());
+            }
             let mut selection = [TF_SELECTION::default()];
             let mut fetched = 0u32;
             unsafe { ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)? };
@@ -87,10 +112,10 @@ impl ITfEditSession_Impl for RescueSession_Impl {
             } else {
                 read_selected(&range, ec)
             };
-            let Some((text, cut)) = read else {
+            let Some((text, extent)) = read else {
                 return Ok(());
             };
-            let rescue = state.borrow_mut().rescue(&text, cut);
+            let rescue = state.borrow_mut().rescue(&text, extent);
             let Some(rescue) = rescue else { return Ok(()) };
             let old = tail(&text, rescue.delete);
             let opened = select_tail(&range, ec, old).and_then(|found| {
@@ -102,6 +127,11 @@ impl ITfEditSession_Impl for RescueSession_Impl {
             if matches!(opened, Ok(true)) {
                 state.borrow_mut().rescued(&rescue);
                 fixed.set(Some(rescue.vietnamese));
+                if self.later {
+                    update_or_give_up(state, ctx, true);
+                    set_english(state, !rescue.vietnamese);
+                    show_mode(state);
+                }
             } else {
                 state.borrow_mut().rescuer.forget();
             }
@@ -112,14 +142,14 @@ impl ITfEditSession_Impl for RescueSession_Impl {
 
 /// Thu `range` về đoạn `old` ở cuối nó; `false` nếu chữ trong ô không đúng như vậy.
 fn select_tail(range: &ITfRange, ec: u32, old: &str) -> Result<bool> {
-    let length = old.encode_utf16().count();
-    let back = -(length as i32);
+    let old = coding::wide(old);
+    let back = -(old.len() as i32);
     let mut moved = 0;
     unsafe {
         range.Collapse(ec, TF_ANCHOR_END)?;
         range.ShiftStart(ec, back, &mut moved, std::ptr::null())?;
     }
-    Ok(moved == back && read_all(range, ec, length)? == old)
+    Ok(moved == back && read_all(range, ec, old.len())? == old)
 }
 
 /// `count` ký tự cuối của `text`.
@@ -128,8 +158,8 @@ pub(crate) fn tail(text: &str, count: usize) -> &str {
     start.map_or("", |(at, _)| &text[at..])
 }
 
-/// Chữ trước con trỏ, và có bị cắt ngang ở đầu không. `None`: đoạn ấy có thứ không phải chữ, vị trí bị lệch.
-fn read_before(caret: &ITfRange, ec: u32, size: usize) -> Option<(String, bool)> {
+/// Chữ trước con trỏ. `None`: đoạn ấy có thứ không phải chữ, vị trí bị lệch.
+fn read_before(caret: &ITfRange, ec: u32, size: usize) -> Option<(String, Extent)> {
     let read = || {
         let mut moved = 0;
         let before = unsafe {
@@ -140,17 +170,23 @@ fn read_before(caret: &ITfRange, ec: u32, size: usize) -> Option<(String, bool)>
         };
         let moved = moved.unsigned_abs() as usize;
         let text = read_all(&before, ec, size)?;
-        let whole = text.encode_utf16().count() == moved;
-        Ok::<_, windows::core::Error>(whole.then_some((text, moved >= size)))
+        let whole = text.len() == moved;
+        let extent = if moved >= size {
+            Extent::Cut
+        } else {
+            Extent::Line
+        };
+        Ok::<_, windows::core::Error>(whole.then(|| (coding::read(&text), extent)))
     };
     read().ok().flatten()
 }
 
 /// Chữ đang bôi đen, nếu nằm gọn trong một dòng.
-fn read_selected(range: &ITfRange, ec: u32) -> Option<(String, bool)> {
-    let text = read_all(range, ec, READ[0] + 1).ok()?;
-    let fits = text.encode_utf16().count() <= READ[0] && !text.contains(is_break);
-    fits.then_some((text, false))
+fn read_selected(range: &ITfRange, ec: u32) -> Option<(String, Extent)> {
+    let units = read_all(range, ec, READ[0] + 1).ok()?;
+    let text = coding::read(&units);
+    let fits = units.len() <= READ[0] && !text.contains(is_break);
+    fits.then_some((text, Extent::Selection))
 }
 
 /// Hết một dòng, một đoạn hay một ô của bảng.
@@ -158,15 +194,13 @@ pub(crate) fn is_break(c: char) -> bool {
     c.is_control() && c != '\t'
 }
 
-/// Tối đa `size` đơn vị đầu của `range`. Nửa cặp surrogate (emoji bị cắt) thành dấu cách, để độ dài không đổi.
-fn read_all(range: &ITfRange, ec: u32, size: usize) -> Result<String> {
+/// Tối đa `size` đơn vị đầu của `range`.
+fn read_all(range: &ITfRange, ec: u32, size: usize) -> Result<Vec<u16>> {
     let mut buf = vec![0u16; size];
     let mut read = 0;
     unsafe { range.GetText(ec, 0, &mut buf, &mut read)? };
-    let units = buf.into_iter().take(read as usize);
-    Ok(char::decode_utf16(units)
-        .map(|c| c.unwrap_or(' '))
-        .collect())
+    buf.truncate(read as usize);
+    Ok(buf)
 }
 
 #[cfg(test)]

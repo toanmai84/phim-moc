@@ -143,6 +143,21 @@ impl Macros {
             Some(match_case(typed, text))
         })
     }
+
+    /// Chữ tắt nằm ở cuối `before`, gõ thẳng không qua bộ gõ (ô email), và nội dung thay cho nó. Chữ tắt có dấu câu
+    /// hay chữ số thì hỏi [`Symbols::expand`].
+    pub fn expand_before(&self, before: &str, options: &Options) -> Option<(String, String)> {
+        let start = before.rfind(|c: char| !c.is_alphabetic()).map_or(0, |at| {
+            at + before[at..].chars().next().map_or(0, char::len_utf8)
+        });
+        let (ahead, typed) = before.split_at(start);
+        if typed.is_empty() || ahead.chars().next_back().is_some_and(glues_word) {
+            return None;
+        }
+        let text = self.expand(&convert(typed, options), typed)?;
+        // Vừa thay xong mà ứng dụng hỏi lại cùng một phím.
+        (!before.ends_with(&text)).then(|| (typed.to_owned(), text))
+    }
 }
 
 /// Chữ tắt có dấu câu hay chữ số: "g.h", "h2o", "->".
@@ -173,11 +188,11 @@ impl Symbols {
     /// Chữ tắt dài nhất nằm ở cuối `before`, và nội dung thay cho nó. `next`: ký tự của phím kết thúc,
     /// `None` là Enter.
     pub fn expand(&self, before: &str, next: Option<char>) -> Option<(String, String)> {
-        let symbol = self
+        let (symbol, typed) = self
             .0
             .iter()
-            .filter(|s| s.ends(before))
-            .max_by_key(|s| s.name.chars().count())?;
+            .filter_map(|s| Some((s, s.at_end_of(before)?)))
+            .max_by_key(|(s, _)| s.name.chars().count())?;
         // Vừa thay xong mà ứng dụng hỏi lại cùng một phím: "1)" → "(1)" thì cũng tận cùng bằng "1)".
         if before.ends_with(&symbol.text) {
             return None;
@@ -194,32 +209,30 @@ impl Symbols {
         if next.is_some_and(longer) {
             return None;
         }
-        let typed = last_chars(before, symbol.name.chars().count());
         Some((typed.to_owned(), match_case(typed, &symbol.text)))
     }
 }
 
 impl Symbol {
-    fn ends(&self, before: &str) -> bool {
+    /// Đoạn cuối của `before` đúng là chữ tắt này, theo phím ("l.as") hay theo chữ hiện ra ("l.á"). Hai cách viết
+    /// có thể dài ngắn khác nhau.
+    fn at_end_of<'a>(&self, before: &'a str) -> Option<&'a str> {
         // Bảng có thể dài hàng nghìn mục: nhìn ký tự cuối trước đã.
-        let Some(last) = before.chars().next_back() else {
-            return false;
-        };
+        let last = before.chars().next_back()?;
         let same = |c: char| c == last || c.to_lowercase().eq(last.to_lowercase());
-        if !self.name.ends_with(same) && !self.shown.ends_with(same) {
-            return false;
-        }
-        let typed = last_chars(before, self.name.chars().count());
-        let lower = typed.to_lowercase();
-        if lower != self.name && lower != self.shown {
-            return false;
-        }
+        let typed = [&self.name, &self.shown].into_iter().find_map(|form| {
+            let typed = Some(form.as_str())
+                .filter(|form| form.ends_with(same))
+                .map(|form| last_chars(before, form.chars().count()))?;
+            (typed.to_lowercase() == *form).then_some(typed)
+        })?;
         let ahead = before[..before.len() - typed.len()].chars().next_back();
-        match self.name.chars().next() {
+        let alone = match self.name.chars().next() {
             Some(first) if first.is_alphanumeric() => !ahead.is_some_and(glues_word),
             // "xong->" thì được, "-->" thì là chuỗi khác.
             first => ahead != first,
-        }
+        };
+        alone.then_some(typed)
     }
 }
 
@@ -317,6 +330,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_typed_straight_is_found_before_the_caret() {
+        let mut macros = Macros::default();
+        for (name, text) in [
+            ("dc", "ten@vi.du"),
+            ("đc", "được"),
+            ("os", "hệ"),
+            ("mix", "mix"),
+        ] {
+            assert!(macros.insert(name, text).is_ok());
+        }
+        let options = Options::default();
+        let look = |before: &str| macros.expand_before(before, &options).map(|(_, put)| put);
+        assert_eq!(look("dc").as_deref(), Some("ten@vi.du"));
+        assert_eq!(look("a, Dc").as_deref(), Some("Ten@vi.du"));
+        assert_eq!(look("ddc").as_deref(), Some("được"));
+        assert_eq!(look("os").as_deref(), Some("hệ"));
+        for before in ["", " ", "adc", "a.dc", "a@dc", "2dc", "dc ", "mix", "viec"] {
+            assert_eq!(look(before), None, "{before}");
+        }
+    }
+
+    #[test]
     fn function_names() {
         for before in [
             "=",
@@ -400,6 +435,7 @@ mod tests {
             ("..", "‥"),
             ("...", "…"),
             ("l.as", "lát"),
+            ("dd/c", "địa chỉ"),
             ("t7", "thứ Bảy"),
             ("ko", "không"),
         ] {
@@ -420,10 +456,18 @@ mod tests {
             ("a ->", Some("a →")),
             ("a->", Some("a→")),
             ("l.á", Some("lát")),
+            ("gọi l.á", Some("gọi lát")),
+            ("gọi l.as", Some("gọi lát")),
+            ("(L.á", Some("(Lát")),
+            ("ghi đ/c", Some("ghi địa chỉ")),
+            ("Đ/c", Some("Địa chỉ")),
             ("T7", Some("Thứ Bảy")),
             ("chờ...", Some("chờ…")),
             // Một phần của chuỗi khác.
             ("ag.h", None),
+            ("xem kl.á", None),
+            ("kl.as", None),
+            ("ađ/c", None),
             ("x.g.h", None),
             ("ch2o", None),
             ("-->", None),
