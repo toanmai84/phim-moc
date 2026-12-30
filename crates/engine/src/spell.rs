@@ -273,7 +273,7 @@ fn ends_with_name(text: &str) -> bool {
 }
 
 /// Những chữ đứng ngay trước từ đang gõ, và những gì người dùng đã không cho sửa.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Nearby {
     /// Chữ trước từ đang gõ; có thể chỉ là đoạn cuối.
     text: String,
@@ -291,7 +291,7 @@ pub(crate) struct Nearby {
 }
 
 /// Một lần sửa gần đây: chữ đứng trước, chữ sai và chữ đã thay vào.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Fixed {
     place: String,
     wrong: String,

@@ -42,7 +42,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo,
+    CWPSTRUCT, CallNextHookEx, GUITHREADINFO, GetClassNameW, GetGUIThreadInfo, GetMessageExtraInfo,
     GetWindowThreadProcessId, IsWindowUnicode, KillTimer, SendMessageW, SetTimer,
     SetWindowsHookExW, UNICODE_NOCHAR, UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_COMPOSITION,
     WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_UNICHAR,
@@ -55,9 +55,12 @@ use crate::grid::{self, Opening};
 use crate::thread::ThreadBound;
 use crate::trace::trace;
 use crate::{
-    altkey, behind, bubble, click, guard, langbar, late, launch, lift, queue, rescue, tk, wheel,
+    altkey, backlog, behind, bubble, click, guard, langbar, late, launch, lift, pause, queue,
+    rescue, tk, wheel,
 };
 
+/// Dấu của lần nhả thêm (xem [`is_extra_up`]).
+const EXTRA_UP: usize = 0x5068_4D71;
 const POLL_MS: u32 = 10;
 
 thread_local! {
@@ -74,6 +77,7 @@ fn start_poll(state: &Shared) {
         let is_chord = {
             let mut s = state.borrow_mut();
             s.poll_timer = id;
+            s.poll = ChordPoll::default();
             s.first_repeat = wheel::first_repeat();
             s.toggle_key.is_chord()
         };
@@ -137,18 +141,15 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
             let refused = s.poll.refuses(key);
             let step = s.poll.step(held, other, key, now);
             // Phím đã thả thật mà thông điệp thả phím chưa tới: kết luận ở đây rồi thì lúc nó tới không đổi nữa.
-            if step == PollStep::Done && refused
-                || matches!(step, PollStep::Fire(_)) && !s.chord_fired
-            {
+            if step == PollStep::Done && refused || matches!(step, PollStep::Fire(_)) {
                 s.toggle.cancel();
             }
             step
         };
         if step != PollStep::Continue {
             stop_poll(&state);
-            let fired_by_events = std::mem::take(&mut state.borrow_mut().chord_fired);
-            trace!("poll {step:?} (đã đổi qua sự kiện: {fired_by_events})");
-            if let (PollStep::Fire(times), false) = (step, fired_by_events) {
+            trace!("poll {step:?}");
+            if let PollStep::Fire(times) = step {
                 (0..times.min(2)).for_each(|_| toggle_by_hand(&state, None));
             }
         }
@@ -188,6 +189,8 @@ struct Word {
     context: RefCell<Option<ITfContext>>,
     /// Chữ đã ghi vào composition ở lần sửa gần nhất.
     shown: RefCell<String>,
+    /// Mọi dạng của từ đã ghi vào ô, theo thứ tự (xem [`Settled::repeated`]).
+    forms: RefCell<Vec<String>>,
     /// Số lần sửa đã xin.
     asked: Cell<u32>,
     /// Cửa sổ Tk chứa từ này: chữ chốt phải gửi theo cách riêng (xem [`tk`]).
@@ -196,6 +199,19 @@ struct Word {
     left: Cell<bool>,
     /// Trang web phá vùng ghép (xem [`torn`]): chốt sau mỗi phím, phím sau lại mở đúng đoạn đó.
     bare: Cell<bool>,
+    /// Phím vừa rồi chỉ nối thêm chính nó vào từ: ô phá vùng ghép thì để trang tự gõ phím ấy.
+    native: Cell<bool>,
+    /// Lần sửa vừa rồi đã nhường như thế, không ghi gì.
+    left_to_page: Cell<bool>,
+    /// Bộ gõ tự ghi từ này lần gần nhất lúc nào.
+    wrote: Cell<Option<Instant>>,
+    /// Trang đang điền sẵn gợi ý sau từ này: xoá lùi chỉ bỏ phần gợi ý.
+    tip: Cell<bool>,
+    /// Phím gốc của từ trước những lần xoá lùi để trang tự làm mà chưa thấy kết quả: gợi ý bật ra đúng lúc ấy thì trang
+    /// chỉ bỏ gợi ý, từ còn nguyên.
+    erased: RefCell<Option<String>>,
+    /// Chữ đứng trước từ này lúc bắt đầu gõ.
+    before: RefCell<String>,
     /// Chỗ của từ trên màn hình lúc có phím gần nhất (trái, phải), và chữ của nó lúc ấy.
     place: RefCell<Option<(i32, i32, String)>>,
     /// Trang đã nhân đôi từ: những chữ có thể đang nằm trong ô (khả năng nhất đứng đầu), đợi ứng dụng báo lại
@@ -223,8 +239,6 @@ pub(crate) struct State {
     first_repeat: u64,
     /// Mã bộ đếm giờ của `poll` (0: không chạy).
     poll_timer: usize,
-    /// Tổ hợp phím đang giữ đã đổi chế độ qua sự kiện phím: bộ dò thứ hai bỏ qua.
-    chord_fired: bool,
     /// Lúc bấm phím hay nút đổi V/E lần trước, nếu từ đó chưa có phím nào khác (mili giây).
     toggled_at: Option<u64>,
     /// Bấm hai lần liền thì chữa câu vừa gõ.
@@ -271,8 +285,8 @@ pub(crate) struct State {
     recent: Option<String>,
     /// Phím gần nhất là xoá lùi: phím chữ tiếp theo có thể đang sửa từ `recent`.
     went_back: bool,
-    /// Từ đang gõ vừa bị ứng dụng tự chốt (`recent` là từ đó): phím chữ tiếp theo gõ tiếp nó.
-    cut_short: bool,
+    /// Từ đang gõ vừa bị ứng dụng tự chốt (`recent` là từ đó), lúc nào: phím chữ tiếp theo gõ tiếp nó.
+    cut_short: Option<Instant>,
     /// Ứng dụng đã kịp xoá những gì người dùng xoá chưa.
     pub(crate) behind: Behind,
     /// Chữ vừa đi thẳng tới một bảng, có khi là để mở một ô của nó.
@@ -284,6 +298,15 @@ pub(crate) struct State {
     word: Rc<Word>,
     /// Từ gần nhất gõ trong ô mà trang phá vùng ghép (xem [`torn`]): còn thấy nó thì vẫn là ô ấy.
     bare_word: Option<String>,
+    /// Từ vừa chốt, để biết trang có làm nó vào ô hai lần không (xem [`Settled::repeated`]).
+    settled: Option<Settled>,
+    /// Phím vừa chốt từ còn bị giữ để xem lại từ ấy (xem [`may_be_filled`]), hay đợi trang gán lại chữ (xem
+    /// [`must_rewrite`]), từ lúc nào.
+    checking: Option<(u32, Instant)>,
+    /// Lúc thả cho ứng dụng dấu cách, dấu câu kết thúc từ (xem [`is_shown`]).
+    released: Option<Instant>,
+    /// Số lần liền đợi hụt ký tự ấy.
+    unseen: u32,
     /// Nút V/E đã thêm vào khay ngôn ngữ.
     langbar_item: Option<ITfLangBarItemButton>,
     /// Lúc xử lý phím gần nhất (xem [`is_settled`]).
@@ -304,7 +327,22 @@ impl State {
         let text = std::mem::take(&mut self.composed);
         click::stop();
         let old = std::mem::take(&mut self.word);
-        if old.bare.get() && !text.is_empty() {
+        let (bare, any) = (old.bare.get(), !text.is_empty());
+        self.settled = (any && !bare).then(|| {
+            let mut forms = old.forms.take();
+            let shown = old.shown.borrow().clone();
+            if forms.last() != Some(&shown) {
+                forms.push(shown);
+            }
+            Settled {
+                context: old.context.borrow().clone(),
+                before: old.before.take(),
+                forms,
+                text: text.clone(),
+                seen: None,
+            }
+        });
+        if any && bare {
             self.bare_word = Some(text);
         }
         old.left.set(true);
@@ -388,6 +426,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let sink = state.borrow_mut().langbar_sink.take();
             drop(sink);
             late::let_go();
+            backlog::stop();
+            pause::stop();
             stop_poll(state);
             bubble::hide();
             if let (Some(tm), Some(cookie)) = (&thread_mgr, focus)
@@ -536,7 +576,7 @@ fn end_composition_async(state: &Shared) {
         return;
     };
     let session: ITfEditSession = EndSession {
-        inner: ThreadBound::new((composition, word)),
+        inner: ThreadBound::new((composition, word, false)),
     }
     .into();
     // Lỗi ở đây nghĩa là context đã bị huỷ; khi đó TSF tự dọn composition của nó.
@@ -595,6 +635,12 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
             }
             s.behind.passed(last.is_none(), (lparam.0 & 0xffff).max(1));
         }
+        let before = s.composed.chars().next_back().or(s.last_char);
+        if command || last.is_none_or(glues_word) {
+            s.released = None;
+        } else if before.is_some_and(glues_word) {
+            s.released = Some(Instant::now());
+        }
         s.last_char = last;
         s.last_field = field_id(ctx);
         match last.filter(|&c| !command && !s.english && s.engine.accepts_key(c)) {
@@ -602,7 +648,7 @@ fn classify(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -
             None => s.opening.forget(),
         }
         s.went_back = vk == u32::from(VK_BACK.0) && !command;
-        s.cut_short = false;
+        s.cut_short = None;
         s.along &= last.is_some() && !command;
         if command || (last.is_none() && !s.went_back) {
             // Enter, mũi tên, Ctrl+…: con trỏ đã đi nơi khác.
@@ -780,18 +826,35 @@ fn update(state: &Shared, ctx: &ITfContext, commit: bool) -> Result<()> {
     if missing {
         word.context.replace(Some(ctx.clone()));
     }
-    let session: ITfEditSession = EditSession {
-        inner: ThreadBound::new(SessionData {
-            state: state.clone(),
-            context: ctx.clone(),
-            turn: word.asked.get(),
-            word: word.clone(),
-            text: text.clone(),
-            commit,
-        }),
-    }
-    .into();
+    let write = |open_only: bool| -> ITfEditSession {
+        EditSession {
+            inner: ThreadBound::new(SessionData {
+                state: state.clone(),
+                context: ctx.clone(),
+                turn: word.asked.get(),
+                word: word.clone(),
+                text: text.clone(),
+                commit,
+                open_only,
+            }),
+        }
+        .into()
+    };
     let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
+    // Mở vùng ghép trên chữ cũ và ghi chữ mới trong một lượt thì trình duyệt xoá, chèn, rồi chốt: trang nhận ba sự kiện,
+    // sự kiện đầu thiếu cả từ. Mở trước ở một lượt riêng thì trang chỉ nhận một, chữ mới thay chữ cũ.
+    let opens = {
+        let shown = word.shown.borrow();
+        word.bare.get()
+            && word.composition.borrow().is_none()
+            && !shown.is_empty()
+            && *shown != text
+    };
+    if opens {
+        let opened = unsafe { ctx.RequestEditSession(tid, &write(true), flags) };
+        trace!("mở vùng ghép trên chữ cũ: {opened:?}");
+    }
+    let session = write(false);
     let mut asked = unsafe { ctx.RequestEditSession(tid, &session, flags) };
     trace!("sửa văn bản: {asked:?}");
     if is_busy(&asked) {
@@ -997,15 +1060,20 @@ pub(crate) fn open_word(
 
 /// Con trỏ nhập chữ, nếu không có vùng nào đang bôi đen.
 pub(crate) fn caret(ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
-    let mut selection = [TF_SELECTION::default()];
-    let mut fetched = 0u32;
-    unsafe { ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)? };
-    let [first] = selection;
-    let Some(caret) = ManuallyDrop::into_inner(first.range) else {
+    let Some(caret) = selected(ctx, ec)? else {
         return Ok(None);
     };
     let empty = unsafe { caret.IsEmpty(ec)? }.as_bool();
     Ok(empty.then_some(caret))
+}
+
+/// Vùng đang bôi đen; không có thì là con trỏ.
+fn selected(ctx: &ITfContext, ec: u32) -> Result<Option<ITfRange>> {
+    let mut selection = [TF_SELECTION::default()];
+    let mut fetched = 0u32;
+    unsafe { ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)? };
+    let [first] = selection;
+    Ok(ManuallyDrop::into_inner(first.range))
 }
 
 /// Ứng dụng không cho sửa văn bản (chỉ đọc, ô đặc biệt…): bỏ từ đang gõ, chốt
@@ -1018,12 +1086,269 @@ pub(crate) fn update_or_give_up(state: &Shared, ctx: &ITfContext, commit: bool) 
     false
 }
 
+/// Phím này không qua bộ gõ mà vẫn đổi chữ trước con trỏ, nên không đối chiếu được với từ vừa chốt nữa: chữ Anh, chữ
+/// dán vào ngay sau một từ có thể trùng với chính từ ấy ("ha" rồi "ha"), đâu phải trang làm lặp. Dấu câu thì được.
+fn stop_comparing(state: &Shared, action: KeyAction, vk: u32, lparam: LPARAM) {
+    if action != KeyAction::Pass || is_modifier(vk) {
+        return;
+    }
+    let apart =
+        !command_down() && key_char(vk, lparam).is_some_and(|c| !c.is_control() && !glues_word(c));
+    if !apart {
+        forget_settled(state);
+    }
+}
+
+/// Không xem lại từ vừa chốt nữa.
+pub(crate) fn forget_settled(state: &Shared) {
+    let old = state.borrow_mut().settled.take();
+    drop(old);
+}
+
+/// Từ vừa ghi, hay từ vừa chốt, có thể đã bị trang làm lặp mà chưa thấy được (xem [`pause`]).
+fn is_unsure(state: &Shared, ctx: &ITfContext) -> bool {
+    let unsure = {
+        let s = state.borrow();
+        let open = s.word.composition.borrow().is_some() && !s.word.bare.get();
+        open || s.settled.is_some()
+    };
+    unsure && is_chromium(ctx)
+}
+
+/// Phím kết thúc từ đầu tiên của ô (Enter, Tab, ↓, dấu cách…): trang có thể vừa điền gợi ý và phá vùng ghép (xem
+/// [`torn`]) mà trình duyệt chưa kịp báo, chốt từ là chèn thêm nó một lần nữa. Không có cách nào biết trước, nên chốt
+/// xong thì giữ phím lại một chút để xem.
+fn may_be_filled(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) -> bool {
+    /// Tay người không bấm hai phím sát nhau hơn thế, phần mềm gõ hộ thì có. Ký tự nó bơm vào ngay sau đó không được
+    /// vượt lên trước phím bị giữ, mà Enter hay Tab thì không gõ gấp được như dấu cách (xem [`late`]).
+    const BY_HAND: Duration = Duration::from_millis(30);
+    let printable = key_char(vk, lparam).is_some_and(|c| !c.is_control());
+    let first = {
+        let s = state.borrow();
+        let word = &s.word;
+        word.composition.borrow().is_some()
+            && !word.bare.get()
+            && !s.glued
+            && word.before.borrow().is_empty()
+            && !s.composed.is_empty()
+            && (printable || s.touched.is_some_and(|at| at.elapsed() >= BY_HAND))
+    };
+    first
+        && vk != u32::from(VK_PACKET.0)
+        && !is_repeat(lparam)
+        && mods_now() == Mods::default()
+        && is_chromium(ctx)
+}
+
+/// Chốt từ này là phải viết lại nó hay từ trước nó (sửa chính tả, bỏ phần bị lặp) trong ô phá vùng ghép: trang gán lại chữ ngay
+/// sau đó. Phím kết thúc từ mà tới trước lúc ấy thì bị gán đè, mất chính nó. Nên giữ phím lại một chút cho trang làm xong.
+fn must_rewrite(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    let wrong = {
+        let s = state.borrow();
+        let word = &s.word;
+        word.bare.get()
+            && word.composition.borrow().is_none()
+            && !s.composed.is_empty()
+            && (s.fix.is_some() || word.shown.borrow().to_lowercase() != s.composed.to_lowercase())
+    };
+    let shift = mods_now().shift && key_char(vk, lparam).is_none_or(char::is_control);
+    wrong && vk != u32::from(VK_PACKET.0) && !is_repeat(lparam) && !command_down() && !shift
+}
+
+/// Phím `vk` đang bị giữ để xem lại từ nó vừa chốt: đã xem xong chưa. `None`: không có phím nào như thế.
+fn has_checked(state: &Shared, vk: u32, lparam: LPARAM) -> Option<bool> {
+    /// Đủ để trình duyệt làm xong lần chốt và báo lại chữ.
+    const LOOK: Duration = Duration::from_millis(40);
+    let (key, since) = state.borrow_mut().checking.take()?;
+    // Phím ấy đã bị bỏ (đổi cửa sổ…): đây là một phím khác.
+    if key != vk || since.elapsed() > late::BEHIND || !state.borrow().composed.is_empty() {
+        return None;
+    }
+    let repeated = mend_settled(state);
+    let early = {
+        let s = state.borrow();
+        since.elapsed() < if s.settled.is_some() { LOOK } else { SETTLE }
+    };
+    if (repeated || early) && late::wait_for_text(state, vk, lparam) {
+        state.borrow_mut().checking = Some((key, since));
+        return Some(false);
+    }
+    late::caught_up();
+    let mut s = state.borrow_mut();
+    let now = Instant::now();
+    s.touched = Some(now);
+    s.released = s.released.map(|_| now);
+    Some(true)
+}
+
+/// Trình duyệt chèn dấu cách, dấu câu ở một tiến trình khác. Trang đang khựng, hay phím vừa bị giữ nên chữ sau nó tới
+/// ngay, thì trước con trỏ vẫn còn là chữ cũ: gõ luôn thì từ mới bị coi là dính liền từ trước, không quay lại sửa từ ấy
+/// được nữa ("thí works").
+fn is_shown(state: &Shared, ctx: &ITfContext) -> bool {
+    /// Trang không nhận dấu cách thì đợi hụt chừng ấy lần là thôi.
+    const MAX_MISSES: u32 = 3;
+    let released = state.borrow_mut().released.take();
+    let Some(at) = released.filter(|_| is_chromium(ctx)) else {
+        return true;
+    };
+    let before = char_before(state, ctx).ok().flatten();
+    let mut s = state.borrow_mut();
+    if !before.is_some_and(glues_word) {
+        s.unseen = 0;
+        return true;
+    }
+    if at.elapsed() >= late::BEHIND {
+        s.unseen += 1;
+    } else if s.unseen < MAX_MISSES {
+        s.released = released;
+        return false;
+    }
+    true
+}
+
+/// Gõ ngay một phím đang chờ (xem [`late::type_now`]). Ký tự nào đáng lẽ thả cho ứng dụng thì bộ gõ tự chèn. `false`:
+/// không phải ký tự, chỉ còn cách phát lại nó.
+pub(crate) fn type_through(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    let Some(ctx) = focused_context(state) else {
+        return false;
+    };
+    // Từ trước phím này đã chốt rồi.
+    let checking = state.borrow_mut().checking.take();
+    let checked = checking.is_some_and(|(key, _)| key == vk) && state.borrow().composed.is_empty();
+    !checked && handle(state, Some(&ctx), vk, lparam) || type_char(state, vk, lparam)
+}
+
+/// Chèn ký tự của phím này vào chỗ con trỏ. `false`: nó không có ký tự nào.
+pub(crate) fn type_char(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    let c = key_char(vk, lparam).filter(|c| !c.is_control() && !command_down());
+    let (Some(ctx), Some(c)) = (focused_context(state), c) else {
+        return false;
+    };
+    let session: ITfEditSession = InsertSession {
+        inner: ThreadBound::new((ctx.clone(), c)),
+    }
+    .into();
+    let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
+    let tid = state.borrow().client_id;
+    unsafe { ctx.RequestEditSession(tid, &session, flags) }.is_ok_and(|done| done.is_ok())
+}
+
+/// Người dùng vừa ngừng tay (xem [`pause`]).
+pub(crate) fn look_again(state: &Shared) {
+    if late::is_waiting() || queue::is_waiting() {
+        return;
+    }
+    let word = state.borrow().word.clone();
+    let Some(ctx) = word.context.borrow().clone() else {
+        if mend_settled(state) {
+            pause::again();
+        }
+        return;
+    };
+    if word.composition.borrow().is_some() {
+        check_word(state, &ctx, true);
+    }
+    let wrong = {
+        let s = state.borrow();
+        word.bare.get()
+            && word.composition.borrow().is_none()
+            && (word.doubled.borrow().is_some()
+                || word.shown.borrow().to_lowercase() != s.composed.to_lowercase())
+    };
+    if !wrong || !is_settled(state) && pause::again() || mend(state, &ctx, false, pause::again) {
+        return;
+    }
+    if Rc::ptr_eq(&word, &state.borrow().word) {
+        trace!("sửa từ bị lặp lúc người dùng ngừng tay");
+        state.borrow_mut().touched = Some(Instant::now());
+        update_or_give_up(state, &ctx, false);
+    }
+}
+
+/// Từ vừa chốt nằm trong ô hai lần (xem [`Settled`]): sửa lại. `true`: có vẻ bị lặp, lát nữa nhìn tiếp.
+fn mend_settled(state: &Shared) -> bool {
+    let (tid, ctx) = {
+        let s = state.borrow();
+        let ctx = s.settled.as_ref().and_then(|old| old.context.clone());
+        (s.client_id, ctx)
+    };
+    let Some(ctx) = ctx else { return false };
+    let opened = Rc::new(RefCell::new(None));
+    let session: ITfEditSession = MendSettled {
+        inner: ThreadBound::new((state.clone(), ctx.clone(), opened.clone())),
+    }
+    .into();
+    let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
+    let _ = unsafe { ctx.RequestEditSession(tid, &session, flags) };
+    // Lượt sau mới ghi, để trang chỉ thấy chữ mới thay chữ cũ (xem [`update`]).
+    if opened.borrow().is_some() {
+        let _ = edit_when_free(&ctx, tid, &session);
+    }
+    let s = state.borrow();
+    s.settled.as_ref().is_some_and(|old| old.seen.is_some())
+}
+
+/// Vùng ghép vừa mở trên từ bị lặp, và chữ đúng.
+type Reopened = Rc<RefCell<Option<(ITfComposition, String)>>>;
+
+#[implement(ITfEditSession)]
+struct MendSettled {
+    inner: ThreadBound<(Shared, ITfContext, Reopened)>,
+}
+
+impl ITfEditSession_Impl for MendSettled_Impl {
+    fn DoEditSession(&self, ec: u32) -> Result<()> {
+        guard(|| {
+            let (state, ctx, opened) = self.inner.get()?;
+            if let Some((composition, put)) = opened.take() {
+                let put: Vec<u16> = put.encode_utf16().collect();
+                unsafe { composition.GetRange()?.SetText(ec, 0, &put)? };
+                move_caret_to_end(ctx, &unsafe { composition.GetRange()? }, ec)?;
+                return unsafe { composition.EndComposition(ec) };
+            }
+            let Some(range) = caret(ctx, ec)? else {
+                return Ok(());
+            };
+            let before = text_before(&range, ec);
+            let found =
+                (state.borrow_mut().settled.as_mut()).and_then(|s| s.repeated_still(before));
+            let Some((wrong, put)) = found else {
+                return Ok(());
+            };
+            let mut moved = 0;
+            unsafe { range.ShiftStart(ec, -wrong, &mut moved, std::ptr::null())? };
+            if moved != -wrong {
+                return Ok(());
+            }
+            trace!("trang làm từ vừa chốt vào ô hai lần: sửa lúc người dùng ngừng tay");
+            {
+                let mut s = state.borrow_mut();
+                s.bare_word = s.settled.take().map(|settled| settled.text);
+            }
+            let sink: ITfCompositionSink = CompositionSink {
+                state: ThreadBound::new(state.clone()),
+            }
+            .into();
+            let composing: ITfContextComposition = ctx.cast()?;
+            let composition = unsafe { composing.StartComposition(ec, &range, &sink)? };
+            opened.replace(Some((composition, put)));
+            Ok(())
+        })
+    }
+}
+
 /// Con trỏ không còn ở ngay cuối từ đang gõ (người dùng click, bôi đen, ứng dụng tự
 /// di chuyển…) mà ứng dụng không kết thúc composition: chốt từ cũ tại chỗ cũ để
 /// phím tiếp theo bắt đầu từ mới đúng ở vị trí con trỏ.
 ///
 /// Trả về `false` nếu ứng dụng không cho kiểm tra.
 fn drop_if_caret_moved(state: &Shared, ctx: &ITfContext) -> bool {
+    check_word(state, ctx, false)
+}
+
+/// Xem lại từ đang gõ (xem [`drop_if_caret_moved`], [`torn`]). `idle`: không có phím nào tới (xem [`pause`]), chỉ sửa
+/// từ bị lặp.
+fn check_word(state: &Shared, ctx: &ITfContext, idle: bool) -> bool {
     let (tid, composition) = {
         let s = state.borrow();
         (s.client_id, s.composition())
@@ -1038,7 +1363,7 @@ fn drop_if_caret_moved(state: &Shared, ctx: &ITfContext) -> bool {
             composition: composition.clone(),
             context: ctx.clone(),
             word: word.clone(),
-            alone: !state.borrow().glued,
+            idle,
             moved: moved.clone(),
         }),
     }
@@ -1051,14 +1376,16 @@ fn drop_if_caret_moved(state: &Shared, ctx: &ITfContext) -> bool {
         return true;
     }
     if moved.get() {
-        trace!("con trỏ đã rời từ đang gõ: chốt từ");
-        end_composition_async(state);
+        if !idle {
+            trace!("con trỏ đã rời từ đang gõ: chốt từ");
+            end_composition_async(state);
+        }
     } else if word.doubled.borrow().is_some() {
         trace!("trang đã phá vùng ghép: ghi lại từ");
         word.bare.set(true);
         word.composition.take();
         let session: ITfEditSession = EndSession {
-            inner: ThreadBound::new((composition, word)),
+            inner: ThreadBound::new((composition, word, true)),
         }
         .into();
         let _ = edit_when_free(ctx, tid, &session);
@@ -1071,6 +1398,15 @@ fn is_busy(asked: &Result<HRESULT>) -> bool {
     match asked {
         Ok(hr) => *hr == TF_E_SYNCHRONOUS || *hr == TF_E_LOCKED,
         Err(e) => e.code() == TF_E_SYNCHRONOUS || e.code() == TF_E_LOCKED,
+    }
+}
+
+/// `shown` hơi khác đi, để con trỏ phải nhích.
+fn nudged(shown: &str) -> String {
+    let mut text = shown.to_owned();
+    match (text.pop(), text.is_empty()) {
+        (Some(only), true) => [only, only].iter().collect(),
+        _ => text,
     }
 }
 
@@ -1103,13 +1439,114 @@ fn torn(word: &Word, place: RECT, first: impl FnOnce() -> Option<RECT>) -> bool 
         first().is_some_and(|first| first.right + NEAR <= right)
     };
     if jumped && !old_text.is_empty() && !shown.is_empty() && real() {
-        // Lúc chốt, Chromium lại chèn cả từ thêm một lần.
-        let twice = old_text + &shown;
-        let thrice = format!("{twice}{shown}");
-        word.doubled.replace(Some([thrice, twice, shown]));
+        // Chốt nguyên từ thì con trỏ đứng yên, mà Chromium chỉ báo lại chữ trong ô khi con trỏ nhích. Nên chốt một
+        // chữ hơi khác. Trang lại vừa phá vùng ghép lần nữa thì chữ đó chèn thêm vào sau, không thì nó thay từ này.
+        let nudge = nudged(&shown);
+        let again = format!("{old_text}{shown}{nudge}");
+        word.doubled
+            .replace(Some([again, old_text + &nudge, nudge]));
         return true;
     }
     false
+}
+
+/// Từ vừa chốt ở ô chưa thấy phá vùng ghép.
+struct Settled {
+    context: Option<ITfContext>,
+    /// Chữ đứng trước nó.
+    before: String,
+    /// Các dạng của từ đã ghi vào ô trước lúc chốt, theo thứ tự.
+    forms: Vec<String>,
+    text: String,
+    /// Chữ trước con trỏ, thấy có từ bị lặp từ lúc nào.
+    seen: Option<(String, Instant)>,
+}
+
+impl Settled {
+    /// Trang phá vùng ghép (xem [`torn`]) đúng lúc từ được chốt thì không còn phím nào để thấy nó nhảy chỗ: chữ đang
+    /// hiện nằm lại, từ được chốt chèn thêm vào sau, "the " thành "thethe ". Trang chậm hơn người gõ mấy phím thì phần
+    /// nằm lại là một dạng cũ hơn của từ, có khi nhiều lần: "ttiếng", "tthithí". `now`: chữ đứng trước từ kế tiếp. Trả
+    /// về số đơn vị UTF-16 cần thay, và chữ thay vào.
+    fn repeated(&self, now: &str) -> Option<(i32, String)> {
+        let last = |text: &str| text.trim_end_matches(|c| !glues_word(c)).len();
+        let (there, gap) = now.split_at_checked(last(now))?;
+        let text = self.text.get(..last(&self.text))?;
+        if text.is_empty() {
+            return None;
+        }
+        if !lower(there).ends_with(&lower(text)) {
+            return None;
+        }
+        let put = format!("{text}{gap}");
+        let wrong = left_behind(now, &self.before, &self.forms, &put)?;
+        Some((wrong.encode_utf16().count() as i32, put))
+    }
+
+    /// Như [`Self::repeated`], khi chữ đã đứng yên. Trang điền gợi ý thường điền lại một lần nữa ngay sau khi từ được
+    /// chốt, mà chữ đọc được ở đây chậm hơn trang chừng một khung hình: sửa ngay thì xoá nhầm chữ trang vừa điền.
+    fn repeated_still(&mut self, now: String) -> Option<(i32, String)> {
+        const STILL: Duration = Duration::from_millis(25);
+        let found = self.repeated(&now);
+        let since = match self.seen.take() {
+            _ if found.is_none() => return None,
+            Some((text, since)) if text == now => since,
+            _ => Instant::now(),
+        };
+        self.seen = Some((now, since));
+        found.filter(|_| since.elapsed() >= STILL)
+    }
+}
+
+/// Chữ `now` trước con trỏ kết thúc bằng `text`, mà giữa `before` (chữ đứng trước từ lúc bắt đầu gõ) và nó còn sót các
+/// dạng cũ của từ: trả về cả đoạn từ phần sót. Trang có thể đã đổi chữ hoa, chữ thường.
+fn left_behind<'a>(now: &'a str, before: &str, forms: &[String], text: &str) -> Option<&'a str> {
+    let forms: Vec<String> = forms.iter().map(|form| lower(form)).collect();
+    let extra = left_in(&lower(now), &lower(before), &forms, &lower(text))?;
+    let (at, _) = now.char_indices().rev().nth(extra.checked_sub(1)?)?;
+    now.get(at..)
+}
+
+/// Viết thường từng chữ một, số chữ giữ nguyên.
+fn lower(text: &str) -> String {
+    let one = |c: char| {
+        let mut small = c.to_lowercase();
+        small.next().filter(|_| small.next().is_none()).unwrap_or(c)
+    };
+    text.chars().map(one).collect()
+}
+
+/// [`left_behind`], khi mọi chữ đã viết thường: đoạn ấy dài mấy chữ.
+fn left_in(now: &str, before: &str, forms: &[String], text: &str) -> Option<usize> {
+    let there = now.strip_suffix(text)?;
+    // Đúng như chữ phải có, không sót gì (kể cả giữa một dãy dài cùng một chữ).
+    if format!("{before}{text}").ends_with(now) {
+        return None;
+    }
+    let cut = now.encode_utf16().count() >= LOOK_BACK;
+    let (_, extra) = there
+        .char_indices()
+        .filter_map(|(at, _)| there.split_at_checked(at))
+        .filter(|(rest, _)| *rest == before || cut && before.ends_with(rest))
+        .find(|(_, extra)| is_left_over(extra, forms))?;
+    Some(extra.chars().count() + text.chars().count())
+}
+
+/// `extra` chỉ gồm những dạng của từ, đúng thứ tự đã ghi.
+fn is_left_over(extra: &str, forms: &[String]) -> bool {
+    // Những phần đuôi còn lại sau khi bỏ đi vài dạng đã xét.
+    let mut tails = vec![extra];
+    for form in forms.iter().filter(|form| !form.is_empty()) {
+        for n in 0..tails.len() {
+            if let Some(tail) = tails
+                .get(n)
+                .and_then(|tail| tail.strip_prefix(form.as_str()))
+                && !tails.contains(&tail)
+            {
+                tails.push(tail);
+            }
+        }
+    }
+    tails.contains(&"")
 }
 
 /// Khung trên màn hình của ký tự đầu trong `range`.
@@ -1127,11 +1564,49 @@ fn first_char_place(ctx: &ITfContext, range: &ITfRange, ec: u32) -> Option<RECT>
 
 /// Trang phá vùng ghép gán lại chữ sau mỗi phím một nhịp. Ghi tiếp trước lúc đó (các phím bị giữ được trả ra dồn
 /// dập) thì chữ mới lại chèn vào sau chữ cũ. Gõ tay bình thường thưa hơn mức này.
+const SETTLE: Duration = Duration::from_millis(30);
+
 fn is_settled(state: &Shared) -> bool {
-    const SETTLE: Duration = Duration::from_millis(30);
     let s = state.borrow();
     let torn = s.bare_word.is_some() || s.word.bare.get();
     !torn || s.touched.is_none_or(|at| at.elapsed() >= SETTLE)
+}
+
+/// Ô phá vùng ghép mà phím này chỉ nối thêm chính nó vào từ, hay bớt đúng chữ cuối: trang tự làm lấy. Bộ gõ không ghi
+/// gì thì không phải đợi trang, và trang thấy đúng phím người dùng bấm.
+fn is_native(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> bool {
+    let bare = {
+        let s = state.borrow();
+        let word = &s.word;
+        word.bare.get()
+            && word.composition.borrow().is_none()
+            && word.doubled.borrow().is_none()
+            && !s.composed.is_empty()
+            && word.shown.borrow().to_lowercase() == s.composed.to_lowercase()
+    };
+    if !bare {
+        return false;
+    }
+    let action = action_for(state, ctx, vk, lparam);
+    let s = state.borrow();
+    let (mut engine, mut text, mut want) =
+        (s.engine.clone(), s.composed.clone(), s.composed.clone());
+    let edit = match action {
+        KeyAction::Backspace => {
+            want.pop();
+            engine.backspace()
+        }
+        // Chưa biết trang đã xoá những gì.
+        KeyAction::Char(c) if s.word.erased.borrow().is_none() => {
+            want.push(c);
+            Some(engine.push_key(c))
+        }
+        _ => None,
+    };
+    edit.is_some_and(|edit| {
+        edit.apply_to(&mut text);
+        text == want
+    })
 }
 
 /// Phím này có thể khiến bộ gõ ghi chữ. Phím khác thì khỏi giữ: ứng dụng tự lo thứ tự của chúng.
@@ -1143,8 +1618,8 @@ fn may_write(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
 }
 
 /// Từ đang gõ nằm trong ô phá vùng ghép: chữ ngay trước con trỏ có đúng là nó không. `true`: ứng dụng chưa báo
-/// lại chữ mới, phím đã được giữ để thử lại sau.
-fn mend(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) -> bool {
+/// lại chữ mới, `wait` đã hẹn thử lại sau. `native`: trang tự làm phím này (xem [`is_native`]), khỏi đợi.
+fn mend(state: &Shared, ctx: &ITfContext, native: bool, wait: impl Fn() -> bool) -> bool {
     let (tid, word) = {
         let s = state.borrow();
         (s.client_id, s.word.clone())
@@ -1160,40 +1635,58 @@ fn mend(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) -> bool {
     if expected.iter().any(String::is_empty) {
         return false;
     }
-    let found = Rc::new(Cell::new(None));
+    // Lâu rồi mới gõ tiếp thì ô đã báo lại từ lâu: không thấy từ là vì con trỏ đã sang chỗ khác.
+    let recent = (state.borrow().touched).is_some_and(|at| at.elapsed() < late::BEHIND);
+    let found = Rc::new(RefCell::new(None));
+    let tip = Rc::new(Cell::new(false));
     let session: ITfEditSession = FindWord {
         inner: ThreadBound::new(Search {
             context: ctx.clone(),
+            word: word.clone(),
             texts: expected.clone(),
             found: found.clone(),
+            tip: tip.clone(),
         }),
     }
     .into();
     let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READ.0);
     let _ = unsafe { ctx.RequestEditSession(tid, &session, flags) };
-    trace!("chữ trước con trỏ: khả năng {:?}", found.get());
-    if found.get() == Some(0) {
-        if let Some([there, ..]) = word.doubled.take() {
+    let found = found.take();
+    let which = found.as_ref().map(|(n, _)| *n);
+    trace!("chữ trước con trỏ: khả năng {which:?}");
+    // Khả năng cuối là chữ bộ gõ vừa ghi: ứng dụng chưa báo lại gì.
+    let sure = which.is_some_and(|n| n == 0 || n + 1 < expected.len());
+    if let Some((_, there)) = found.as_ref().filter(|_| sure) {
+        if word.doubled.take().is_some() {
             // Vừa chốt xong thì trang cũng sắp gán lại chữ: đợi nó.
-            word.shown.replace(there);
+            word.shown.replace(there.clone());
             state.borrow_mut().touched = Some(Instant::now());
-            if late::wait_for_text(state, vk, lparam) {
+            if wait() {
                 return true;
             }
         }
         late::caught_up();
-    } else if late::wait_for_text(state, vk, lparam) {
-        return true;
+    } else if recent && (native || wait()) {
+        word.tip.set(false);
+        return !native;
     }
     word.doubled.take();
-    if let Some(there) = found.get().and_then(|n| expected.get(n)) {
-        word.shown.replace(there.clone());
+    word.tip.set(tip.get());
+    if let Some((_, there)) = found {
+        word.shown.replace(there);
+        word.erased.take();
         return false;
     }
     trace!("không thấy từ đang gõ trước con trỏ");
     let mut s = state.borrow_mut();
     let old = s.leave_word();
-    s.bare_word = None;
+    if let Some(keys) = old.erased.take() {
+        // Trang không xoá chữ nào: mở lại từ như khi người dùng xoá lùi về một từ đã chốt.
+        s.recent = Some(keys);
+        s.went_back = true;
+    } else {
+        s.bare_word = None;
+    }
     drop(s);
     drop(old);
     false
@@ -1202,8 +1695,12 @@ fn mend(state: &Shared, ctx: &ITfContext, vk: u32, lparam: LPARAM) -> bool {
 /// Chữ nào trong `texts` đang đứng ngay trước con trỏ.
 struct Search {
     context: ITfContext,
+    word: Rc<Word>,
     texts: Vec<String>,
-    found: Rc<Cell<Option<usize>>>,
+    /// Khả năng thứ mấy, và chữ ấy.
+    found: Rc<RefCell<Option<(usize, String)>>>,
+    /// Sau nó là phần gợi ý trang tự điền.
+    tip: Rc<Cell<bool>>,
 }
 
 #[implement(ITfEditSession)]
@@ -1215,9 +1712,23 @@ impl ITfEditSession_Impl for FindWord_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
         guard(|| {
             let d = self.inner.get()?;
+            // Trang chậm mấy phím thì phần sót lại là dạng cũ hơn những khả năng đã đoán.
+            if d.word.doubled.borrow().is_some()
+                && let Some(nudge) = d.texts.last()
+                && let Some(range) = selected(&d.context, ec)?
+            {
+                let now = text_before(&range, ec);
+                let (before, forms) = (d.word.before.borrow(), d.word.forms.borrow());
+                if let Some(there) = left_behind(&now, &before, &forms, nudge) {
+                    d.found.replace(Some((0, there.to_owned())));
+                    d.tip.set(caret(&d.context, ec)?.is_none());
+                    return Ok(());
+                }
+            }
             for (n, text) in d.texts.iter().enumerate() {
                 if word_before_caret(&d.context, ec, text)?.is_some() {
-                    d.found.set(Some(n));
+                    d.found.replace(Some((n, text.clone())));
+                    d.tip.set(caret(&d.context, ec)?.is_none());
                     break;
                 }
             }
@@ -1231,8 +1742,8 @@ struct Place {
     composition: ITfComposition,
     context: ITfContext,
     word: Rc<Word>,
-    /// Từ không dính liền chữ đứng trước. Dính liền thì có thể là ô tự điền gợi ý vừa cắt ngang nó.
-    alone: bool,
+    /// Xem [`check_word`].
+    idle: bool,
     moved: Rc<Cell<bool>>,
 }
 
@@ -1248,7 +1759,7 @@ impl ITfEditSession_Impl for CaretCheck_Impl {
                 composition,
                 context: ctx,
                 word,
-                alone,
+                idle,
                 moved,
             } = self.inner.get()?;
             let range = unsafe { composition.GetRange()? };
@@ -1269,15 +1780,19 @@ impl ITfEditSession_Impl for CaretCheck_Impl {
                 _ => true,
             };
             moved.set(!in_place);
-            if in_place && *alone && is_chromium(ctx) {
+            if in_place && is_chromium(ctx) {
                 let mut place = RECT::default();
                 let mut clipped = BOOL::default();
                 let view = unsafe { ctx.GetActiveView() };
                 let known = view
                     .and_then(|v| unsafe { v.GetTextExt(ec, &range, &mut place, &mut clipped) });
                 let first = || first_char_place(ctx, &range, ec);
+                let last_key = word.place.borrow().clone();
                 if known.is_ok() && torn(word, place, first) {
                     trace!("vùng ghép nhảy chỗ");
+                } else if *idle {
+                    // Ứng dụng có thể chưa vẽ xong: phím sau vẫn so với chỗ lúc có phím trước.
+                    word.place.replace(last_key);
                 }
             }
             Ok(())
@@ -1295,7 +1810,7 @@ pub(crate) fn is_imm32(ctx: &ITfContext) -> bool {
 }
 
 /// Ô nhập của Chromium (Chrome, Edge, Electron…); xem [`is_imm32`].
-fn is_chromium(ctx: &ITfContext) -> bool {
+pub(crate) fn is_chromium(ctx: &ITfContext) -> bool {
     let both = TF_SS_TRANSITORY | TS_SS_NOHIDDENTEXT;
     unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwStaticFlags & both == both)
 }
@@ -1453,25 +1968,32 @@ fn remember_word(state: &Shared, vk: u32, lparam: LPARAM) {
 /// Chữ đứng trước con trỏ không phải từ đã nhớ thì thôi, phím bắt đầu từ mới như thường.
 /// `false`: ứng dụng chưa kịp xoá, phím phải đợi rồi thử lại.
 fn reopen_word(state: &Shared, ctx: &ITfContext) -> bool {
-    let (tid, keys, whole) = {
+    /// Trình duyệt báo lại chữ sau khi trang phá từ thì cần chừng ấy.
+    const CUT_SETTLES: Duration = Duration::from_millis(100);
+    let (tid, keys, cut) = {
         let mut s = state.borrow_mut();
         let went_back = std::mem::take(&mut s.went_back);
         let cut_short = std::mem::take(&mut s.cut_short);
         if !s.composed.is_empty() {
             return true;
         }
-        let keys = s.recent.clone().filter(|_| went_back || cut_short);
-        (s.client_id, keys, !went_back)
+        let keys = (s.recent.clone()).filter(|_| went_back || cut_short.is_some());
+        (s.client_id, keys, cut_short.filter(|_| !went_back))
     };
     let Some(keys) = keys else { return true };
     let session: ITfEditSession = ReopenSession {
-        inner: ThreadBound::new((state.clone(), ctx.clone(), keys, whole)),
+        inner: ThreadBound::new((state.clone(), ctx.clone(), keys, cut.is_some())),
     }
     .into();
     let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READWRITE.0);
     let result = unsafe { ctx.RequestEditSession(tid, &session, flags) };
     let opened = state.borrow().composition().is_some();
     trace!("mở lại từ: {result:?}, được: {opened}");
+    // Trang vừa phá từ thì chữ đọc được còn là chữ cũ.
+    if !opened && cut.is_some_and(|at| at.elapsed() < CUT_SETTLES) && is_chromium(ctx) {
+        state.borrow_mut().cut_short = cut;
+        return false;
+    }
     if !opened {
         drop(state.borrow_mut().leave_word());
     }
@@ -1491,11 +2013,31 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
         guard(|| {
             let (state, ctx, keys, whole) = self.inner.get()?;
-            let Some(caret) = caret(ctx, ec)? else {
+            // Ô phá vùng ghép có thể đang bôi đen phần gợi ý sau từ: mở lại cả phần ấy (xem [`word_before_caret`]).
+            let bare = state.borrow().bare_word.is_some();
+            // Trang phá từ rồi mà vẫn còn nhận vài phím sau đó thì chữ cũ nằm lại trước từ, "việ" thành "vviệ".
+            let left = if *whole && is_chromium(ctx) {
+                selected(ctx, ec)?.and_then(|range| {
+                    let all = text_before(&range, ec);
+                    let (wrong, put) = (state.borrow().settled.as_ref())?.repeated(&all)?;
+                    let there: Vec<u16> = all.encode_utf16().collect();
+                    let from = there.len().checked_sub(wrong as usize)?;
+                    Some((String::from_utf16_lossy(&there[from..]), wrong, put))
+                })
+            } else {
+                None
+            };
+            let place = if bare || left.is_some() {
+                selected(ctx, ec)?
+            } else {
+                caret(ctx, ec)?
+            };
+            let Some(caret) = place else {
                 return Ok(());
             };
             // Đọc dư một ký tự để biết từ có dính liền chữ đứng trước không.
             let range = unsafe { caret.Clone()? };
+            unsafe { range.Collapse(ec, TF_ANCHOR_START)? };
             let mut moved = 0;
             let mut buf = [0u16; MAX_WORD_KEYS + 1];
             let mut read = 0;
@@ -1513,6 +2055,8 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
                 .collect();
             let len = before.iter().rev().take_while(|c| glues_word(**c)).count();
             let word: String = before[before.len() - len..].iter().collect();
+            let back = len as i32;
+            let (shown, back, word) = left.unwrap_or_else(|| (word.clone(), back, word));
             {
                 let s = &mut *state.borrow_mut();
                 let options = s.engine.options();
@@ -1533,7 +2077,7 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
                 }
             }
             let range = unsafe { caret.Clone()? };
-            unsafe { range.ShiftStart(ec, -(len as i32), &mut moved, std::ptr::null())? };
+            unsafe { range.ShiftStart(ec, -back, &mut moved, std::ptr::null())? };
             let ctx_comp: ITfContextComposition = ctx.cast()?;
             let sink: ITfCompositionSink = CompositionSink {
                 state: ThreadBound::new(state.clone()),
@@ -1541,9 +2085,12 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
             .into();
             let started = unsafe { ctx_comp.StartComposition(ec, &range, &sink)? };
             let mut s = state.borrow_mut();
+            if shown != word {
+                s.bare_word = Some(word.clone());
+            }
             s.word.composition.replace(Some(started));
             s.word.context.replace(Some(ctx.clone()));
-            s.word.shown.replace(word.clone());
+            s.word.shown.replace(shown);
             s.word.bare.set(s.bare_word.is_some());
             s.composed = word;
             let before = text_before(&range, ec);
@@ -1613,7 +2160,7 @@ fn goes_along(state: &Shared, action: KeyAction, vk: u32, lparam: LPARAM) -> Opt
         unsafe { GetTickCount64() }.saturating_sub(s.along_at) < RUN_MS
     };
     let wanted = match action {
-        _ if is_gtk() => action == KeyAction::CommitAndPass || soon,
+        _ if is_gtk_class(&focused_class()) => action == KeyAction::CommitAndPass || soon,
         KeyAction::Pass => c == ' ' && focused_class() == "RichEditD2DPT",
         _ => {
             matches!(c, ' ' | ',' | '.' | ';' | ':' | '?' | '!')
@@ -1623,9 +2170,9 @@ fn goes_along(state: &Shared, action: KeyAction, vk: u32, lparam: LPARAM) -> Opt
     wanted.then_some(c)
 }
 
-/// Ô nhập đang nhận phím là của GTK 3 hay GTK 4.
-fn is_gtk() -> bool {
-    focused_class().to_ascii_lowercase().starts_with("gdk")
+/// Cửa sổ của GTK 3 hay GTK 4.
+pub(crate) fn is_gtk_class(class: &str) -> bool {
+    class.to_ascii_lowercase().starts_with("gdk")
 }
 
 /// Phím đang tới chỗ không nhập chữ: danh sách (gõ chữ là để nhảy tới mục), nút bấm, game, trình
@@ -1883,6 +2430,15 @@ pub(crate) fn send_key(vk: u32, lparam: LPARAM, held: [bool; 3], mark: usize) ->
     inputs.extend(again(KEYEVENTF_KEYUP));
     let none = KEYBD_EVENT_FLAGS(0);
     inputs.extend(released.iter().map(|&m| key_input(m, 0, none, mark)));
+    if down(vk as u16) {
+        // Ngón tay chưa nhấc: phím phát lại thành phím tự lặp, Enter như thế thì Chromium không xuống dòng.
+        inputs.push(key_input(
+            vk as u16,
+            scan,
+            extended | KEYEVENTF_KEYUP,
+            EXTRA_UP,
+        ));
+    }
     inputs.push(key_input(vk as u16, scan, extended, mark));
     // Luôn kèm lần nhả: lần nhả thật có thể đã qua trước, phím sẽ bị coi là còn giữ.
     inputs.push(key_input(vk as u16, scan, extended | KEYEVENTF_KEYUP, mark));
@@ -1919,10 +2475,38 @@ pub(crate) fn release_keys(keys: &[u16]) {
     send_inputs(&keys.iter().map(up).collect::<Vec<_>>());
 }
 
+/// Xử lý một phím, vừa bấm hay đã đợi trong hàng (xem [`late`]). `true`: bộ gõ đã nhận.
 pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> bool {
+    let eaten = act_on(state, ctx, vk, lparam);
+    watch(state, ctx);
+    eaten
+}
+
+/// Không còn phím nào nữa thì lát sau nhìn lại từ vừa ghi (xem [`pause`]).
+fn watch(state: &Shared, ctx: Option<&ITfContext>) {
+    if ctx.is_some_and(|ctx| is_unsure(state, ctx)) {
+        pause::start(state);
+    }
+}
+
+fn act_on(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> bool {
     // Shift, Ctrl… không ghi gì. Giữ lại rồi phát lại thì phím sau không còn thấy chúng đang được giữ.
     let writes = !is_modifier(vk);
-    let too_soon = writes && ctx.is_some() && !is_settled(state) && may_write(state, vk, lparam);
+    if let Some(checked) = writes.then(|| has_checked(state, vk, lparam)).flatten() {
+        return !checked;
+    }
+    let filled = writes && ctx.is_some_and(|ctx| may_be_filled(state, ctx, vk, lparam));
+    let native = writes && is_native(state, ctx, vk, lparam);
+    // Phím trang tự làm thì khỏi đợi trang, trừ phím bị giữ được trả ra (người gõ không bấm dồn dập như thế), và phím
+    // tới ngay sau lúc bộ gõ ghi lại từ: trang sắp gán lại chữ cũ đè lên nó.
+    let wrote = state.borrow().word.wrote.get();
+    let left = native && wrote.is_none_or(|at| at.elapsed() >= SETTLE);
+    let hurried = if late::is_waiting() {
+        !command_down()
+    } else {
+        !left && may_write(state, vk, lparam)
+    };
+    let too_soon = writes && hurried && ctx.is_some() && !is_settled(state);
     if too_soon && late::wait_for_text(state, vk, lparam) {
         return true;
     }
@@ -1931,13 +2515,15 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
     {
         end_composition_async(state);
     }
-    if writes && ctx.is_some_and(|ctx| mend(state, ctx, vk, lparam)) {
+    let wait = || late::wait_for_text(state, vk, lparam);
+    if writes && ctx.is_some_and(|ctx| mend(state, ctx, native, wait)) {
         return true;
     }
     if writes {
         state.borrow_mut().touched = Some(Instant::now());
     }
     let action = classify(state, ctx, vk, lparam);
+    stop_comparing(state, action, vk, lparam);
     let Some(ctx) = ctx else { return false };
     match action {
         KeyAction::CommitAndPass => finish_word(state, vk, lparam),
@@ -1964,10 +2550,24 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
             commit_in_order(state, ctx, vk, lparam)
         }
         KeyAction::CommitAndPass => {
-            update_or_give_up(state, ctx, true);
+            let rewrites = must_rewrite(state, vk, lparam);
+            let done = update_or_give_up(state, ctx, true);
+            let check = done && (rewrites || filled && state.borrow().settled.is_some());
+            if check && late::wait_for_text(state, vk, lparam) {
+                state.borrow_mut().checking = Some((vk, Instant::now()));
+                return true;
+            }
             false
         }
         KeyAction::Char(c) => {
+            // Từ mới phải tới sau các phím ứng dụng còn cất.
+            let first = state.borrow().composed.is_empty();
+            if first && backlog::is_pending() && late::wait_for_keys(state, vk, lparam) {
+                return true;
+            }
+            if first && !is_shown(state, ctx) && late::wait_for_text(state, vk, lparam) {
+                return true;
+            }
             let opened = state.borrow().opening.has_letters();
             if opened && is_imm32(ctx) {
                 grid::adopt(state);
@@ -1988,13 +2588,30 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
                 if number {
                     s.engine.follows_digit();
                 }
+                let mut longer = s.composed.clone();
+                // Trang nhân đôi từ thì chữ trong ô khác từ đang gõ: phải ghi lại.
+                let same = s.word.shown.borrow().to_lowercase() == longer.to_lowercase();
+                longer.push(c);
                 s.engine.push_key(c).apply_to(&mut s.composed);
+                // Ô phá vùng ghép mà phím này chỉ nối thêm một chữ: để trang tự gõ. Không ghi gì thì không có gì để
+                // trang phá.
+                let there = s.word.bare.get() && s.word.composition.borrow().is_none();
+                s.word.native.set(s.composed == longer);
+                if there && same && fresh.is_none() && s.composed == longer {
+                    s.word.shown.replace(longer);
+                    late::caught_up();
+                    return false;
+                }
                 // Từ mới: ứng dụng chốt ngang nó thì từ trước không còn để đối chiếu.
                 s.behind.start(None);
                 let full = s.engine.is_overflowing() && s.composed.chars().count() >= LONG_PIECE;
                 (full, fresh)
             };
+            let word = state.borrow().word.clone();
             let written = update(state, ctx, full);
+            // Lần sửa còn xếp hàng thì phải tự ghi: phím này đã được nhận.
+            word.native.set(false);
+            let left_to_page = word.left_to_page.take();
             let done = written.is_ok();
             if let Err(error) = written {
                 end_composition_async(state);
@@ -2006,6 +2623,9 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
                 }
             }
             late::caught_up();
+            if left_to_page {
+                return false;
+            }
             if !full && done && is_imm32(ctx) {
                 click::watch(state);
             }
@@ -2024,16 +2644,42 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
             update_or_give_up(state, ctx, false)
         }
         KeyAction::Backspace => {
-            let empty = {
+            // Ô phá vùng ghép: để trang tự xoá. Trang nào điền sẵn gợi ý thì nhìn đúng phím này mà thôi điền; bộ gõ ghi
+            // hộ thì nó lại điền tiếp, xoá mãi không hết.
+            let word = state.borrow().word.clone();
+            let bare = word.bare.get() && word.composition.borrow().is_none();
+            if bare {
+                let keys = state.borrow().engine.current_keys();
+                word.erased.borrow_mut().get_or_insert(keys);
+            }
+            if bare && word.tip.take() {
+                return false;
+            }
+            let (plain, empty) = {
                 let s = &mut *state.borrow_mut();
+                // Trang nhân đôi từ thì chữ trong ô khác từ đang gõ: phải ghi lại.
+                let same = word.shown.borrow().to_lowercase() == s.composed.to_lowercase();
+                let mut left = s.composed.clone();
+                left.pop();
                 match s.engine.backspace() {
                     Some(edit) => edit.apply_to(&mut s.composed),
                     None => {
                         s.composed.pop();
                     }
                 }
-                s.composed.is_empty()
+                (same && s.composed == left, s.composed.is_empty())
             };
+            if bare && plain {
+                word.shown.replace(state.borrow().composed.clone());
+                if empty {
+                    let mut s = state.borrow_mut();
+                    s.told = true;
+                    let old = s.leave_word();
+                    drop(s);
+                    drop(old);
+                }
+                return false;
+            }
             update_or_give_up(state, ctx, empty)
         }
     }
@@ -2042,14 +2688,24 @@ pub(crate) fn handle(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: 
 /// Từ sắp gõ dính liền một chữ số vừa gõ. Ứng dụng có thể đã xoá ô hay dời con trỏ từ lúc đó, nên hỏi
 /// lại chữ đứng trước, nếu nó cho đọc.
 fn is_after_digit(state: &Shared, ctx: &ITfContext) -> bool {
-    let tid = {
+    {
         let s = state.borrow();
         let digit = s.last_char.is_some_and(|c| c.is_ascii_digit());
         if !digit || s.last_field != field_id(Some(ctx)) || !s.composed.is_empty() {
             return false;
         }
-        s.client_id
-    };
+    }
+    match char_before(state, ctx) {
+        // Đang bận chèn chính chữ số đó.
+        Err(_) => true,
+        Ok(Some(c)) => c.is_ascii_digit(),
+        Ok(None) => !state.borrow().reads_text,
+    }
+}
+
+/// Ký tự ngay trước con trỏ, nếu ứng dụng cho đọc. `Err`: ứng dụng đang bận.
+fn char_before(state: &Shared, ctx: &ITfContext) -> std::result::Result<Option<char>, Busy> {
+    let tid = state.borrow().client_id;
     let before = Rc::new(Cell::new(None));
     let session: ITfEditSession = LookBack {
         inner: ThreadBound::new((ctx.clone(), before.clone())),
@@ -2057,14 +2713,12 @@ fn is_after_digit(state: &Shared, ctx: &ITfContext) -> bool {
     .into();
     let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(TF_ES_SYNC.0 | TF_ES_READ.0);
     if is_busy(&unsafe { ctx.RequestEditSession(tid, &session, flags) }) {
-        // Đang bận chèn chính chữ số đó.
-        return true;
+        return Err(Busy);
     }
-    match before.get() {
-        Some(c) => char::is_ascii_digit(&c),
-        None => !state.borrow().reads_text,
-    }
+    Ok(before.get())
 }
+
+struct Busy;
 
 /// Đọc ký tự đứng ngay trước con trỏ.
 #[implement(ITfEditSession)]
@@ -2217,13 +2871,20 @@ pub(crate) fn choose_tone_style(state: &Shared, style: ToneStyle) {
     use_options(state, |o| o.tone_style = style);
 }
 
-/// Người dùng vừa bấm phím tắt hay nút đổi V/E. Hai lần liền nhau, không gõ gì ở giữa, là nhờ chữa câu vừa gõ;
-/// không có gì để chữa thì chỉ là đổi đi đổi lại.
+/// Người dùng vừa bấm phím tắt hay nút đổi V/E.
 pub(crate) fn toggle_by_hand(state: &Shared, ctx: Option<&ITfContext>) {
+    let now = unsafe { GetTickCount64() };
+    if !late::toggle_later(now) {
+        toggle_now(state, ctx, now);
+    }
+}
+
+/// Đổi V/E, bấm lúc `now`. Hai lần liền nhau, không gõ gì ở giữa, là nhờ chữa câu vừa gõ; không có gì để chữa thì
+/// chỉ là đổi đi đổi lại.
+pub(crate) fn toggle_now(state: &Shared, ctx: Option<&ITfContext>, now: u64) {
     /// Bấm một tổ hợp hai phím chậm hơn bấm chuột.
     const TWICE_MS: u32 = 600;
     let twice = {
-        let now = unsafe { GetTickCount64() };
         let wait = u64::from(unsafe { GetDoubleClickTime() }.max(TWICE_MS));
         let mut s = state.borrow_mut();
         let last = s.toggled_at.replace(now).filter(|_| s.twice_rescues);
@@ -2312,16 +2973,25 @@ impl ITfKeyEventSink_Impl for KeySink_Impl {
     }
 
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        guard(|| {
+        let answer = guard(|| {
             trace!("TestKeyDown {} {:?}", key_label(wparam), mods_now());
             let state = self.state.get()?;
             if chord::is_mask(wparam.0 as u32) {
                 return Ok(false.into());
             }
-            track_down(state, wparam, lparam);
+            track_down(state, wparam, lparam, true);
+            if !is_beside(wparam) {
+                pause::stop();
+            }
+            if late::pull_apart(wparam, lparam, true) {
+                return Ok(true.into());
+            }
             let back = late::comes_back(wparam, true);
             let held = !back && overtakes(wparam);
             state.borrow_mut().asked_to_wait = held;
+            if back {
+                watch(state, pic.as_ref());
+            }
             if back || held {
                 return Ok(held.into());
             }
@@ -2338,6 +3008,7 @@ impl ITfKeyEventSink_Impl for KeySink_Impl {
                 return Ok(true.into());
             }
             let action = classify(state, pic.as_ref(), wparam.0 as u32, lparam);
+            stop_comparing(state, action, wparam.0 as u32, lparam);
             if let Some(ctx) = pic.as_ref().filter(|_| action == KeyAction::Pass) {
                 expand_symbols_before(state, ctx, wparam.0 as u32, lparam);
             }
@@ -2352,40 +3023,60 @@ impl ITfKeyEventSink_Impl for KeySink_Impl {
                 {
                     return Ok(true.into());
                 }
+                let filled = |c| may_be_filled(state, c, wparam.0 as u32, lparam);
+                if pic.as_ref().is_some_and(filled) {
+                    return Ok(true.into());
+                }
                 // Chốt từ ngay ở đây và báo "không nhận phím": ứng dụng tự hỏi
                 // TestKeyDown (Word…) thấy TRUE sẽ coi phím đã được xử lý và không tự làm
                 // nữa, nên mũi tên, Ctrl+A… bấm lúc đang gõ dở sẽ bị nuốt mất.
                 if let Some(ctx) = pic.as_ref() {
                     finish_word(state, wparam.0 as u32, lparam);
-                    update_or_give_up(state, ctx, true);
+                    let rewrites = must_rewrite(state, wparam.0 as u32, lparam);
+                    let done = update_or_give_up(state, ctx, true);
+                    watch(state, Some(ctx));
+                    if rewrites && done {
+                        state.borrow_mut().checking = Some((wparam.0 as u32, Instant::now()));
+                        return Ok(true.into());
+                    }
                 }
                 return Ok(false.into());
             }
             Ok((action != KeyAction::Pass).into())
-        })
+        });
+        let_through(wparam, &answer);
+        answer
     }
 
     fn OnTestKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, _l: LPARAM) -> Result<BOOL> {
         trace!("TestKeyUp {}", key_label(wparam));
-        guard(|| key_released(self.state.get()?, pic.as_ref(), wparam))
+        if is_extra_up() {
+            return Ok(true.into());
+        }
+        guard(|| key_released(self.state.get()?, pic.as_ref(), wparam, true))
     }
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        guard(|| {
+        let answer = guard(|| {
             trace!("KeyDown {} {:?}", key_label(wparam), mods_now());
             let state = self.state.get()?;
             if chord::is_mask(wparam.0 as u32) {
                 return Ok(false.into());
             }
-            track_down(state, wparam, lparam);
+            track_down(state, wparam, lparam, false);
+            if !is_beside(wparam) {
+                pause::stop();
+            }
             // Đã nhận phím lúc được hỏi thử thì phải giữ: ứng dụng không nhận nó nữa.
             let held = std::mem::take(&mut state.borrow_mut().asked_to_wait);
+            if late::pull_apart(wparam, lparam, false) {
+                return Ok(true.into());
+            }
             if !held && late::comes_back(wparam, false) {
+                watch(state, pic.as_ref());
                 return Ok(false.into());
             }
-            if held || overtakes(wparam) {
-                return Ok(late::hold_behind_queue(state, wparam.0 as u32, lparam).into());
-            }
+            // Trước khi xếp hàng: phát lại thì nó thành phím của ứng dụng.
             if is_toggle_key(state, pic.as_ref(), wparam.0 as u32) {
                 // Giữ phím lâu thì phím tự lặp: vẫn nuốt nhưng chỉ đổi một lần.
                 if !is_repeat(lparam) {
@@ -2393,15 +3084,22 @@ impl ITfKeyEventSink_Impl for KeySink_Impl {
                 }
                 return Ok(true.into());
             }
-            let eaten = handle(state, pic.as_ref(), wparam.0 as u32, lparam);
-            Ok(eaten.into())
-        })
+            if held || overtakes(wparam) {
+                return Ok(late::hold_behind_queue(state, wparam.0 as u32, lparam).into());
+            }
+            Ok(handle(state, pic.as_ref(), wparam.0 as u32, lparam).into())
+        });
+        let_through(wparam, &answer);
+        answer
     }
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, _l: LPARAM) -> Result<BOOL> {
         trace!("KeyUp {}", key_label(wparam));
+        if is_extra_up() {
+            return Ok(true.into());
+        }
         // Với phím bấm thật, TSF thường gọi thẳng OnKeyUp mà không qua OnTestKeyUp.
-        guard(|| key_released(self.state.get()?, pic.as_ref(), wparam))
+        guard(|| key_released(self.state.get()?, pic.as_ref(), wparam, false))
     }
 
     fn OnPreservedKey(&self, pic: Ref<ITfContext>, rguid: *const GUID) -> Result<BOOL> {
@@ -2441,6 +3139,27 @@ fn toggle_by_key(state: &Shared, ctx: Option<&ITfContext>) {
     }
 }
 
+/// Người dùng đang giữ đủ phím tắt đổi V/E chỉ gồm phím bổ trợ, và chưa bấm gì kèm.
+pub(crate) fn holds_toggle(state: &Shared) -> bool {
+    let s = state.borrow();
+    let wanted = Mods::of(s.toggle_key);
+    let down = |vk: u16| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
+    s.poll_timer != 0
+        && !s.poll.spoiled
+        && s.toggle_key.is_chord()
+        && (!wanted.ctrl || down(VK_CONTROL.0))
+        && (!wanted.alt || down(VK_MENU.0))
+        && (!wanted.shift || down(VK_SHIFT.0))
+}
+
+/// Phím không được nhận thì ứng dụng xử lý (xem [`backlog`]).
+fn let_through(wparam: WPARAM, answer: &Result<BOOL>) {
+    let eaten = answer.as_ref().is_ok_and(|eaten| eaten.as_bool());
+    if !eaten && !is_beside(wparam) && !chord::is_mask(wparam.0 as u32) {
+        backlog::passed();
+    }
+}
+
 /// Phím này tới khi còn phím đang chờ ([`late`], [`queue`]): nó phải đứng sau.
 fn overtakes(wparam: WPARAM) -> bool {
     !is_beside(wparam) && (late::is_waiting() || queue::is_waiting())
@@ -2455,18 +3174,31 @@ pub(crate) fn is_beside(wparam: WPARAM) -> bool {
     .contains(&vk)
 }
 
+/// Lần nhả thêm trước một phím phát lại (xem [`send_key`]): nhận luôn, để trang gửi tin lúc nhả Enter không gửi thừa.
+fn is_extra_up() -> bool {
+    unsafe { GetMessageExtraInfo() }.0 as usize == EXTRA_UP
+}
+
 /// Một phím được thả (từ OnTestKeyUp hoặc OnKeyUp; gọi cả hai cho cùng một lần thả thì
 /// chỉ đổi chế độ một lần, vì `key_up` đã gỡ chốt). Giữ Ctrl rồi bấm Shift hai lần là đổi hai lần. Không bao giờ "ăn" phím thả: ứng
 /// dụng vẫn phải biết Ctrl/Shift đã được nhả.
-fn key_released(state: &Shared, ctx: Option<&ITfContext>, wparam: WPARAM) -> Result<BOOL> {
+fn key_released(
+    state: &Shared,
+    ctx: Option<&ITfContext>,
+    wparam: WPARAM,
+    asking: bool,
+) -> Result<BOOL> {
     let fire = {
         let mut s = state.borrow_mut();
         let (wanted, vk) = (s.toggle_key, wparam.0 as u32);
         let now = unsafe { GetTickCount64() };
-        let fire = !chord::is_mask(vk) && s.toggle.key_up(vk, wanted, now);
+        let users = !chord::is_mask(vk) && !late::is_ours(asking);
+        let fire = users && s.toggle.key_up(vk, wanted, now);
         // Ctrl+click: chỉ bộ dò thứ hai biết có nút chuột.
         let fire = fire && !s.poll.refuses(wanted);
-        s.chord_fired |= fire;
+        if fire {
+            s.poll.toggled();
+        }
         s.behind.released();
         fire
     };
@@ -2514,9 +3246,13 @@ fn is_toggle_key(state: &Shared, ctx: Option<&ITfContext>, vk: u32) -> bool {
 }
 
 /// Cập nhật bộ theo dõi phím tắt chỉ gồm phím bổ trợ (gọi lại cho cùng một phím vẫn cho cùng kết quả).
-fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM) {
+fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM, asking: bool) {
     let wanted = state.borrow().toggle_key;
     if !wanted.is_chord() {
+        return;
+    }
+    wheel::saw_input();
+    if late::is_ours(asking) {
         return;
     }
     let (vk, repeat) = (wparam.0 as u32, is_repeat(lparam));
@@ -2529,14 +3265,9 @@ fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM) {
     if complete && wanted.alt {
         chord::mask_alt();
     }
-    wheel::saw_input();
     let (key, wanted) = (Mods::key(vk), Mods::of(wanted));
     if key.and(wanted).any() {
         if !repeat {
-            // Phím bổ trợ đầu tiên của một tổ hợp mới.
-            if !mods.without(key).and(wanted).any() {
-                state.borrow_mut().chord_fired = false;
-            }
             start_poll(state);
         }
     } else if mods.and(wanted) == wanted {
@@ -2556,6 +3287,8 @@ struct SessionData {
     turn: u32,
     text: String,
     commit: bool,
+    /// Chỉ mở vùng ghép trên chữ đã có (xem [`update`]).
+    open_only: bool,
 }
 
 #[implement(ITfEditSession)]
@@ -2567,7 +3300,7 @@ impl ITfEditSession_Impl for EditSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
         guard(|| {
             let d = self.inner.get()?;
-            let wide: Vec<u16> = d.text.encode_utf16().collect();
+            let mut wide: Vec<u16> = d.text.encode_utf16().collect();
             let last = d.turn == d.word.asked.get();
             let commit = d.commit || (last && d.word.left.get());
             let mut composition = d.word.composition.borrow().clone();
@@ -2585,6 +3318,10 @@ impl ITfEditSession_Impl for EditSession_Impl {
                 }
                 .into();
                 composition = Some(unsafe { ctx_comp.StartComposition(ec, &range, &sink)? });
+                if d.open_only {
+                    d.word.composition.replace(composition);
+                    return Ok(());
+                }
             } else if composition.is_none() && !wide.is_empty() {
                 let insert: ITfInsertAtSelection = d.context.cast()?;
                 let range = unsafe { insert.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[])? };
@@ -2593,11 +3330,29 @@ impl ITfEditSession_Impl for EditSession_Impl {
                     state: ThreadBound::new(d.state.clone()),
                 }
                 .into();
+                let mut mended = false;
                 let before = {
-                    let before = text_before(&range, ec);
+                    let mut before = text_before(&range, ec);
+                    let settled = d.state.borrow_mut().settled.take();
+                    let apart = !before.chars().next_back().is_some_and(glues_word);
+                    if let Some(old) = settled.filter(|_| apart && is_chromium(&d.context))
+                        && let Some((wrong, put)) = old.repeated(&before)
+                    {
+                        let mut moved = 0;
+                        unsafe { range.ShiftStart(ec, -wrong, &mut moved, std::ptr::null())? };
+                        trace!("trang làm từ vừa chốt vào ô hai lần: sửa lại, lùi được {moved}");
+                        if moved == -wrong {
+                            wide.splice(..0, put.encode_utf16());
+                            before = old.before + &put;
+                            d.state.borrow_mut().bare_word = Some(old.text);
+                            mended = true;
+                        }
+                    }
+                    d.word.before.replace(before.clone());
                     let mut s = d.state.borrow_mut();
                     s.reads_text |= !before.is_empty();
-                    let same_box = s.bare_word.as_ref().is_some_and(|w| ends_near(&before, w));
+                    let same_box =
+                        mended || (s.bare_word.as_ref()).is_some_and(|w| ends_near(&before, w));
                     d.word.bare.set(same_box);
                     if !same_box {
                         s.bare_word = None;
@@ -2609,8 +3364,13 @@ impl ITfEditSession_Impl for EditSession_Impl {
                         _ => before,
                     }
                 };
-                let started = unsafe { ctx_comp.StartComposition(ec, &range, &sink)? };
-                d.word.composition.replace(Some(started.clone()));
+                let native = d.word.bare.get() && d.word.native.get() && !d.commit && !mended;
+                let started = if native {
+                    None
+                } else {
+                    Some(unsafe { ctx_comp.StartComposition(ec, &range, &sink)? })
+                };
+                d.word.composition.replace(started.clone());
                 d.word.tk.set(tk::focused());
                 {
                     let mut s = d.state.borrow_mut();
@@ -2628,11 +3388,16 @@ impl ITfEditSession_Impl for EditSession_Impl {
                         }
                     }
                 }
-                composition = Some(started);
+                if native {
+                    d.word.shown.replace(d.text.clone());
+                    d.word.left_to_page.set(true);
+                }
+                composition = started;
             }
             let Some(composition) = composition else {
                 return Ok(());
             };
+            d.word.wrote.set(Some(Instant::now()));
             let range = unsafe { composition.GetRange()? };
             let tk = d.word.tk.get().filter(|_| commit);
             // Chốt đúng chữ đang hiện: ghi lại y như cũ chỉ bắt ứng dụng vẽ lại, chậm thêm vô ích.
@@ -2644,6 +3409,7 @@ impl ITfEditSession_Impl for EditSession_Impl {
                 let kept = if tk.is_some() { &[] } else { &wide[..] };
                 unsafe { range.SetText(ec, 0, kept)? };
                 d.word.shown.replace(d.text.clone());
+                d.word.forms.borrow_mut().push(d.text.clone());
                 move_caret_to_end(&d.context, &range, ec)?;
             }
             if commit || wide.is_empty() || d.word.bare.get() {
@@ -2664,9 +3430,10 @@ fn ends_near(before: &str, word: &str) -> bool {
     before.to_lowercase().ends_with(&word.to_lowercase())
 }
 
-/// Đoạn `shown` nằm ngay trước con trỏ, dù trang đã đổi chữ hoa, chữ thường; `None` nếu ở đó là chữ khác.
+/// Đoạn `shown` nằm ngay trước con trỏ, dù trang đã đổi chữ hoa, chữ thường; `None` nếu ở đó là chữ khác. Trang tự
+/// điền tiếp gợi ý thì bôi đen phần nó thêm: đoạn trả về gồm cả phần ấy, vì phím sau thay nó.
 fn word_before_caret(ctx: &ITfContext, ec: u32, shown: &str) -> Result<Option<ITfRange>> {
-    let Some(caret) = caret(ctx, ec)? else {
+    let Some(caret) = selected(ctx, ec)? else {
         return Ok(None);
     };
     let before: Vec<char> = text_before(&caret, ec).chars().collect();
@@ -2684,16 +3451,41 @@ fn word_before_caret(ctx: &ITfContext, ec: u32, shown: &str) -> Result<Option<IT
     Ok((moved == back).then_some(caret))
 }
 
+/// Chèn một ký tự, không qua vùng ghép.
+#[implement(ITfEditSession)]
+struct InsertSession {
+    inner: ThreadBound<(ITfContext, char)>,
+}
+
+impl ITfEditSession_Impl for InsertSession_Impl {
+    fn DoEditSession(&self, ec: u32) -> Result<()> {
+        guard(|| {
+            let (ctx, c) = self.inner.get()?;
+            let mut buf = [0; 2];
+            let text = c.encode_utf16(&mut buf);
+            let at: ITfInsertAtSelection = ctx.cast()?;
+            let none = INSERT_TEXT_AT_SELECTION_FLAGS(0);
+            let range = unsafe { at.InsertTextAtSelection(ec, none, text)? };
+            move_caret_to_end(ctx, &range, ec)
+        })
+    }
+}
+
 /// Chỉ chốt một composition cụ thể (dùng khi nó thuộc ô nhập cũ).
 #[implement(ITfEditSession)]
 struct EndSession {
-    inner: ThreadBound<(ITfComposition, Rc<Word>)>,
+    /// `true`: từ đã bị nhân đôi, chốt bằng chữ hơi khác (xem [`torn`]).
+    inner: ThreadBound<(ITfComposition, Rc<Word>, bool)>,
 }
 
 impl ITfEditSession_Impl for EndSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
         guard(|| {
-            let (composition, word) = self.inner.get()?;
+            let (composition, word, nudge) = self.inner.get()?;
+            if *nudge && let Some([_, _, text]) = word.doubled.borrow().as_ref() {
+                let text: Vec<u16> = text.encode_utf16().collect();
+                unsafe { composition.GetRange()?.SetText(ec, 0, &text)? };
+            }
             let tk = word.tk.get();
             if tk.is_some() {
                 unsafe { composition.GetRange()?.SetText(ec, 0, &[])? };
@@ -2781,7 +3573,7 @@ impl ITfCompositionSink_Impl for CompositionSink_Impl {
                 let keys = s.engine.current_keys();
                 let whole = !keys.is_empty() && s.composed == s.engine.current_word();
                 s.recent = whole.then_some(keys);
-                s.cut_short = whole;
+                s.cut_short = whole.then(Instant::now);
                 // Gõ tiếp thì chữ đứng trước được đọc lại; đọc được thì không có gì phải quên.
                 s.told |= whole && s.reads_text;
                 let ended = s.leave_word();
@@ -2935,13 +3727,89 @@ mod tests {
         let texts = |a: &str, b: &str, c: &str| Some([a, b, c].map(str::to_owned));
         assert_eq!(
             tears(&[(55, 59, "t"), (59, 69, "ti")]),
-            texts("ttiti", "tti", "ti")
+            texts("ttit", "tt", "t")
         );
         // Trang đổi chữ hoa thành chữ thường: "t" hẹp hơn "T" lúc đo.
         assert_eq!(
             tears(&[(55, 65, "T"), (59, 72, "Ti")]),
-            texts("TTiTi", "TTi", "Ti")
+            texts("TTiT", "TT", "T")
         );
+    }
+
+    #[test]
+    fn a_word_settled_twice_is_noticed() {
+        let settled = |before: &str, forms: &str, text: &str| Settled {
+            context: None,
+            before: before.to_owned(),
+            forms: forms.split(' ').map(str::to_owned).collect(),
+            text: text.to_owned(),
+            seen: None,
+        };
+        let put = |n: i32, text: &str| Some((n, text.to_owned()));
+        assert_eq!(
+            settled("", "the", "the").repeated("thethe "),
+            put(7, "the ")
+        );
+        // Dấu cách chốt cùng từ, từ được trả lại nguyên phím lúc chốt.
+        assert_eq!(
+            settled("a ", "ủe", "user ").repeated("a ủeuser "),
+            put(7, "user ")
+        );
+        assert_eq!(settled("", "the", "the").repeated("the "), None);
+        assert_eq!(settled("ha", "ha", "ha").repeated("haha "), None);
+        assert_eq!(settled("", "the", "the").repeated("a thethe "), None);
+        // Chốt bằng Enter, mũi tên: không có gì đứng sau.
+        assert_eq!(settled("", "the", "the").repeated("thethe"), put(6, "the"));
+        // Trang chậm mấy phím: nằm lại là dạng cũ hơn của từ, có khi hai lần.
+        let forms = "t ti tie tiê tiên tiêng";
+        for (now, n) in [("ttiếng", 6), ("tiêngtiếng", 10), ("titiêntiếng", 11)] {
+            let word = settled("xin ", forms, "tiếng");
+            assert_eq!(word.repeated(&format!("xin {now}")), put(n, "tiếng"));
+        }
+        // Ô tự viết hoa, hay ép chữ thường.
+        let word = settled("XIN ", "v vi viê việ", "việt");
+        assert_eq!(word.repeated("XIN VVIVIỆVIỆT "), put(11, "việt "));
+        let forms = "t ti tie tiê tiên tiêng";
+        let word = settled("", "T Ti Tiê", "Tiếng");
+        assert_eq!(word.repeated("titiêtiếng"), put(10, "Tiếng"));
+        // Không phải các dạng của từ, hay không đúng thứ tự: chữ có sẵn trong ô.
+        for now in [
+            "xin tiếng",
+            "xin ntiếng",
+            "xin tiêttiếng",
+            "tiếng",
+            "tiêtiếng",
+        ] {
+            assert_eq!(settled("xin ", forms, "tiếng").repeated(now), None);
+        }
+        assert_eq!(settled("ti", forms, "tiếng").repeated("titiếng "), None);
+        // Một dãy dài cùng một chữ: không sót gì thì để yên.
+        let long = "n".repeat(LOOK_BACK);
+        assert_eq!(settled(&long, "n nn nnn", "nnn").repeated(&long), None);
+        // Trang phá vùng ghép ở phím cuối, chữ ghi tạm đứng sau phần còn sót.
+        let forms: Vec<String> = ["x", "xi", "xin"].map(str::to_owned).into();
+        assert_eq!(left_behind("a xxi", "a ", &forms, "xi"), Some("xxi"));
+        assert_eq!(left_behind("a xi", "a ", &forms, "xi"), None);
+        assert_eq!(left_behind("a bxi", "a ", &forms, "xi"), None);
+        // Mới thấy lần đầu thì chưa sửa, trang còn có thể điền lại.
+        let mut word = settled("", "the", "the");
+        assert_eq!(word.repeated_still("thethe".to_owned()), None);
+        assert!(word.seen.is_some());
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(word.repeated_still("thethe".to_owned()), put(6, "the"));
+        assert_eq!(word.repeated_still("the-list".to_owned()), None);
+        assert!(word.seen.is_none());
+        // Chỉ đọc lại được một đoạn dài có hạn.
+        let long = "x".repeat(LOOK_BACK);
+        let now = format!("{}hihi ", &long[5..]);
+        assert_eq!(settled(&long, "hi", "hi").repeated(&now), put(5, "hi "));
+    }
+
+    #[test]
+    fn a_nudged_word_always_differs() {
+        assert_eq!(nudged("tiengv"), "tieng");
+        assert_eq!(nudged("â"), "ââ");
+        assert_eq!(nudged(""), "");
     }
 
     #[test]

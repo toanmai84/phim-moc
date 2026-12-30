@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use crate::backlog;
 use crate::guard;
 use crate::late;
 use crate::trace::trace;
@@ -146,5 +147,6 @@ fn take_turn(msg: &mut MSG) {
     msg.wParam = WPARAM(waiting.vk as usize);
     msg.lParam = waiting.lparam;
     trace!("phím đã tới sau chữ vừa chốt");
+    backlog::passed();
     late::resume();
 }

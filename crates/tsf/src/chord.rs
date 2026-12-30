@@ -79,7 +79,8 @@ impl Mods {
         }
     }
 
-    pub fn without(self, other: Self) -> Self {
+    #[cfg(test)]
+    fn without(self, other: Self) -> Self {
         Self {
             ctrl: self.ctrl && !other.ctrl,
             alt: self.alt && !other.alt,
@@ -141,6 +142,8 @@ pub(crate) struct ChordPoll {
     /// Đang giữ đủ tổ hợp, và số lần đã giữ đủ kể từ lúc bấm phím đầu tiên.
     all: bool,
     times: u32,
+    /// Trong đó bao nhiêu lần [`ToggleChord`] đã thấy và đã đổi.
+    told: u32,
     /// Lúc bắt đầu giữ đủ tổ hợp (mili giây).
     since: u64,
     /// Đã có phím khác bấm kèm (Ctrl+Shift+T, Ctrl+Shift+→…): không đổi chế độ cho tới khi thả hết, kể
@@ -156,7 +159,8 @@ pub(crate) struct ChordPoll {
 pub(crate) enum PollStep {
     /// Còn đang giữ phím, đọc tiếp.
     Continue,
-    /// Đã thả hết sau một hay nhiều lần giữ đủ tổ hợp (giữ Ctrl, bấm Shift hai lần): đổi chế độ.
+    /// Đã thả hết sau một hay nhiều lần giữ đủ tổ hợp (giữ Ctrl, bấm Shift hai lần): còn phải đổi chế độ bấy
+    /// nhiêu lần.
     Fire(u32),
     /// Đã thả hết, không có gì để làm.
     Done,
@@ -186,11 +190,15 @@ impl ChordPoll {
             return PollStep::Continue;
         }
         let done = std::mem::take(self);
-        if done.armed {
-            PollStep::Fire(done.times)
-        } else {
-            PollStep::Done
+        match done.times.saturating_sub(done.told) {
+            left @ 1.. if done.armed => PollStep::Fire(left),
+            _ => PollStep::Done,
         }
+    }
+
+    /// [`ToggleChord`] vừa đổi chế độ.
+    pub fn toggled(&mut self) {
+        self.told += 1;
     }
 
     /// Gọi trước [`Self::step`], cùng tham số. `rolled`: từ nhịp trước có thêm một lần nhập không rõ là gì, cách
@@ -467,6 +475,36 @@ mod tests {
         assert!(!c.key_up(CTRL, ONLY_CTRL, 10));
         c.key_down(CTRL, false, Mods::default(), ONLY_CTRL, 100);
         assert!(c.key_up(CTRL, ONLY_CTRL, 110));
+    }
+
+    #[test]
+    fn a_chord_is_counted_once_by_the_two_detectors() {
+        let (both, none) = (Mods::of(CTRL_SHIFT), Mods::default());
+        // Mỗi lần giữ đủ tổ hợp: sự kiện thả phím đã tới trước lúc bộ dò này kết luận chưa.
+        let left = |chords: &[bool]| {
+            let mut p = ChordPoll::default();
+            for (n, &told) in (0..).zip(chords) {
+                p.step(both, false, CTRL_SHIFT, n * 100);
+                if told {
+                    p.toggled();
+                }
+                p.step(Mods::key(CTRL), false, CTRL_SHIFT, n * 100 + 50);
+            }
+            p.step(none, false, CTRL_SHIFT, 1000)
+        };
+        assert_eq!(left(&[true]), PollStep::Done);
+        assert_eq!(left(&[false]), PollStep::Fire(1));
+        assert_eq!(left(&[true, true]), PollStep::Done);
+        assert_eq!(
+            left(&[true, false]),
+            PollStep::Fire(1),
+            "máy khựng giữa hai lần"
+        );
+        assert_eq!(left(&[false, false]), PollStep::Fire(2));
+        // Nhịp dò tới muộn, không thấy lần giữ phím mà sự kiện đã đổi.
+        let mut p = ChordPoll::default();
+        p.toggled();
+        assert_eq!(p.step(none, false, CTRL_SHIFT, 0), PollStep::Done);
     }
 
     #[test]

@@ -122,7 +122,7 @@ impl Edit {
 }
 
 /// Engine xử lý một từ đang gõ.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Engine {
     options: Options,
     /// Các phím gốc của từ hiện tại.

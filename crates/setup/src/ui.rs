@@ -146,7 +146,7 @@ fn first_page(installed: Option<&str>) -> Page {
              • Chép bộ gõ (64-bit và 32-bit) vào Program Files\\PhimMoc và đăng ký với Windows.\n\
              • Thêm Phím Mộc vào ngôn ngữ Tiếng Việt, làm bàn phím mặc định của Tiếng Việt.\n\
              • Tắt phím nóng Ctrl+Shift đổi bàn phím của Windows, vì Phím Mộc dùng phím này để đổi V/E.\n\
-             • Chạy cùng Windows một chương trình nhỏ (khoảng 3 MB bộ nhớ) để nhớ bàn phím bạn đang chọn, VIE hay ENG, sau khi khoá màn hình hay khởi động lại. Nó không đọc chữ bạn gõ.\n\
+             • Thêm một tác vụ của Windows: khi bạn đăng nhập hay mở khoá màn hình, một chương trình nhỏ chọn lại Phím Mộc (Windows hay tự đổi sang ENG lúc đó), canh khoảng một phút rồi thoát. Nó không đọc chữ bạn gõ, không ghi lại bạn dùng bàn phím nào.\n\
              • Thêm hai mục vào menu Start: cửa sổ cài đặt và ô gõ nhanh (Ctrl+Alt+G).",
         ),
         footer: ABOUT,

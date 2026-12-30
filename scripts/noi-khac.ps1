@@ -2,7 +2,7 @@
 # phần mềm dùng phím tắt một chữ cái), menu đang mở, ô chữ tự vẽ, cửa sổ lệnh cổ điển. Phím phải tới
 # đúng nơi như khi không có bộ gõ; ô chữ tự vẽ vẫn phải gõ được tiếng Việt.
 # Cách chạy: .\scripts\noi-khac.ps1 [-X86] [-DaCai: thử bản đã cài thay cho dist\] (cần tiền cảnh khoảng một phút, sau scripts\e2e.ps1)
-param([string[]]$Kinds = @('game', 'tro-chuyen', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'chua-cau', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
+param([string[]]$Kinds = @('game', 'tro-chuyen', 'menu', 've-chu', 'con-tro', 'tu-lo', 'doi-cu', 'bam-chuot', 'chua-cau', 'nhieu', 'lenh'), [int]$Gap = 30, [switch]$X86, [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -13,6 +13,10 @@ $script:failed = 0; $script:passed = 0; $started = Get-Date
 function Check([string]$name, [string]$got, [string]$want) {
     if ($got -ceq $want) { $script:passed++; Write-Host "  đúng: $name -> $got" }
     else { $script:failed++; Write-Host "  SAI : $name -> '$got'`n        mong '$want'" }
+}
+# Ô thử ghi chữ ra tệp sau mỗi phím, ổ đĩa của máy mới có lúc bận nửa giây hay hơn: chưa đúng thì đợi thêm, lâu nhất 5 giây.
+function Read-Box([string]$f, [string]$want) {
+    for ($i = 0; ; $i++) { $got = $null; try { $got = [IO.File]::ReadAllText($f) } catch { }; if ($got -ceq $want -or $i -ge 50) { return $got }; Start-Sleep -Milliseconds 100 }
 }
 # Dấu [ghép] ở đầu là câu bộ gõ hỏi xem cửa sổ có nhập chữ không (`places_composition`).
 # Cửa sổ thật sự nhận phím "abc": mỗi phím là nhấn, chữ, nhả.
@@ -66,7 +70,8 @@ function Test-Ansi {
         & $exe type-window "PhimMocAnsi-$k" 'Vieejt Nam dduwowngf ' $Gap keep | Out-Null
         if ($LASTEXITCODE) { throw "không gõ được vào $k" }
         Start-Sleep -Milliseconds 500
-        Check "cửa sổ kiểu cũ $k ($([IO.File]::ReadAllText("$f.log")))" ([IO.File]::ReadAllText($f)) $want
+        $got = Read-Box $f $want
+        Check "cửa sổ kiểu cũ $k ($([IO.File]::ReadAllText("$f.log")))" $got $want
     }
 }
 # Bấm chuột sang chỗ khác lúc từ còn gõ dở, ở ô nhập cổ điển: từ ở lại chỗ cũ, chữ sau vào chỗ mới.
@@ -76,7 +81,7 @@ function Test-Click {
         & $exe type-window PhimMocEditbam "⌦$($c[0])" $Gap keep | Out-Null; if ($LASTEXITCODE) { throw 'không gõ được vào ô' }
         & $exe click-window PhimMocEditbam 2 14 | Out-Null; if ($LASTEXITCODE) { throw 'không click được vào ô' }
         & $exe type-window PhimMocEditbam $c[1] $Gap keep | Out-Null; Start-Sleep -Milliseconds 700
-        Check "gõ dở `"$($c[0])`", bấm về đầu ô, gõ `"$($c[1])`"" ([IO.File]::ReadAllText($f)) $c[2]
+        Check "gõ dở `"$($c[0])`", bấm về đầu ô, gõ `"$($c[1])`"" (Read-Box $f $c[2]) $c[2]
     }
 }
 # Gõ, và đếm phím gỗ V/E nhiều nhất từng hiện cùng lúc trong và ngay sau khi gõ.
@@ -94,9 +99,21 @@ function Test-Rescue {
     $f = Open-Host 'host-edit' 'chua'
     foreach ($c in @('⇄hoom nay ddi hocj⇆, ddepj ', 'hôm nay đi học, đẹp '), @('guwri em cais list⇆ nhes ', 'gửi em cái list nhé '), @('xin chaof⇆⇆ banj ', 'xin chào bạn '), @('⇄xin chaof⇆⇆ banj⇆', 'xin chào bạn')) {
         $keys = Send-Watching 'PhimMocEditchua' "⌦$($c[0])"
-        Check "chữa câu `"$($c[0])`"" ([IO.File]::ReadAllText($f)) $c[1]
+        Check "chữa câu `"$($c[0])`"" (Read-Box $f $c[1]) $c[1]
         Check 'phím gỗ cạnh con trỏ' $keys 1
     }
+}
+# Gõ xoay vòng ở bốn cửa sổ, một cửa sổ bị tắt ngang lúc từ còn gõ dở: các cửa sổ khác vẫn gõ đúng.
+function Test-Many {
+    $names = 'xoan', 'lim', 'gu', 'trac'; $files = @{}
+    foreach ($n in $names) { $files[$n] = Open-Host 'host-edit' $n }
+    $dies = $script:running[-2]
+    $type = { param($n, $keys) & $exe type-window "PhimMocEdit$n" $keys $Gap keep | Out-Null; if ($LASTEXITCODE) { throw "không gõ được vào $n" } }
+    foreach ($keys in 'Vieejt Nam ', 'dduwowngf ') { foreach ($n in $names) { & $type $n $keys } }
+    & $type 'gu' 'nguwow'; Stop-Process -Id $dies.Id -Force; $dies.WaitForExit()
+    foreach ($keys in 'quar ', 'nghieengx ') { foreach ($n in $names -ne 'gu') { & $type $n $keys } }
+    Start-Sleep -Milliseconds 500
+    foreach ($n in $names -ne 'gu') { $want = 'Việt Nam đường quả nghiễng '; Check "bốn cửa sổ, một bị tắt lúc đang gõ: $n" (Read-Box $files[$n] $want) $want }
 }
 # Bài này đổi V/E bằng Ctrl+Shift, kể cả khi người dùng đã chọn phím khác; xong thì trả lại.
 $config = 'HKCU:\Software\PhimMoc\Config'
@@ -107,12 +124,14 @@ if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 try {
     [void](Open-Host 'host-edit' 'ngonngu')
     $saved = & $exe language PhimMocEditngonngu 042a
+    if ($LASTEXITCODE -ne 0) { throw 'không chuyển được bàn phím sang VIE (cửa sổ khác giành tiền cảnh?)' }
     foreach ($kind in $Kinds) {
         Write-Host "==> $kind"
         if ($kind -eq 'lenh') { Test-Console; continue }
         if ($kind -eq 'doi-cu') { Test-Ansi; continue }
         if ($kind -eq 'bam-chuot') { Test-Click; continue }
         if ($kind -eq 'chua-cau') { Test-Rescue; continue }
+        if ($kind -eq 'nhieu') { Test-Many; continue }
         $f = Open-Host 'host-keys' $kind
         switch ($kind) {
             'game' {

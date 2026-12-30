@@ -6,7 +6,7 @@ Tên viết không dấu: **PhimMoc** (dùng cho crate, file và registry). "M�
 
 **Tác giả:** Mai Mỹ Toàn. Phát triển cùng Claude, trợ lý AI của Anthropic. Mã nguồn mở theo giấy phép MIT hoặc Apache-2.0.
 
-> Trạng thái: **bản 2.2.0**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, LibreOffice Writer, Edge, Chrome, Firefox, File Explorer, Windows Terminal, Obsidian, trình soạn thảo kiểu VS Code, ứng dụng Qt, ứng dụng Tk (như IDLE của Python), GTK, Java Swing và các ô nhập Win32 kiểu cũ.
+> Trạng thái: **bản 2.2.1**. Đã thử gõ trong Notepad, Notepad++, Word, Excel, PowerPoint, LibreOffice Writer, Edge, Chrome, Firefox, File Explorer, Windows Terminal, Obsidian, trình soạn thảo kiểu VS Code, ứng dụng Qt, ứng dụng Tk (như IDLE của Python), GTK, Java Swing và các ô nhập Win32 kiểu cũ.
 
 ## In English
 

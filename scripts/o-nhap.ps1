@@ -11,7 +11,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $exe = 'target\x86_64-pc-windows-msvc\release\phimmoc-e2e.exe'
 # File do ứng dụng thử ghi, có khi đang ghi dở đúng lúc này.
-function Read-Box([string]$f) { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($f) } catch { if ($i -ge 20) { throw }; Start-Sleep -Milliseconds 20 } } }
+function Read-Box([string]$f) { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($f) } catch { if ($i -ge 150) { throw }; Start-Sleep -Milliseconds 20 } } }
 $tmp = Join-Path $env:TEMP "phimmoc-o-nhap-$PID"
 New-Item -ItemType Directory $tmp | Out-Null
 $script:failed = 0; $script:passed = 0; $started = Get-Date
@@ -26,10 +26,10 @@ function Send([string]$to, [string]$keys, [int]$gap = $Gap) {
     if ($LASTEXITCODE -ne 0) { throw "không gõ được vào $to (cửa sổ khác giành tiền cảnh?)" }
     Start-Sleep -Milliseconds 250
 }
-# Phím tắt đổi V/E mà dãy phím này dùng: ⎇ Alt+X, ⇅ Alt+Shift, ⑨ F9, ⑩ F10, ⌘ Ctrl+Alt+Z, ⎈ và ⇧ một mình Ctrl, Shift;
+# Phím tắt đổi V/E mà dãy phím này dùng: ⎇ Alt+X, ⇅ Alt+Shift, ⑨ F9, ⑩ F10, ⌘ Ctrl+Alt+Z, ␣ Ctrl+Space, ⎈ và ⇧ một mình Ctrl, Shift;
 # ◎ ◉: một mình Ctrl, có lăn chuột (trên ô đang gõ, trên cửa sổ khác) nên không được đổi; ◍ Ctrl+Shift và lăn chuột; mặc định Ctrl+Shift.
 function Set-Toggle([string]$keys) {
-    $code = switch -regex ($keys) { '⎇' { 600 } '⇅' { 1536 } '⑨' { 120 } '⑩' { 121 } '⌘' { 858 } '[⎈◎◉]' { 256 } '⇧' { 1024 } default { 0 } }
+    $code = switch -regex ($keys) { '⎇' { 600 } '⇅' { 1536 } '⑨' { 120 } '⑩' { 121 } '⌘' { 858 } '[⎈◎◉]' { 256 } '⇧' { 1024 } '␣' { 1 } default { 0 } }
     Set-ItemProperty $config -Name ToggleKey -Value $code -Type DWord
 }
 function Check([string]$where, [string]$keys, [string]$got, [string]$want) {
@@ -109,8 +109,8 @@ if ($Kind -like 'WPF*') {
     [void]$w.ShowDialog()
 }
 '@
-function Test-Net([string]$kind) {
-    Set-Toggle $kind
+function Test-Net([string]$kind, [switch]$Again) {
+    Set-Toggle $kind; $bad = $script:failed; $reopen = $false
     $file = "$tmp\net.ps1"; Set-Content $file $hostScript -Encoding utf8
     $out = "$tmp\$kind.txt"; [IO.File]::WriteAllText($out, '')
     $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$file`"", $kind, "`"$out`"" -PassThru
@@ -137,6 +137,8 @@ function Test-Net([string]$kind) {
         if ($kind -eq 'DoiTen') {
             foreach ($c in @('Vieejt', 'Việt'), @('baos caos quys', 'báo cáo quý'), @('ddaay', 'đây')) {
                 Send 'PhimMocNet' "✎$($c[0])⏎"
+                # Bộ gõ có sai thì cũng ra chữ gì đó. Trống trơn là danh sách chưa có con trỏ vì cửa sổ mở chậm.
+                if (-not $Again -and (Read-Box $out) -eq '') { Write-Host "  [$kind] ô chưa nhận phím nào, mở lại cửa sổ một lần"; $reopen = $true; return }
                 Check $kind $c[0] (Read-Box $out) $c[1]
             }
             return
@@ -147,11 +149,17 @@ function Test-Net([string]$kind) {
             # TextBox đời cũ cũng không có Ctrl+Backspace.
             if ($c[0] -match '⊠' -and $kind -like 'TextBox*') { continue }
             Send 'PhimMocNet' ('⌦' + $c[0] + '→')
-            if ($kind -like '*Cham') { for ($i = 0; $i -lt 20 -and (Read-Box $out) -cne $c[1]; $i++) { Start-Sleep -Milliseconds 150 } }
+            # Máy chậm thì cửa sổ mới mở còn khựng vài giây, chữ tới sau: đọc ngay là đọc phải chữ của ca trước.
+            for ($i = 0; $i -lt 50 -and (Read-Box $out) -cne $c[1]; $i++) { Start-Sleep -Milliseconds 100 }
             Check $kind $c[0] (Read-Box $out) $c[1]
             if ($p.HasExited) { $script:failed++; Write-Host "  [$kind] SAI : ứng dụng bị tắt giữa chừng"; break }
         }
-    } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    } finally {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        if ($reopen) { Test-Net $kind -Again }
+        # Alt+Shift lọt ra ngoài thì Windows đổi bàn phím, mọi ca sau sai theo.
+        elseif ($script:failed -gt $bad) { [void](Set-Language '042a') }
+    }
 }
 
 function Test-Office([string]$name, [string]$progId, [string]$proc, [scriptblock]$body) {
@@ -175,20 +183,41 @@ $page = @'
 <input id=mail type=email aria-label="email" list=goi><datalist id=goi><option value="vietnam@a.vn"><option value="vieng"></datalist>
 <input id=pw type=password aria-label="pw"><input id=text aria-label="text" value="abc">
 <input id=hoa aria-label="hoa"><input id=so aria-label="so" inputmode=numeric><input id=goiy aria-label="goiy"><input id=muon aria-label="muon"><input id=tre aria-label="tre"><input id=nhan aria-label="nhan"><input id=do aria-label="do">
-<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><textarea id=cham></textarea><div id=lag contenteditable></div><canvas id=ec tabindex=0 height=30></canvas><input id=kq aria-label="phimmoc-kq" readonly>
+<div id=ce contenteditable aria-label="ce"></div><div id=chat contenteditable aria-label="chat"></div><textarea id=ta aria-label="ta"></textarea><textarea id=moi></textarea><textarea id=cham></textarea><div id=lag contenteditable></div><canvas id=ec tabindex=0 height=30></canvas><input id=thua aria-label="thua"><input id=nghi aria-label="nghi"><input id=chude aria-label="chude"><input id=lech aria-label="lech"><input id=lien aria-label="lien"><input id=nang aria-label="nang"><input id=dungtay aria-label="dungtay"><textarea id=quen aria-label="quen"></textarea><input id=kq aria-label="phimmoc-kq" readonly>
 <script>
 const $=i=>document.getElementById(i),ec=new EditContext();$('ec').editContext=ec;let ect='',sent=[],keys=[],hien=[],luc=0;
 ec.addEventListener('textupdate',e=>{ect=ect.slice(0,e.updateRangeStart)+e.text+ect.slice(e.updateRangeEnd)});
-const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,muon:$('muon').value,tre:$('tre').value,nhan:$('nhan').value,tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),do:$('do').value,phim:keys.join(''),hien:hien.join(' ')})};
-setInterval(show,50);
+let line='';const toi=[],tags=[],typed=i=>$(i).value.slice(0,$(i).selectionStart);const show=()=>{$('kq').value=JSON.stringify({focus:document.activeElement.id,toi:toi.length+' phím, mở từ '+Math.round(performance.now())+' ms, phím đầu lúc '+Math.round(toi[0]||0)+(document.hasFocus()?'':', trang không có tiền cảnh'),mail:$('mail').value,pw:$('pw').value,text:$('text').value,hoa:$('hoa').value,so:$('so').value,goiy:$('goiy').value,muon:$('muon').value,tre:$('tre').value,nhan:$('nhan').value,thua:$('thua').value,nghi:$('nghi').value,chude:typed('chude'),lech:typed('lech'),lien:$('lien').value,nang:$('nang').value,quen:line,dungtay:tags.concat(typed('dungtay')||[]).join('|'),tav:$('ta').value,ce:$('ce').innerText,ec:ect,chat:sent.join('|'),ta:sent.join('|'),moi:sent.join('|'),cham:sent.join('|'),lag:sent.join('|'),do:$('do').value,phim:keys.join(''),hien:hien.join(' ')})};
+// Chỉ báo kết quả từ lúc đã vẽ khung hình đầu: phím tới trước đó thì trình duyệt bỏ đi, bàn phím nào cũng vậy.
+requestAnimationFrame(()=>requestAnimationFrame(()=>setInterval(show,50)));
 const go=()=>{const i=location.hash.slice(1);if(!i)return;$('mail').value=$('pw').value='';$('text').value='abc';$('ce').innerText='';ect='';ec.updateText(0,1e6,'');ec.updateSelection(0,0);if(i=='phim'){$('text').focus();setTimeout(()=>$('text').blur(),300);return}if(i=='bam'){$('text').value='';$('text').focus();return}$(i).focus();if(i=='text')$(i).setSelectionRange(0,0)};
 // Trang tự sửa chữ sau mỗi phím, kể cả lúc đang ghép: ép viết hoa, chỉ nhận số, tự điền tiếp phần còn lại.
 $('hoa').addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase()});
 $('so').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').replace(/^(\d{4})(?=\d)/,'$1 ')});
 $('goiy').addEventListener('input',e=>{const b=e.target,n=b.value.length,g='việt nam';if(/^insert/.test(e.inputType)&&n&&g.startsWith(b.value)){b.value=g;b.setSelectionRange(n,g.length)}});
+// Ô tên đăng nhập: bỏ mọi dấu cách. Bộ gõ đợi dấu cách ấy hiện ra thì đợi hụt, chữ vẫn phải đủ và đúng thứ tự.
+$('lien').addEventListener('input',e=>{const b=e.target,v=b.value.replace(/\s/g,'');if(v!=b.value)b.value=v});
 // Trang kiểu React (ô Topics của GitHub): ghi lại cả giá trị muộn hơn một nhịp, lúc từ còn đang ghép. `nhan` còn ép chữ thường.
 const again=(i,ms,fix)=>$(i).addEventListener('input',e=>{const b=e.target,v=fix(b.value);setTimeout(()=>{b.value='';b.value=v},ms)});
 again('muon',0,v=>v);again('tre',25,v=>v);again('nhan',0,v=>v.toLowerCase());
+// `nang`: trang nặng, mỗi lần ô đổi chữ mất 70 ms. Nhanh tới mức trang không lúc nào rảnh thì chính nó làm mất chữ của bàn phím
+// thường (gõ ENG 70 ms một phím sai 32 trong 264 lần), nên gõ 160 ms một phím.
+$('nang').addEventListener('input',()=>busy(70));again('nang',0,v=>v);
+// Chỉ gán lại khi có kết quả gợi ý: `thua` cứ năm phím một lần, `nghi` khi người gõ ngừng tay một chút.
+let fifth=0;$('thua').addEventListener('input',e=>{if(++fifth%5)return;const b=e.target;setTimeout(()=>{const v=b.value;b.value='';b.value=v},0)});
+let rest=0;$('nghi').addEventListener('input',e=>{const b=e.target;clearTimeout(rest);rest=setTimeout(()=>{const v=b.value;b.value='';b.value=v},150)});
+// Ô Topics của GitHub (Autocomplete của Primer): chữ đổi thì gán lại chữ, còn khi gợi ý đổi mà khớp phần đã gõ thì điền cả
+// gợi ý rồi bôi đen phần dư. Danh sách gợi ý về muộn theo mạng. Ở đây chỉ tính phần đứng trước con trỏ.
+// `lech`: gợi ý về đúng trước phím cuối. `dungtay`: chỉ hỏi gợi ý khi người gõ ngừng tay; Enter chốt nhãn.
+for(const[i,late,idle]of[['chude',90],['lech',130],['dungtay',60,150]]){const b=$(i),all=['tieng-anh','tiengtrung','vietcong','viet-hoa','việt-ngữ','the-list','musical'];let typed='',tip='',list=[],fill=true,ask=0;
+const effect=()=>{if(!tip)b.value=typed;else if(document.activeElement==b&&fill&&typed){b.value=tip;if(tip.startsWith(typed))b.setSelectionRange(typed.length,tip.length)}};
+const pick=()=>{const t=list.find(x=>x.startsWith(typed)&&typed)||'';if(t!=tip){tip=t;effect()}};
+b.addEventListener('keydown',e=>{if(e.key=='Backspace')fill=false});b.addEventListener('keyup',e=>{if(e.key=='Backspace')fill=true});
+b.addEventListener('input',()=>{const v=b.value;if(v==typed)return;typed=v;setTimeout(effect,0);setTimeout(pick,8);if(idle)clearTimeout(ask);ask=setTimeout(()=>{list=all.filter(x=>x.startsWith(v.slice(0,2)));pick()},late+(idle||0))});
+if(idle)b.addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();clearTimeout(ask);tags.push(typed);b.value=typed=tip='';list=[]})}
+// Cửa sổ lệnh trong trang (xterm.js của VS Code): lấy chữ ra rồi xoá trắng ô ngay, nên ô lúc nào cũng trống.
+{const b=$('quen');let on=false;const take=()=>{line+=b.value;b.value=''};b.addEventListener('compositionstart',()=>on=true);b.addEventListener('compositionend',()=>{on=false;setTimeout(take,0)});
+b.addEventListener('input',()=>{if(!on)take()});b.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode==229)return;if(e.key=='Enter'){e.preventDefault();take();line+='$ '}})}
 // Khung chat: Enter gửi tin, nhưng Enter lúc đang ghép chữ thì thuộc về bộ gõ (cách Teams, Messenger… làm).
 for(const i of['chat','ta'])$(i).addEventListener('keydown',e=>{if(e.key!='Enter'||e.isComposing||e.keyCode==229)return;e.preventDefault();const b=$(i);sent.push((i=='ta'?b.value:b.innerText).trim());if(i=='ta')b.value='';else b.innerText=''});
 // Khung chat dựng lại ô nhập sau mỗi lần gửi: ô cũ biến mất, ô mới nhận con trỏ ngay.
@@ -199,9 +228,10 @@ for(const[i,ms]of[['cham',400],['lag',0]])$(i).addEventListener('keydown',e=>{if
 $('lag').addEventListener('input',()=>busy(70));
 // Rời ô nhập rồi: trang nghe phím tắt một chữ cái (YouTube, Gmail, Vimium…) phải nhận nguyên phím.
 addEventListener('keydown',e=>{if(document.activeElement==document.body)keys.push(e.keyCode==229?'?':e.key)});
-addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault()}});
+// Ctrl+F7: trang đứng khựng 400 ms, các phím gõ tiếp dồn lại.
+addEventListener('keydown',e=>{if(e.key.match(/^F[5-9]$/)&&e.ctrlKey){e.preventDefault();if(e.key=='F7')busy(400)}});
 // Từ lúc phím tới trình duyệt tới khung hình có chữ của nó (mili giây).
-addEventListener('keydown',e=>{luc=e.timeStamp},true);
+addEventListener('keydown',e=>{luc=e.timeStamp;toi.push(performance.now())},true);
 $('do').addEventListener('input',()=>{const t=luc;requestAnimationFrame(()=>setTimeout(()=>hien.push((performance.now()-t).toFixed(1))))});
 window.go=go;addEventListener('hashchange',go);go();
 </script>
@@ -220,7 +250,22 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('text', 'Vieejt', 'text', 'Việtabc'), @('text', 'yes Quynhf ', 'text', 'yes Quỳnh abc'), @('text', 'Vieejt⌫c', 'text', 'Việcabc'),
         @('ce', 'Vieejt Nam', 'ce', 'Việt Nam'), @('ce', 'Vieet ⌫j Nam', 'ce', 'Việt Nam'), @('ce', 'xin chaof⏎Tooi', 'ce', "xin chào`nTôi"),
         @('ce', 'xin chaof! Tooi?', 'ce', 'xin chào! Tôi?'), @('ce', 'Vieejt ⌫, Nam', 'ce', 'Việt, Nam'),
+        # Ⓤ: ký tự do phần mềm gõ tắt bơm vào, xen giữa các phím thường. Nó không được vượt lên trước phím bộ gõ còn giữ.
+        # Các ca này gõ 10 ms một phím. Ô `muon` ghi đè lên chữ nên chữ đầu phải nghỉ tay một nhịp: máy chậm thì trình
+        # duyệt chưa kịp cho bộ gõ biết ô vừa bị ghi đè, bản nào cũng vậy.
+        @('ce', 'chaof Ⓤš Vieejt', 'ce', 'chào š Việt'), @('ce', 'xin 12 Ⓤš Vieejt', 'ce', 'xin 12 š Việt'), @('chude', 'xin 12 Ⓤš Vieejt', 'chude', 'xin 12 š Việt'), @('muon', 'chaof… Ⓤš Vieejt', 'muon', 'chào š Việt'),
         @('hoa', 'vieejt nam quoocs', 'hoa', 'VIỆT NAM QUỐC'), @('so', '0945123', 'so', '0945 123'), @('goiy', 'vieejt', 'goiy', 'việt nam'), @('goiy', 'vieejt ⌫mowis', 'goiy', 'việt mới'),
+        @('thua', 'tiengviet', 'thua', 'tiengviet'), @('thua', 'tieengs vieejt nam', 'thua', 'tiếng việt nam'), @('thua', 'em suy nghir cungx vaayj ', 'thua', 'em suy nghĩ cũng vậy '), @('thua', 'this is music of the list ', 'thua', 'this is music of the list '),
+        @('chude', 'tiengviet', 'chude', 'tiengviet'), @('chude', 'vieejt', 'chude', 'việt'), @('chude', 'tieengs vieejt nam', 'chude', 'tiếng việt nam'), @('chude', 'bo-go-tieengs-vieejt', 'chude', 'bo-go-tiếng-việt'), @('chude', 'vietnam', 'chude', 'vietnam'), @('chude', 'tienga⌫viet', 'chude', 'tiengviet', 'tieng-anviet'),
+        # Từ gõ dính liền sau chữ có sẵn: nhận gợi ý, xoá một chữ rồi gõ tiếp; gõ thêm vào cuối một từ.
+        @('chude', 'tieng…→⌫viet', 'chude', 'tieng-anviet'), @('chude', 'tieng…→⌫vieejt nam', 'chude', 'tieng-anviệt nam'), @('chude', 'tieng…→⌫dd', 'chude', 'tieng-anđ'), @('muon', 'tieng→viet', 'muon', 'tiengviet'), @('muon', 'tieng→ddi hocj', 'muon', 'tiengđi học'), @('tre', 'tieng→ddi hocj', 'tre', 'tiengđi học'), @('goiy', 'vi→vieejt', 'goiy', 'việt namviệt'),
+        @('chude', 'tieng⌫⌫viet', 'chude', 'tienviet', 'tieviet'), @('chude', 'vieejt⌫⌫⌫e tieng ', 'chude', 'vie tieng ', 've tieng '), @('chude', 'the music of vieejt', 'chude', 'the music of việt'),
+        @('lech', 'vieejt', 'lech', 'việt'), @('lech', 'tieengs vieejt ', 'lech', 'tiếng việt '), @('lech', 'the ', 'lech', 'the '), @('muon', 'vi', 'muon', 'vi'), @('thua', 'vieej', 'thua', 'việ'),
+        # … là ngừng tay cho gợi ý hiện ra.
+        @('quen', 'vieejt…⏎nam… ddi…⏎hocj tieengs… ddaay…⏎', 'quen', 'việt$ nam đi$ học tiếng đây$ '), @('quen', 'vieejt nam⏎ddi⏎', 'quen', 'việt nam$ đi$ '),
+        @('dungtay', 'vieejt…⏎tieng…⏎vi…⏎', 'dungtay', 'việt|tieng|vi'), @('dungtay', 'tieng…viet…⏎', 'dungtay', 'tiengviet'), @('dungtay', 'vieejt… nam…⏎', 'dungtay', 'việt nam'), @('dungtay', 'the… vieejt…⏎', 'dungtay', 'the việt'), @('dungtay', 'vieet…j…⏎', 'dungtay', 'việt'),
+        @('chat', 'vieejt…⏎nam…⏎', 'chat', 'việt|nam'), @('ta', 'vieejt…⏎nam…⏎', 'ta', 'việt|nam'), @('ce', 'vieejt…⏎nam…⏎hai', 'ce', "việt`nnam`nhai"), @('ec', 'vieejt… nam', 'ec', 'việt nam'), @('goiy', 'vieej…t', 'goiy', 'việt nam'),
+        @('nghi', 'tiengviet', 'nghi', 'tiengviet'), @('nghi', 'tieengs vieejt nam', 'nghi', 'tiếng việt nam'),
         @('muon', 'tiengviet', 'muon', 'tiengviet'), @('muon', 'tieengs vieejt nam', 'muon', 'tiếng việt nam'), @('muon', 'em suy nghir cungx vaayj ', 'muon', 'em suy nghĩ cũng vậy '), @('muon', 'this is music of the list ', 'muon', 'this is music of the list '), @('muon', 'Vieejt⌫c Vieet ⌫j', 'muon', 'Việc Việt'),
         @('tre', 'tiengviet', 'tre', 'tiengviet'), @('tre', 'tieengs vieejt nam', 'tre', 'tiếng việt nam'), @('tre', 'em suy nghir cungx vaayj ', 'tre', 'em suy nghĩ cũng vậy '),
         @('nhan', 'Tieengs VieejT', 'nhan', 'tiếng việt'), @('nhan', 'TiengViet', 'nhan', 'tiengviet'),
@@ -228,7 +273,17 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         @('chat', 'xin chaof⏎Vieejt⏎ok⏎', 'chat', 'xin chào|Việt|ok'), @('ta', 'xin chaof⏎Vieejt⏎ok⏎', 'ta', 'xin chào|Việt|ok'),
         @('moi', 'xin chaof⏎Vieejt⏎ok⏎', 'moi', 'xin chào|Việt|ok'), @('moi', 'This works⏎this nghieemj⏎dduwowngf⏎', 'moi', 'This works|thí nghiệm|đường'),
         @('cham', 'xin chaof⏎Vieejt Nam⏎ok⏎ddi hocj⏎', 'cham', 'xin chào|Việt Nam|ok|đi học'), @('cham', 'yes⏎ddaay⏎uwf⏎as⏎', 'cham', 'yes|đây|ừ|á'),
+        @('lien', 'xin chaof em yeeu quys ddeer nhes', 'lien', 'xinchàoemyêuquýđểnhé'),
+        @('nang', '⇄this music of the list ⇄', 'nang', 'this music of the list '), @('nang', 'tieengs vieejt nam ', 'nang', 'tiếng việt nam '), @('nang', 'xin chaof em yeeu', 'nang', 'xin chào em yêu'), @('nang', 'this music of the list ', 'nang', 'this music of the list '),
+        # Từ sau tới lúc trang chưa kịp báo dấu cách đứng trước nó: vẫn phải biết đó là từ mới và sửa lại được từ trước.
+        @('lag', 'This works⏎', 'lag', 'This works'), @('lag', 'anh nois this works, this option⏎', 'lag', 'anh nói this works, this option'),
         @('lag', 'Quynhf cuuws thuowr⏎ddi hocj⏎', 'lag', 'Quỳnh cứu thuở|đi học'), @('lag', 'Vieejt⌫c hnafg khoogn⏎', 'lag', 'Việc hàng không'), @('lag', 'xin Vieet ⌫j Nam tieengs ⌫⌫⌫m⏎', 'lag', 'xin Việt Nam tiếm'), @('lag', 'Vieetj⌫⌫⌫nh Vieet ⌫⌫⌫⌫⌫xin⏎', 'lag', 'Vnh xin'),
+        # Đổi V/E lúc các phím trước còn phải đợi trang: phím nào vẫn ở chế độ nấy, mỗi lần bấm đổi đúng một lần.
+        @('muon', 'nghieeng 1234567⇄nghieeng 1234567⇄nghieeng ', 'muon', 'nghiêng 1234567nghieeng 1234567nghiêng '), @('muon', 'nghieeng 1234567␣nghieeng 1234567␣nghieeng ', 'muon', 'nghiêng 1234567nghieeng 1234567nghiêng '), @('ce', 'nghieeng 1234567⇄nghieeng 1234567⇄nghieeng ', 'ce', 'nghiêng 1234567nghieeng 1234567nghiêng '),
+        # Ⓚ: trang khựng ngay trước phím đầu, các phím dồn lại một lượt. Từ cuối, từ bị xoá lùi cũng không được lặp.
+        @('chude', 'Ⓚvieejt⌫⌫⌫e tieng ', 'chude', 'vie tieng ', 've tieng '), @('thua', 'Ⓚtiengviet', 'thua', 'tiengviet'), @('thua', 'Ⓚanh nghix⌫r vaayj', 'thua', 'anh nghr vậy'), @('thua', 'Ⓚem suy nghir cungx vaayj ', 'thua', 'em suy nghĩ cũng vậy '), @('muon', 'Ⓚtieengs vieejt nam', 'muon', 'tiếng việt nam'), @('hoa', 'Ⓚvieejt', 'hoa', 'VIỆT'), @('goiy', 'Ⓚvieejt', 'goiy', 'việt nam'),
+        # Đổi sang ENG rồi gõ lại đúng chữ vừa gõ: chữ của người dùng, không phải trang làm lặp.
+        @('ce', 'ha⇄ha… ⇄', 'ce', 'haha '), @('ta', 'the⇄the…⇄ ddi', 'tav', 'thethe đi'), @('muon', 'ha⇄ha… ⇄', 'muon', 'haha '),
         @('phim', 'jkddaawf', 'phim', 'jkddaawf'), @('ec', 'Vieejt Nam', 'ec', 'Việt Nam'), @('ec', 'Quynhf user ', 'ec', 'Quỳnh user '),
         @('ec', 'with this list of tests, been em ', 'ec', 'with this list of tests, bên em '), @('ce', 'with this list of tests, been em ', 'ce', 'with this list of tests, bên em '),
         @('ec', 'This option is new. This sinh ', 'ec', 'This option is new. Thí sinh '), @('ce', 'If you see it as is ', 'ce', 'If you see it as is '), @('ec', 'Vieet ⌫j Nam', 'ec', 'Việt Nam'),
@@ -255,7 +310,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         for ($i = 0; $i -lt 160 -and -not $mine; $i++) {
             Start-Sleep -Milliseconds 250
             $ids = @(Get-CimInstance Win32_Process -Filter "Name='$proc.exe'" | Where-Object CommandLine -like "*phimmoc-o-nhap-$PID*" | ForEach-Object ProcessId)
-            $mine = Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+            $mine = if ($ids) { Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
         }
         if (-not $mine) { $script:failed++; Write-Host "  [$name] SAI : không mở được cửa sổ thử"; return }
         Start-Sleep -Milliseconds 1200
@@ -272,23 +327,33 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
                 Check "$name thanh địa chỉ" $t[1] $got $t[3]
                 Send "hwnd:$h" 'Ⓐ⎋'
             } else {
-                for ($i = 0; $i -lt 20 -and -not $win.FindFirst('Descendants', $lbl); $i++) { Start-Sleep -Milliseconds 200 }
-                Send "hwnd:$h" $t[1] $(if ($t[0] -eq 'lag') { 35 } elseif ($t[0] -eq 'tre') { 60 } else { $Gap })
-                $el = $win.FindFirst('Descendants', $lbl); $p = $null
-                [void]$el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)
+                $p = $null; $ready = $false
+                for ($i = 0; $i -lt 150 -and -not $ready; $i++) {
+                    $el = $win.FindFirst('Descendants', $lbl)
+                    $ready = $el -and $el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and $p.Current.Value
+                    if (-not $ready) { Start-Sleep -Milliseconds 200 }
+                }
+                if (-not $ready) { $script:failed++; Write-Host "  [$name $($t[0])] SAI : trang thử không mở được"; continue }
+                # Xoá lùi liền tay nhanh hơn 80 ms một phím ở ô `chude` thì chính trang điền gợi ý đè lên, kết quả tuỳ lúc.
+                $fast = $t[0] -eq 'chude' -and $t[1] -match '⌫⌫'
+                # Ngón tay còn đè phím lúc bộ gõ phát lại nó.
+                $slow = $t[0] -in 'ce', 'tav' -and $t[1] -match '…⏎'
+                Send "hwnd:$h" $t[1] $(if ($t[0] -eq 'lag') { 35 } elseif ($t[0] -eq 'tre') { 60 } elseif ($t[0] -eq 'nang') { 80 } elseif ($fast) { [Math]::Max(40, $Gap) } elseif ($slow) { 80 } elseif ($t[1] -match 'Ⓤ|7[⇄␣]') { 5 } else { $Gap })
                 # Edge vừa mở trên máy chậm có lúc khựng gần 1 giây ở phím đầu tiên (đã ghi vết), các phím sau vẫn
                 # tới đủ: chờ tới 3 giây mới kết luận.
                 for ($i = 0; $i -lt 12; $i++) {
                     $j = $p.Current.Value | ConvertFrom-Json
-                    if ((("$($j.($t[2]))" -replace "`r`n|`r", "`n") -replace [char]0xA0, ' ') -ceq $t[3]) { break }
+                    # Kết quả thứ hai (nếu có) cũng đúng: gợi ý của trang bật ra ngay trước phím xoá lùi thì phím ấy chỉ bỏ gợi ý,
+                    # hay xoá một chữ của gợi ý. Bàn phím tiếng Anh cũng vậy.
+                    if ((("$($j.($t[2]))" -replace "`r`n|`r", "`n") -replace [char]0xA0, ' ') -cin $t[3..4]) { break }
                     Start-Sleep -Milliseconds 250
                 }
                 if ($i -in 1..11) { Write-Host "  [$name $($t[0])] chữ tới chậm khoảng $($i * 250) ms" }
                 if ($i -ge 12) {
                     $at = [Windows.Automation.AutomationElement]::FocusedElement.Current
-                    Write-Host "  [$name $($t[0])] con trỏ đang ở '$($at.Name)' ($($at.ClassName)), trang báo '$($j.focus)'"
+                    Write-Host "  [$name $($t[0])] con trỏ đang ở '$($at.Name)' ($($at.ClassName)), trang báo '$($j.focus)', trang nhận $($j.toi)"
                 }
-                Check "$name $($t[0])" $t[1] $j.($t[2]) $t[3]
+                Check "$name $($t[0])" $t[1] $j.($t[2]) $(if ($t[4] -and $j.($t[2]) -ceq $t[4]) { $t[4] } else { $t[3] })
                 if ($t[0] -eq 'do') {
                     # Chữ có dấu phải hiện nhanh như gõ tiếng Anh: hơn không quá một khung hình.
                     $middle = { Start-Sleep -Milliseconds 300; $n = @(("$(($p.Current.Value | ConvertFrom-Json).hien)" -split ' ') | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }); $n }

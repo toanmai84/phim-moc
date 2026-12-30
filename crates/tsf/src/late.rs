@@ -5,7 +5,8 @@
 //! đứng vào hàng, rồi lần lượt được xử lý như vừa bấm. egui còn tắt bộ gõ một khung hình sau khi gửi tin: phím
 //! tới đúng lúc ấy không qua bộ gõ, nên phải nhìn cả thông điệp của ứng dụng.
 //!
-//! Phím vượt lên trước một phím đang chờ ở [`queue`](crate::queue) cũng đứng vào hàng này.
+//! Phím vượt lên trước một phím đang chờ ở [`queue`](crate::queue) cũng đứng vào hàng này. Lần đổi V/E cũng vậy: đổi
+//! ngay thì các phím bấm trước nó bị xử lý ở chế độ mới.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::Ime::{ImmGetContext, ImmReleaseContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_RETURN,
-    VK_SHIFT,
+    GetFocus, GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_PACKET,
+    VK_RETURN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GA_ROOT, GetAncestor, GetMessageExtraInfo, KillTimer, SetTimer, WM_KEYDOWN,
@@ -27,8 +28,8 @@ use crate::guard;
 use crate::lift;
 use crate::queue::{self, MessageHook, taken};
 use crate::service::{
-    Shared, State, focused_context, handle, held, held_besides, is_beside, keyboard_disabled,
-    send_key,
+    Shared, State, focused_context, handle, held, held_besides, holds_toggle, is_beside,
+    is_chromium, keyboard_disabled, send_key, toggle_mode, toggle_now, type_char, type_through,
 };
 use crate::trace::trace;
 
@@ -36,12 +37,18 @@ use crate::trace::trace;
 const FRAMES_MS: u32 = 50;
 /// Giữa hai phím đang chờ: chỉ cần ứng dụng nhận xong phím trước.
 const NEXT_MS: u32 = 10;
+/// Trang web vừa hết khựng còn làm dồn các việc cũ, trong đó có gán lại chữ: trả phím ra thưa như tay gõ thì mới thấy được
+/// từ bị nó phá.
+const CALM_MS: u32 = 30;
+/// Khựng từ chừng ấy mới tính, và chỉ cho vài phím đầu.
+const STALLED: Duration = Duration::from_millis(100);
+const CALM_KEYS: u32 = 8;
 /// Phím đã phát mà không thấy quay lại thì đi tiếp, đừng giữ bàn phím mãi.
 const LOST_MS: u32 = 300;
 /// Gửi tin xong ứng dụng tắt rồi bật lại bộ gõ ở ô nhập: đợi chừng ấy lần [`FRAMES_MS`], quá nữa là nó tắt hẳn.
 const CLOSED_TURNS: u32 = 8;
 /// Trang web khựng thì xoá lùi có khi mất vài trăm ms. Lâu hơn nữa thì gõ tiếp như thường.
-const BEHIND: Duration = Duration::from_millis(500);
+pub(crate) const BEHIND: Duration = Duration::from_millis(500);
 /// Nhận ra phím do chính mình phát.
 const MARK: usize = 0x5068_4D6F;
 
@@ -51,17 +58,24 @@ const MODIFIERS: [VIRTUAL_KEY; 3] = [VK_CONTROL, VK_SHIFT, VK_MENU];
 /// Phím này đã qua bộ gõ.
 const VK_PROCESSED: usize = 0xE5;
 
+/// Một việc trong hàng.
+enum Turn {
+    Key(Held),
+    /// Đổi V/E, và lúc bấm (mili giây).
+    Toggle(u64),
+}
+
 /// Một phím và bàn phím đúng lúc bấm nó.
 struct Held {
     vk: u32,
     lparam: LPARAM,
-    keyboard: [u8; 256],
+    keyboard: Box<[u8; 256]>,
     modifiers: [bool; 3],
 }
 
 impl Held {
     fn now(vk: u32, lparam: LPARAM) -> Self {
-        let mut keyboard = [0; 256];
+        let mut keyboard = Box::new([0; 256]);
         let _ = unsafe { GetKeyboardState(&mut keyboard) };
         let modifiers = held();
         Self {
@@ -86,14 +100,22 @@ impl Held {
 
     /// Xử lý phím này như vừa bấm. `true`: bộ gõ đã nhận.
     fn replay(&self, state: &Shared) -> bool {
+        self.with_keyboard(|| {
+            let ctx = focused_context(state);
+            handle(state, ctx.as_ref(), self.vk, self.lparam)
+        })
+    }
+
+    /// Làm việc với bàn phím đúng như lúc bấm phím này.
+    fn with_keyboard<T>(&self, work: impl FnOnce() -> T) -> T {
         let mut current = [0; 256];
         let known = unsafe { GetKeyboardState(&mut current) }.is_ok()
             && unsafe { SetKeyboardState(&self.keyboard) }.is_ok();
-        let eaten = handle(state, focused_context(state).as_ref(), self.vk, self.lparam);
+        let done = work();
         if known {
             let _ = unsafe { SetKeyboardState(&current) };
         }
-        eaten
+        done
     }
 }
 
@@ -103,20 +125,26 @@ struct Line {
     top: HWND,
     /// Không giữ `state` sống: luồng có thể kết thúc giữa lúc đang chờ.
     state: Weak<RefCell<State>>,
-    keys: VecDeque<Held>,
+    turns: VecDeque<Turn>,
     /// Phím đầu hàng thuộc về ứng dụng, không qua bộ gõ nữa.
     ready: bool,
     /// Phím đó đã phát, đang đợi nó tới nơi.
     sent: bool,
+    /// Phím đã phát mà bộ gõ lại tự chèn luôn (xem [`type_now`]): nó tới nơi thì bỏ.
+    typed: Option<u32>,
     /// Phím bổ trợ người dùng đang giữ mà [`send_key`] tạm nhả ra để phát phím đầu hàng. Windows hứa không để phím
     /// khác chen vào giữa một lần phát, nhưng máy có phần mềm nghe bàn phím thì vẫn chen: "D" thành "d".
     lifted: [bool; 3],
     /// Số lượt còn chịu đợi ô nhập nhận lại tiếng Việt.
     patience: u32,
+    /// Phím đầu hàng đã phải phát lại vì bị gộp (xem [`pull_apart`]).
+    split: bool,
     /// Đã đợi [`queue`](crate::queue) đủ lâu.
     waited: bool,
     /// Ứng dụng chưa xoá xong từ lúc này.
     behind: Option<Instant>,
+    /// Ứng dụng vừa hết khựng: chừng ấy phím nữa trả ra thưa hơn (xem [`CALM_MS`]).
+    calm: u32,
     _hook: Option<MessageHook>,
 }
 
@@ -127,15 +155,38 @@ impl Line {
             field,
             top: top_of(field),
             state: Rc::downgrade(state),
-            keys: VecDeque::new(),
+            turns: VecDeque::new(),
             ready: false,
             sent: false,
+            typed: None,
             lifted: [false; 3],
             patience: 0,
+            split: false,
             waited: false,
             behind: None,
+            calm: 0,
             _hook: hook,
         }
+    }
+
+    /// Phím đầu hàng, nếu việc đầu hàng là một phím.
+    fn first(&self) -> Option<&Held> {
+        match self.turns.front()? {
+            Turn::Key(key) => Some(key),
+            Turn::Toggle(_) => None,
+        }
+    }
+
+    fn take_first(&mut self) -> Option<Held> {
+        self.first()?;
+        match self.turns.pop_front()? {
+            Turn::Key(key) => Some(key),
+            Turn::Toggle(_) => None,
+        }
+    }
+
+    fn put_first(&mut self, key: Held) {
+        self.turns.push_front(Turn::Key(key));
     }
 }
 
@@ -148,6 +199,8 @@ thread_local! {
     static TIMER: Cell<usize> = const { Cell::new(0) };
     /// Phím do ta phát vừa được thả qua mà chưa nhả: Windows có khi hỏi nó hai lần.
     static PASSED: Cell<usize> = const { Cell::new(0) };
+    /// Đang gõ gấp (xem [`type_now`]): không phím nào được đợi.
+    static HURRY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Làm việc với hàng chờ. Không gọi ra ngoài trong lúc này.
@@ -161,7 +214,7 @@ pub(crate) fn send_later(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
     let put = with_line(|line| {
         let hook = || MessageHook::new(Some(on_message));
         let line = line.get_or_insert_with(|| Line::new(state, hook()));
-        line.keys.push_front(key);
+        line.put_first(key);
         line.ready = true;
         line.sent = false;
         line.patience = CLOSED_TURNS;
@@ -176,13 +229,22 @@ pub(crate) fn send_later(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
 /// Ứng dụng chưa xoá xong chữ trước con trỏ (xem [`behind`](crate::behind)): lát nữa xử lý lại `vk`, trước mọi
 /// phím đang chờ. `false`: đã đợi đủ lâu.
 pub(crate) fn wait_for_text(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    if HURRY.get() {
+        return false;
+    }
     let key = Held::now(vk, lparam);
+    let browser = !is_waiting() && focused_context(state).is_some_and(|ctx| is_chromium(&ctx));
+    let hook = if browser {
+        MessageHook::new(Some(on_packet))
+    } else {
+        None
+    };
     let put = with_line(|line| {
-        let line = line.get_or_insert_with(|| Line::new(state, None));
+        let line = line.get_or_insert_with(|| Line::new(state, hook));
         if line.behind.get_or_insert_with(Instant::now).elapsed() > BEHIND {
             return false;
         }
-        line.keys.push_front(key);
+        line.put_first(key);
         line.ready = false;
         line.sent = false;
         true
@@ -197,9 +259,128 @@ pub(crate) fn wait_for_text(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
     false
 }
 
+/// Ứng dụng còn cất phím bấm trước `vk` (xem [`backlog`](crate::backlog)): lát nữa xử lý lại nó, trước mọi phím
+/// đang chờ. Nhịp hẹn giờ của hàng này và của `backlog` cùng tới khi ứng dụng rảnh nên không phải đặt hạn.
+pub(crate) fn wait_for_keys(state: &Shared, vk: u32, lparam: LPARAM) -> bool {
+    if HURRY.get() {
+        return false;
+    }
+    let key = Held::now(vk, lparam);
+    let put = with_line(|line| {
+        let line = line.get_or_insert_with(|| Line::new(state, None));
+        line.put_first(key);
+        line.ready = false;
+        line.sent = false;
+    });
+    trace!("đợi ứng dụng xử lý phím trước: {}", put.is_some());
+    if put.is_none() {
+        return false;
+    }
+    if wait(NEXT_MS) {
+        return true;
+    }
+    // Phím này được xử lý ngay, không còn ai trong hàng.
+    drop_all();
+    false
+}
+
+/// Một ký tự do phần mềm khác bơm vào đang tới (`VK_PACKET`). Nó không đứng vào hàng được vì không biết nó là chữ
+/// gì, nên gõ xong ngay mọi phím đang chờ để nó khỏi vượt lên trước.
+fn type_now(state: &Shared) {
+    // Phím đầu hàng đã phát thì còn nằm sau ký tự kia trong hàng đợi của Windows: chèn luôn, lát nữa bỏ nó.
+    let sent = with_line(|line| line.as_mut().filter(|l| l.sent)?.take_first());
+    if let Some(key) = sent.flatten() {
+        let typed = key.with_keyboard(|| type_char(state, key.vk, key.lparam));
+        with_line(|line| {
+            if let Some(line) = line {
+                if typed {
+                    line.sent = false;
+                    line.typed = Some(key.vk);
+                } else {
+                    line.put_first(key);
+                }
+            }
+        });
+        if !typed {
+            return;
+        }
+    }
+    let turns = with_line(|line| {
+        let turns = line.as_mut().map(|l| std::mem::take(&mut l.turns));
+        // Còn phải bỏ phím đã phát thì hàng vẫn mở, hẹn giờ lúc phát sẽ đóng nó.
+        let done = line.take_if(|l| l.typed.is_none());
+        (turns, done)
+    });
+    let Some((Some(turns), done)) = turns else {
+        return;
+    };
+    if done.is_some() {
+        stop_timer();
+    }
+    trace!("gõ gấp {} phím đang chờ", turns.len());
+    let _hurry = Hurry::new();
+    let mut late = false;
+    for turn in turns {
+        let key = match turn {
+            Turn::Key(key) => key,
+            Turn::Toggle(at) => {
+                toggle_now(state, focused_context(state).as_ref(), at);
+                continue;
+            }
+        };
+        // Sau một phím phải phát lại (Enter, mũi tên…) thì các phím sau cũng phải đi đường ấy.
+        late = late || !key.with_keyboard(|| type_through(state, key.vk, key.lparam));
+        if late {
+            send_key(key.vk, key.lparam, key.modifiers, 0);
+        }
+    }
+}
+
+/// Phím này đã phát, nhưng bộ gõ đã tự chèn ký tự của nó rồi.
+fn is_typed(key: WPARAM) -> bool {
+    let typed = with_line(|line| {
+        let line = line
+            .as_mut()
+            .filter(|l| l.typed.is_some_and(|vk| vk as usize == key.0))?;
+        (unsafe { GetMessageExtraInfo() }.0 as usize == MARK).then(|| line.typed = None)
+    });
+    typed.flatten().is_some()
+}
+
+struct Hurry;
+
+impl Hurry {
+    fn new() -> Self {
+        HURRY.set(true);
+        Self
+    }
+}
+
+impl Drop for Hurry {
+    fn drop(&mut self) {
+        HURRY.set(false);
+    }
+}
+
 /// Phím đang xử lý không phải đợi nữa: lần sau có phải đợi thì tính giờ lại từ đầu.
 pub(crate) fn caught_up() {
-    with_line(|line| line.iter_mut().for_each(|l| l.behind = None));
+    with_line(|line| {
+        let line = line.as_mut()?;
+        let since = line.behind.take()?;
+        if since.elapsed() >= STALLED {
+            line.calm = CALM_KEYS;
+        }
+        Some(())
+    });
+}
+
+/// Phím bổ trợ thứ `index` tạm nhả ra để phát lại một phím đã được bấm lại: từ đây luồng lại thấy đúng nó.
+pub(crate) fn held_again(index: usize) {
+    with_line(|line| {
+        let lifted = line.as_mut()?.lifted.get_mut(index)?;
+        *lifted = false;
+        Some(())
+    });
 }
 
 /// Vừa có một phím được nhả.
@@ -244,11 +425,59 @@ pub(crate) fn hold(vk: u32, lparam: LPARAM) -> bool {
     with_line(|line| {
         line.as_mut().map(|line| {
             key.press(line.lifted);
-            line.keys.push_back(key);
+            line.turns.push_back(Turn::Key(key));
         })
     })
     .flatten()
     .is_some()
+}
+
+/// Vừa bấm đổi V/E lúc `at`: còn ai trong hàng thì đứng sau họ. `false`: không có hàng, cứ đổi ngay.
+pub(crate) fn toggle_later(at: u64) -> bool {
+    with_line(|line| {
+        line.as_mut()
+            .map(|line| line.turns.push_back(Turn::Toggle(at)))
+    })
+    .flatten()
+    .is_some()
+}
+
+/// Sự kiện phím đang tới không phải do người dùng: phím phát lại, hay phím bổ trợ đi kèm nó. `asking`: xem
+/// [`comes_back`], dấu có khi là của phím trước nên chỉ tin khi hàng còn mở.
+pub(crate) fn is_ours(asking: bool) -> bool {
+    let mark = unsafe { GetMessageExtraInfo() }.0 as usize;
+    (mark == MARK || mark == lift::MARK) && (!asking || is_waiting())
+}
+
+/// Phím do [`tick`] phát tới cùng lúc với chính phím ấy người dùng vừa bấm: Windows gộp cả hai thành một lần bấm, mà
+/// Chrome chỉ tính là một, nên xoá lùi ba lần còn hai. Giữ cả lại rồi phát từng phím. Chỉ làm một lần cho mỗi phím:
+/// ứng dụng khựng mà người dùng giữ lì phím thì lần nào cũng gộp.
+pub(crate) fn pull_apart(key: WPARAM, lparam: LPARAM, asking: bool) -> bool {
+    let times = lparam.0 & 0xffff;
+    if times < 2 {
+        return false;
+    }
+    let single = LPARAM(lparam.0 & !0xffff | 1);
+    let done = with_line(|line| {
+        let line = line.as_mut().filter(|l| l.sent && !l.split)?;
+        line.first().filter(|k| k.vk as usize == key.0)?;
+        if !asking {
+            line.sent = false;
+            line.ready = true;
+            line.split = true;
+            for _ in 1..times {
+                let key = Held::now(key.0 as u32, single);
+                line.turns.push_back(Turn::Key(key));
+            }
+        }
+        Some(())
+    });
+    let apart = done.flatten().is_some();
+    if apart && !asking {
+        trace!("phím phát lại bị gộp với phím vừa bấm: {times}");
+        go_on(NEXT_MS);
+    }
+    apart
 }
 
 /// Phím đang tới là phím do [`tick`] phát: thả cho ứng dụng, rồi mới tới phím sau.
@@ -264,32 +493,25 @@ pub(crate) fn comes_back(key: WPARAM, asking: bool) -> bool {
         let expected = with_line(|line| {
             line.as_ref()
                 .filter(|l| l.sent)
-                .and_then(|l| l.keys.front())
+                .and_then(Line::first)
                 .is_some_and(|k| k.vk as usize == key.0)
         });
         if expected != Some(true) {
             return false;
         }
         PASSED.set(key.0);
-    } else {
-        let mark = unsafe { GetMessageExtraInfo() }.0 as usize;
-        if mark != MARK && mark != lift::MARK {
-            return false;
-        }
+    } else if !is_ours(false) {
+        return false;
     }
     if is_beside(key) {
-        // Phím bổ trợ đi kèm: nó đã được giữ lại như trước.
-        with_line(|line| {
-            let line = line.as_mut()?;
-            let back = MODIFIERS.iter().position(|m| usize::from(m.0) == key.0)?;
-            line.lifted.get_mut(back).map(|lifted| *lifted = false)
-        });
+        // Phím bổ trợ đi kèm.
         return true;
     }
     let passed = with_line(|line| {
         let line = line.as_mut().filter(|l| l.sent)?;
         line.sent = false;
-        line.keys.pop_front()
+        line.split = false;
+        line.take_first()
     });
     if let Some(key) = passed.flatten() {
         // Sau Enter thì hàng vẫn mở dù đã trống: chữ đầu câu sau cũng không được chung khung hình với nó.
@@ -312,6 +534,30 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 && hold(msg.wParam.0 as u32, msg.lParam)
             {
                 msg.message = WM_NULL;
+            }
+            Ok(())
+        });
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Chromium tự chèn ký tự do phần mềm khác bơm vào mà không cho bộ gõ biết, nên phải nhìn thông điệp của nó.
+unsafe extern "system" fn on_packet(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: đúng tham số Windows đưa cho hàm này.
+    if let Some(msg) = unsafe { taken(code, wparam, lparam) } {
+        let _ = guard(|| {
+            if msg.message != WM_KEYDOWN {
+                return Ok(());
+            }
+            if is_typed(msg.wParam) {
+                msg.message = WM_NULL;
+                go_on(NEXT_MS);
+                return Ok(());
+            }
+            let state = with_line(|line| line.as_ref().and_then(|l| l.state.upgrade()));
+            let packet = msg.wParam.0 == usize::from(VK_PACKET.0);
+            if let Some(state) = state.flatten().filter(|_| packet) {
+                type_now(&state);
             }
             Ok(())
         });
@@ -344,19 +590,29 @@ pub(crate) fn let_go() {
     stop_timer();
     let focus = unsafe { GetFocus() };
     let line = with_line(Option::take).flatten();
-    for key in line
+    for turn in line
         .into_iter()
         .filter(|l| l.field == focus)
-        .flat_map(|l| l.keys)
+        .flat_map(|l| l.turns)
     {
-        send_key(key.vk, key.lparam, key.modifiers, 0);
+        if let Turn::Key(key) = turn {
+            send_key(key.vk, key.lparam, key.modifiers, 0);
+        }
     }
 }
 
+/// Các phím còn trong hàng thì bỏ. Người dùng đã bấm đổi V/E thì vẫn phải đổi, hai lần là như cũ.
 fn drop_all() {
     stop_timer();
-    let line = with_line(Option::take);
-    drop(line);
+    let Some(line) = with_line(Option::take).flatten() else {
+        return;
+    };
+    let is_toggle = |turn: &&Turn| matches!(turn, Turn::Toggle(_));
+    if line.turns.iter().filter(is_toggle).count() % 2 == 1
+        && let Some(state) = line.state.upgrade()
+    {
+        toggle_mode(&state, None);
+    }
 }
 
 unsafe extern "system" fn tick(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
@@ -386,7 +642,7 @@ fn advance() {
             let key = Held::now(vk, lparam);
             with_line(|line| {
                 if let Some(line) = line {
-                    line.keys.push_front(key);
+                    line.put_first(key);
                     line.ready = true;
                 }
             });
@@ -404,7 +660,8 @@ fn advance() {
         line.field = focus;
         if std::mem::take(&mut line.sent) {
             trace!("phím đã phát không thấy quay lại");
-            line.keys.pop_front();
+            line.split = false;
+            line.take_first();
         }
         Some((line.state.upgrade()?, line.ready, line.patience > 0))
     });
@@ -415,20 +672,35 @@ fn advance() {
         with_line(|line| line.iter_mut().for_each(|l| l.patience -= 1));
         return go_on(FRAMES_MS);
     }
-    let key = with_line(|line| {
+    let turn = with_line(|line| {
         let line = line.as_mut()?;
         line.ready = false;
-        line.keys.pop_front()
+        line.turns.pop_front()
     });
-    let Some(key) = key.flatten() else {
-        return drop_all();
+    let key = match turn.flatten() {
+        Some(Turn::Key(key)) => key,
+        Some(Turn::Toggle(at)) => {
+            toggle_now(&state, focused_context(&state).as_ref(), at);
+            return go_on(NEXT_MS);
+        }
+        None => return drop_all(),
     };
     if ready || !key.replay(&state) {
         let (vk, lparam, modifiers) = (key.vk, key.lparam, key.modifiers);
         let lifted = held_besides(modifiers);
+        // Tạm nhả các phím ấy lúc này thì trông như vừa bấm xong phím tắt đổi V/E.
+        if lifted.contains(&true) && holds_toggle(&state) {
+            with_line(|line| {
+                if let Some(line) = line {
+                    line.put_first(key);
+                    line.ready = true;
+                }
+            });
+            return go_on(NEXT_MS);
+        }
         with_line(|line| {
             if let Some(line) = line {
-                line.keys.push_front(key);
+                line.put_first(key);
                 line.sent = true;
                 line.lifted = lifted;
             }
@@ -440,8 +712,14 @@ fn advance() {
         };
     }
     // `ready`: phím vừa rồi là Enter kết thúc một từ, `send_later` đã hẹn giờ.
-    if with_line(|line| line.as_ref().is_some_and(|l| !l.ready)) == Some(true) {
-        go_on(NEXT_MS);
+    let calm = with_line(|line| {
+        let line = line.as_mut().filter(|l| !l.ready)?;
+        let calm = line.calm > 0;
+        line.calm = line.calm.saturating_sub(1);
+        Some(calm)
+    });
+    if let Some(calm) = calm.flatten() {
+        go_on(if calm { CALM_MS } else { NEXT_MS });
     }
 }
 

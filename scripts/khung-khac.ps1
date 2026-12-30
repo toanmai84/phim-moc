@@ -4,7 +4,7 @@
 # [-Gtk <python.exe của MSYS2 có gobject>]. Cần tiền cảnh, chạy sau scripts\e2e.ps1. Thiếu gì thì bỏ qua và nói rõ.
 # Firefox và LibreOffice chạy bằng hồ sơ tạm; Firefox bị chặn mạng.
 param([string]$Python = '', [string]$Java = '', [string]$Gtk = '',
-    [string[]]$Kinds = @('qt-doan', 'qt-dong', 'tk-doan', 'tk-dong', 'swing-doan', 'swing-dong', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'gtk3-lag', 'gtk4-lag', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
+    [string[]]$Kinds = @('qt-doan', 'qt-dong', 'qt-lag', 'tk-doan', 'tk-dong', 'tk-lag', 'swing-doan', 'swing-dong', 'swing-lag', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'gtk3-lag', 'gtk4-lag', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
     [int]$Gap = 20, [string]$Only = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -58,6 +58,8 @@ if kind.startswith("qt"):
     a = W.QApplication([]); w = W.QPlainTextEdit() if m else W.QLineEdit()
     w.setWindowTitle(title); w.resize(700, 200); w.show(); w.activateWindow()
     t = C.QTimer(); t.timeout.connect(lambda: save(w.toPlainText() if m else w.text())); t.start(50)
+    # Ứng dụng bận từng hồi: chữ do bộ gõ chốt không được vượt lên trước các phím nó chưa xử lý.
+    if lag: s = C.QTimer(); s.timeout.connect(lambda: time.sleep(0.15)); s.start(200)
     (a.exec if hasattr(a, "exec") else a.exec_)()
 elif kind.startswith("gtk"):
     import gi
@@ -74,7 +76,6 @@ elif kind.startswith("gtk"):
             else: save(w.get_text())
             return True
         GLib.timeout_add(50, tick)
-        # Ứng dụng bận từng hồi: chữ do bộ gõ chốt không được vượt lên trước các phím nó chưa xử lý.
         if lag: GLib.timeout_add(200, lambda: time.sleep(0.15) or True)
     if kind[3] == "3":
         win = Gtk.Window(); fill(win); Gtk.main()
@@ -85,6 +86,8 @@ else:
     r = T.Tk(); r.title(title); w = T.Text(r, height=6) if m else T.Entry(r, width=80)
     w.pack(); w.focus_force()
     def tick(): save(w.get("1.0", "end-1c") if m else w.get()); r.after(50, tick)
+    def stall(): time.sleep(0.15); r.after(50, stall)
+    if lag: stall()
     tick(); r.mainloop()
 '@
 # LibreOffice: chính Python kèm theo nó mở Writer bằng hồ sơ tạm rồi đọc văn bản qua UNO.
@@ -130,12 +133,13 @@ public class O {
     public static void main(String[] a) {
         SwingUtilities.invokeLater(() -> {
             JFrame f = new JFrame("PhimMocKhung-" + a[0]);
-            JTextComponent t = a[0].endsWith("-doan") ? new JTextArea(6, 60) : new JTextField(60);
+            JTextComponent t = !a[0].endsWith("-dong") ? new JTextArea(6, 60) : new JTextField(60);
             f.add(t); f.pack(); f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE); f.setVisible(true); t.requestFocusInWindow();
             new Timer(50, e -> {
                 String s = t.getText(); if (s.equals(last)) return;
                 try { Path p = Paths.get(a[1]), n = Paths.get(a[1] + ".moi"); Files.write(n, s.getBytes("UTF-8")); Files.move(n, p, StandardCopyOption.REPLACE_EXISTING); last = s; } catch (Exception x) { }
             }).start();
+            if (a[0].endsWith("-lag")) new Timer(200, e -> { try { Thread.sleep(150); } catch (Exception x) { } }).start();
         });
     }
 }
@@ -167,6 +171,8 @@ $cases = @(
     @('This option is new. If you see it, ok ', 'This option is new. If you see it, ok '), @('This sinh ddoox, there loaij ', 'Thí sinh đỗ, thể loại '),
     @("There's more ", "There's more "), @('12⏎⏎34', "12`n`n34"),
     @('team been em last nuwax ', 'team bên em lát nữa '), @("Vieejt⏎Nam", "Việt`nNam"), @('Vieejt⏎⏎Nam ddi', "Việt`n`nNam đi"),
+    # Dấu nháy sau dấu chấm: phím bộ gõ còn giữ được phát lại đúng lúc Shift đang bấm, chữ sau không được thành chữ hoa.
+    @('Quaf). "pqr" ab). "cde" gh). "klm" uw).', 'Quà). "pqr" ab). "cde" gh). "klm" ư).'),
     # Tk từng coi mã của chữ là mã phím: "y" là F10, "t" là F5, "." là Delete, "!" là Page Up.
     @('try: type(xyz). "pqr" - quaf, quyf!', 'try: type(xyz). "pqr" - quà, quỳ!'), @('Vox vix nif, ys ow!', 'Võ vĩ nì, ý ơ!'), @('VieejtⒶ', 'Việt')
 )
@@ -200,7 +206,8 @@ function Open-Kind([string]$kind) {
     for ($i = 0; $i -lt 100 -and -not ($h = [Khung]::Find("PhimMocKhung-$kind")).ToInt64(); $i++) { Start-Sleep -Milliseconds 100 }
     if (-not $h.ToInt64()) { return 'không thấy cửa sổ thử' }
     if ($kind -like 'writer-*') { Start-Sleep 3 }
-    @{ Window = $h; Read = { [IO.File]::ReadAllText($file) }.GetNewClosure() }
+    # Tệp có khi đang được ghi dở đúng lúc này.
+    @{ Window = $h; Read = { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($file) } catch { if ($i -ge 150) { throw }; Start-Sleep -Milliseconds 20 } } }.GetNewClosure() }
 }
 & "$PSScriptRoot\dll-thu.ps1"
 try {
@@ -225,18 +232,17 @@ try {
             if ($kind -like 'writer-*') { $want = $want -replace "'", [string][char]0x2019 }
             $clear = '→Ⓐ⌫'
             if ($kind -like '*-lag') {
-                # GTK 3 xếp mũi tên, Ctrl+A vào hàng đợi riêng, bộ gõ không hỏi được đã xử lý xong chưa: gõ chữ ngay lúc
-                # nó đang đứng hình thì chữ vào trước. Chỉ thử chữ và dấu câu; xoá ô xong thì đợi.
-                if ($c[0] -match '[←→⇦ⒶⒷ⏎⌫]') { continue }
                 & $exe type-window "hwnd:$($to.Window)" $clear $Gap keep | Out-Null; Start-Sleep -Milliseconds 700; $clear = ''
             }
             & $exe type-window "hwnd:$($to.Window)" "$clear$($c[0] -replace '"', '\"')→" $Gap keep | Out-Null
             if ($LASTEXITCODE) { Check $c[0] 'không gõ được vào cửa sổ thử' $want; continue }
-            for ($i = 0; $i -lt 15; $i++) {
+            # Ứng dụng thử ghi tệp ngay trong luồng của ô nhập: ổ đĩa bận thì cả ô khựng theo, chữ tới muộn vài giây.
+            for ($i = 0; $i -lt 50; $i++) {
                 Start-Sleep -Milliseconds 100; $got = & $to.Read
                 # Writer tự viết hoa chữ đầu câu.
                 if ($got -ceq $want -or $kind -like 'writer-*' -and $got -and $got.Substring(1) -ceq $want.Substring(1) -and $got[0] -eq $want[0]) { $got = $want; break }
             }
+            if ($i -in 15..49) { Write-Host "  (đợi chữ $(($i + 1) * 100) ms)" }
             Check $c[0] $got $want
         }
     }

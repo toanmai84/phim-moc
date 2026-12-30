@@ -98,6 +98,14 @@ function OnlyVietnamese([switch]$old) {
     if ($old) { Log "      bản cũ: $said" } else { Check 'chỉ còn VIE: mở khoá xong Phím Mộc bật lại' ($said -match 'đang bật: Phím Mộc') $said }
     Set-WinUserLanguageList $list -Force; Start-Sleep 1
 }
+# Ô thử ghi chữ ra tệp sau mỗi phím. Ổ đĩa của máy mới có lúc bận nửa giây hay hơn: đợi tới khi đúng một trong các
+# chữ `$want`, lâu nhất 5 giây, và ghi lại nếu phải đợi quá 1 giây.
+function Read-Box([string]$file, [string[]]$want) {
+    $w = [Diagnostics.Stopwatch]::StartNew(); $got = $null; Start-Sleep -Milliseconds 300
+    do { Start-Sleep -Milliseconds 100; try { $got = [IO.File]::ReadAllText($file) } catch { } } until ($want -ccontains $got -or $w.ElapsedMilliseconds -gt 5000)
+    if ($w.ElapsedMilliseconds -gt 1000) { Log "      đợi chữ $($w.ElapsedMilliseconds) ms" }
+    $got
+}
 # Mở một ô nhập trong tiến trình mới, chọn Phím Mộc rồi gõ phím thật. Gõ tắt chỉ Phím Mộc mới có: Telex sẵn
 # của Windows cũng gõ ra được "Việt".
 function RealTyping([string]$name, [string]$tag, [switch]$old) {
@@ -112,13 +120,13 @@ function RealTyping([string]$name, [string]$tag, [switch]$old) {
     & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null
     for ($i = 0; $i -lt 3 -and (Lang $h) -notlike '*042a'; $i++) { AltShift }
     & "$in\e2e-x64.exe" type-window "hwnd:$h" 'vn Vieejt 123 ' 20 keep | Out-Null
-    Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText($file)
+    $got = Read-Box $file $(if ($old) { 'Việt Nam Việt 123 ', 'vn Vieejt 123 ' } else { 'Việt Nam Việt 123 ' })
     # Bản trước 1.0.0 cài xong có lúc hiện VIE mà không ra dấu, đổi bàn phím rồi đổi lại thì được.
     if ($old -and $got -ceq 'vn Vieejt 123 ') {
         Log "      ${name}: '$got', đổi bàn phím rồi gõ lại"
         do { AltShift } until ((Lang $h) -like '*042a' -or ++$i -gt 6)
         & "$in\e2e-x64.exe" type-window "hwnd:$h" ('⌫' * 14 + 'vn Vieejt 123 ') 20 keep | Out-Null
-        Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText($file)
+        $got = Read-Box $file 'Việt Nam Việt 123 '
     }
     # Số: Phím Mộc phải nằm trên bàn phím Mỹ. Bàn phím Tiếng Việt gốc của Windows gõ hàng số ra "ăâê".
     Check $name ($got -ceq 'Việt Nam Việt 123 ') "-> '$got' $(Lang $h) $(Front $h)"
@@ -228,7 +236,7 @@ try {
         Check "$a`: ô nhập đang dùng Phím Mộc" ((Lang $h) -eq '0409042a'); Shot "khay-$a"
         foreach ($gap in $(if ($a -eq 'x86') { 40, 8 } else { 8 })) { foreach ($c in @('Vieejt Nam ', 'Việt Nam '), @('chaof ⇄hello⇄ banj ', 'chào hello bạn '), @('dduwowngf, ', 'đường, '), @('mootj⏎hai ', "một`r`nhai "), @('quas←ddi ', 'quđi á'), @('chaofⒶbajn ', 'bạn '), @('xin chaof⇦bajn ', 'xin bạn '), @('nawm 2026 ', 'năm 2026 '), @('VN vn, vn⏎a.vn ', "VIỆT NAM Việt Nam, Việt Nam`r`na.vn "), @('Ddi ddaau? ', 'Đi đâu? ')) {
             & "$in\e2e-x64.exe" type-window "hwnd:$h" ('⌦' + $c[0]) $gap keep | Out-Null
-            Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText("$env:TEMP\edit.txt")
+            $got = Read-Box "$env:TEMP\edit.txt" $c[1]
             Check "$a $gap ms: $($c[0])" ($got -ceq $c[1]) "-> '$got' $(Front $h)"
             if ($got -cne $c[1]) { Log "      $((Get-Content "$env:TEMP\edit.txt.log" -Raw) -replace '^.*KEYDOWN\(2e,1\)', '')" }
         } }
@@ -245,7 +253,7 @@ try {
         & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null
         for ($i = 0; $i -lt 3 -and (Lang $h) -ne '0409042a'; $i++) { AltShift }
         $said = & "$in\e2e-x64.exe" type-window "hwnd:$h" 'Vieejtddaaus1 ' 20 keep
-        Start-Sleep -Milliseconds 400; $got = [IO.File]::ReadAllText($file)
+        $got = Read-Box $file 'Vieejtddaaus1 '
         Check "ô $kind" ($got -ceq 'Vieejtddaaus1 ' -and (Lang $h) -eq '0409042a') "-> '$got' $(Lang $h) $(Front $h) hwnd=$h $said"
     }
     Log '== Cài đè lúc ứng dụng đang giữ DLL'
@@ -327,8 +335,8 @@ try {
         Check 'xoá những gì bản cũ ghi để nhớ bàn phím' (-not (Leftovers)) (Leftovers)
         $second = RealTyping 'ứng dụng mở sau khi nâng cấp: gõ được ngay' 'moi'
         $file = "$env:TEMP\cu.txt"; $h = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEditcu')
-        & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦chaof ' 20 keep | Out-Null; Start-Sleep -Milliseconds 400
-        $got = [IO.File]::ReadAllText($file); Check 'ứng dụng mở từ trước: vẫn gõ được' ($got -clike '*chào ') "-> '$got' $(Lang $h) $(Front $h)"
+        & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦chaof ' 20 keep | Out-Null
+        $got = Read-Box $file 'chào '; Check 'ứng dụng mở từ trước: vẫn gõ được' ($got -clike '*chào ') "-> '$got' $(Lang $h) $(Front $h)"
         foreach ($b in $first, $second) { [void]$b.CloseMainWindow(); [void]$b.WaitForExit(5000) }
         No-Faults
 

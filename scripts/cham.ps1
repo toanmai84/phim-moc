@@ -8,7 +8,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $Kinds = @($Kinds -split ',' | ForEach-Object { $_.Trim() })
 $exe = "target\$(if ($X86) { 'i686' } else { 'x86_64' })-pc-windows-msvc\release\phimmoc-e2e.exe"
 # File do ứng dụng thử ghi, có khi đang ghi dở đúng lúc này.
-function Read-Box([string]$f) { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($f) } catch { if ($i -ge 20) { throw }; Start-Sleep -Milliseconds 20 } } }
+function Read-Box([string]$f) { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($f) } catch { if ($i -ge 150) { throw }; Start-Sleep -Milliseconds 20 } } }
 $tmp = Join-Path $env:TEMP "phimmoc-cham-$PID"; New-Item -ItemType Directory $tmp | Out-Null
 $script:failed = 0; $script:passed = 0; $started = Get-Date
 $running = @()
@@ -17,12 +17,15 @@ function Open-Host([string]$verb, [string]$kind) {
     $si = New-Object Diagnostics.ProcessStartInfo (Resolve-Path $exe).Path, "$verb `"$file`" $kind"
     $si.UseShellExecute = $false; $si.CreateNoWindow = $true
     $script:running += [Diagnostics.Process]::Start($si); Start-Sleep -Milliseconds 1000
+    # Ứng dụng ghi tệp ngay khi vòng lặp của nó chạy lượt đầu. Máy mới cài đọc đĩa chậm có khi mất vài giây.
+    for ($i = 0; $i -lt 200 -and -not (Test-Path $file); $i++) { Start-Sleep -Milliseconds 100 }
     $file
 }
 if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 try {
     [void](Open-Host 'host-edit' 'ngonngu')
     $saved = & $exe language PhimMocEditngonngu 042a
+    if ($LASTEXITCODE -ne 0) { throw 'không chuyển được bàn phím sang VIE (cửa sổ khác giành tiền cảnh?)' }
     foreach ($kind in $Kinds) {
         foreach ($gap in $Gaps) {
             $f = Open-Host 'host-cham' $kind
@@ -35,7 +38,7 @@ try {
             foreach ($c in @($cases | Where-Object { -not $Only -or $_[0] -match $Only })) {
                 & $exe type-window "PhimMocCham-$kind" $c[0] $gap keep | Tee-Object -Variable why | Out-Null; if ($LASTEXITCODE) { $script:failed++; Write-Host "  SAI : [$kind, cách $gap ms] $($c[0]) -> $why"; break }
                 $sent += $c[1]; $got = ''
-                for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 150; $got = Read-Box $f; if ($got -ceq $sent) { break } }
+                for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 150; $got = Read-Box $f; if ($got -ceq $sent) { break } }
                 if ($got -ceq $sent) { $script:passed++; Write-Host "  đúng: [$kind, cách $gap ms] $($c[0])" }
                 else { $script:failed++; Write-Host "  SAI : [$kind, cách $gap ms] $($c[0]) -> '$got'`n        mong '$sent'"; break }
             }

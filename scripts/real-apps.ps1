@@ -165,8 +165,10 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     $mine = @($cases | Where-Object { $name -notin 'Edge', 'Chrome' -or $_[0] -notmatch '\SⓊ' })
     # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại hay sửa lại từ đã chốt được.
     if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option' }) }
-    foreach ($gap in $Gaps) {
+    foreach ($want in $Gaps) {
     foreach ($c in $mine) {
+        # Notepad mới tự rớt chữ gõ thẳng khi phím cách nhau 5 ms, cả với bàn phím tiếng Anh (đo 11/40 lượt).
+        $gap = if ($name -eq 'Notepad' -and $c[0].StartsWith('⇄')) { [Math]::Max(40, $want) } else { $want }
         # Notepad++ hiện từ đang gõ trong ô riêng, chỉ đưa vào văn bản khi chốt: bấm → để chốt.
         $end = if ($script:scintilla) { '→' } else { '' }
         & $exe type-window $title ("⌦" + $c[0] + $end) $gap keep
@@ -365,7 +367,8 @@ foreach ($b in $browsers) {
     $profileDir = Join-Path $tmp "profile-$proc"
     Start-Process $path -ArgumentList "--user-data-dir=`"$profileDir`"", $private, '--no-first-run', '--no-default-browser-check', '--disable-features=CalculateNativeWinOcclusion', "--app=file:///$($page -replace '\\','/')"
     $win = $null
-    for ($i = 0; $i -lt 30 -and -not $win; $i++) {
+    # Lần mở đầu tiên trên máy vừa dựng có khi mất hơn nửa phút.
+    for ($i = 0; $i -lt 120 -and -not $win; $i++) {
         Start-Sleep -Milliseconds 500
         $win = Get-Process $proc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like 'PhimMocTypeTest*' } | Select-Object -First 1
     }

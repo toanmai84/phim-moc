@@ -13,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::guard;
+use crate::late;
 use crate::queue::{MessageHook, taken};
 use crate::service::release_keys;
 use crate::trace::trace;
@@ -108,6 +109,9 @@ fn saw(vk: usize, down: bool, ours: bool) {
     });
     // Bỏ móc và phát phím khi không còn mượn `WATCH`.
     drop(done);
+    if stuck.is_some() {
+        late::held_again(index);
+    }
     if let Some(keys) = stuck.filter(|keys| !keys.is_empty()) {
         trace!("người dùng đã thả phím bổ trợ lúc đang phát lại: nhả hẳn");
         release_keys(&keys);

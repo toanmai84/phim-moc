@@ -2534,8 +2534,12 @@ fn wheel_with_ctrl(window: HWND, beside: bool, shift: bool) -> bool {
                 },
             },
         };
-        ok = unsafe { SendInput(&[wheel], size_of::<INPUT>() as i32) } == 1;
-        wait_pumping(60);
+        // Lăn trên cửa sổ khác thì bộ gõ chỉ biết nhờ nhìn bàn phím mỗi 10 ms. Lăn một nấc rồi nhả ngay thì máy khựng
+        // một chút là không ai thấy; tay người lăn nhiều nấc.
+        for _ in 0..if beside { 3 } else { 1 } {
+            ok &= unsafe { SendInput(&[wheel], size_of::<INPUT>() as i32) } == 1;
+            wait_pumping(60);
+        }
     }
     // Đã bấm xuống thì phải nhả ra, dù cửa sổ vừa mất tiền cảnh.
     ok &= press_sequence_timed(unsafe { GetForegroundWindow() }, &up, 30);
@@ -2665,8 +2669,7 @@ fn run_language(title: &str, wanted: &str) -> ExitCode {
     let Ok(wanted) = u16::from_str_radix(wanted, 16) else {
         return ExitCode::from(2);
     };
-    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
-    let Ok(window) = (unsafe { FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) }) else {
+    let Some(window) = wait_for_window(title) else {
         return ExitCode::from(2);
     };
     let language =
@@ -2674,12 +2677,12 @@ fn run_language(title: &str, wanted: &str) -> ExitCode {
     bring_to_front(window);
     wait_pumping(500);
     println!("{:04x}", language());
-    for _ in 0..6 {
+    for _ in 0..10 {
         if language() == wanted {
             return ExitCode::SUCCESS;
         }
         if !press_alt_shift_in(window) {
-            break;
+            bring_to_front(window);
         }
         wait_pumping(400);
     }
@@ -2874,31 +2877,51 @@ fn parse_keys(text: &str) -> Vec<Key> {
         .collect()
 }
 
+/// Cửa sổ có tiêu đề này, đợi một lúc nếu ứng dụng còn đang mở.
+fn wait_for_window(title: &str) -> Option<HWND> {
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    (0..25).find_map(|_| {
+        let found = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) };
+        if found.is_err() {
+            wait_pumping(200);
+        }
+        found.ok()
+    })
+}
+
 /// Gõ thật (SendInput, từng phím như tay người) vào cửa sổ có tiêu đề `title`. Dừng ngay
 /// nếu cửa sổ đó không còn ở tiền cảnh, để không bao giờ gõ vào cửa sổ khác.
 /// `keep`: để cửa sổ đó ở tiền cảnh khi xong (đang gõ nhiều ca liên tiếp, khỏi chuyển qua lại).
 fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode {
     let previous = unsafe { GetForegroundWindow() };
+    let started = std::time::Instant::now();
     // `hwnd:<số>`: chỉ đích danh cửa sổ (tiêu đề Notepad đổi khi có chữ).
     let window = match title.strip_prefix("hwnd:").map(str::parse::<isize>) {
         Some(Ok(h)) => HWND(h as *mut _),
         Some(Err(_)) => return ExitCode::from(2),
         None => {
-            let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-            match unsafe { FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) } {
-                Ok(w) => w,
-                Err(_) => {
-                    println!("[gõ thật] không thấy cửa sổ {title:?}");
-                    return ExitCode::from(2);
-                }
-            }
+            let Some(window) = wait_for_window(title) else {
+                println!("[gõ thật] không thấy cửa sổ {title:?}");
+                return ExitCode::from(2);
+            };
+            window
         }
     };
     if previous == window {
         wait_pumping(60);
     } else {
-        bring_to_front(window);
-        wait_pumping(800);
+        // Máy bận thì cửa sổ vừa mở có khi chưa giành được tiền cảnh ngay.
+        for _ in 0..5 {
+            bring_to_front(window);
+            wait_pumping(800);
+            if unsafe { GetForegroundWindow() } == window {
+                break;
+            }
+        }
+        // Phải đợi nó mở thì nó còn đang nạp: gõ ngay là phím rơi mất, Alt+Shift lọt ra cho Windows đổi bàn phím.
+        if started.elapsed() > std::time::Duration::from_millis(1200) {
+            wait_pumping(2500);
+        }
     }
     let mut ok = true;
     // `⌦` ở đầu: xoá sạch ô trước khi gõ (Ctrl+A rồi Delete).
@@ -2949,6 +2972,11 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             }
             continue;
         }
+        // Ngừng tay một lúc.
+        if ch == '…' {
+            wait_pumping(450);
+            continue;
+        }
         // Phím đặc biệt: Ⓐ = Ctrl+A, ← → = mũi tên, ⏎ = Enter, ⇦ = Ctrl+Shift+← (thả
         // mũi tên trước, như người bôi đen một từ).
         let tap = |vk: u16| vec![(vk, false), (vk, true)];
@@ -2982,6 +3010,13 @@ fn run_type_window(title: &str, text: &str, gap_ms: u64, keep: bool) -> ExitCode
             ]),
             // F2: đổi tên file trong File Explorer.
             '✎' => Some(tap(0x71)),
+            // Ctrl+F7: trang thử của `o-nhap.ps1` đứng khựng một lúc.
+            'Ⓚ' => Some(vec![
+                (VK_LCONTROL.0, false),
+                (0x76, false),
+                (0x76, true),
+                (VK_LCONTROL.0, true),
+            ]),
             // Ctrl+Space, phím tắt đổi V/E tự chọn.
             '␣' => Some(vec![
                 (VK_LCONTROL.0, false),

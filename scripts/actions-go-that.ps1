@@ -79,13 +79,13 @@ switch ($Bai) {
     'cham' { Run cham '-DaCai'; Run cham '-DaCai', '-X86' }
     'trinh-duyet' { Run real-apps '-Apps', 'Edge,Chrome' }
     'firefox' { Run khung-khac '-Kinds', 'firefox-doan,firefox-dong,firefox-ce' }
-    'java' { Run khung-khac '-Kinds', 'swing-doan,swing-dong', '-Java', "$env:JAVA_HOME_21_X64\bin\java.exe" }
+    'java' { Run khung-khac '-Kinds', 'swing-doan,swing-dong,swing-lag', '-Java', "$env:JAVA_HOME_21_X64\bin\java.exe" }
     'gtk' {
         C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-python-gobject' | Select-Object -Last 3
         Run khung-khac '-Kinds', 'gtk3-doan,gtk3-dong,gtk4-doan,gtk4-dong,gtk3-lag,gtk4-lag', '-Gtk', 'C:\msys64\ucrt64\bin\python.exe'
     }
     'writer' { choco install libreoffice-fresh -y --no-progress | Select-Object -Last 5; Run khung-khac '-Kinds', 'writer-doan' }
-    'qt-tk' { python -m pip install -q PySide6-Essentials; Run khung-khac '-Kinds', 'qt-doan,qt-dong,tk-doan,tk-dong', '-Python', (Get-Command python).Source }
+    'qt-tk' { python -m pip install -q PySide6-Essentials; Run khung-khac '-Kinds', 'qt-doan,qt-dong,qt-lag,tk-doan,tk-dong,tk-lag', '-Python', (Get-Command python).Source }
     'tra-tan' {
         Write-Host '==> Độ trễ, đo xen kẽ hai bản'; $bad += Compare-Latency
         foreach ($part in 'ro', 'ngam', 'chua-cau', 'go-tat') { & $e2e stress $part; if ($LASTEXITCODE) { $bad++ } }

@@ -7,6 +7,7 @@
 #![allow(non_snake_case)]
 
 mod altkey;
+mod backlog;
 mod behind;
 mod boxes;
 mod bubble;
@@ -18,6 +19,7 @@ mod langbar;
 mod late;
 mod launch;
 mod lift;
+mod pause;
 mod queue;
 mod register;
 mod rescue;
