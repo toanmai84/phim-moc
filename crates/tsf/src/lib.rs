@@ -13,6 +13,8 @@ mod boxes;
 mod bubble;
 mod capital;
 mod chord;
+#[cfg(test)]
+mod chord_live;
 mod click;
 mod coding;
 mod direct;

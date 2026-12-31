@@ -129,9 +129,10 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
             shift: down(VK_SHIFT.0),
             win: false,
         });
-        // Hỏi hết bàn phím mỗi 10 ms là phí: giữ một mình Shift (viết hoa, chạy trong game) thì
-        // phím khác không đổi được kết quả (xem `ChordPoll::step`).
-        let other = (state.borrow().poll.armed || held == wanted) && other_key_down(wanted);
+        let other = chord::BESIDE.iter().any(|vk| {
+            let own = Mods::key(u32::from(vk.0)).and(wanted).any();
+            !own && down(vk.0)
+        });
         let now = unsafe { GetTickCount64() };
         // Hỏi trước đã: mỗi nhịp phải nhớ lại lần nhập cuối.
         let rolled = wheel::rolled_elsewhere();
@@ -140,7 +141,7 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
             let first_repeat = s.first_repeat;
             s.poll
                 .saw_unknown_input(rolled, first_repeat, held, other, key, now);
-            let refused = s.poll.refuses(key);
+            let refused = s.poll.refuses();
             let step = s.poll.step(held, other, key, now);
             // Phím đã thả thật mà thông điệp thả phím chưa tới: kết luận ở đây rồi thì lúc nó tới không đổi nữa.
             if step == PollStep::Done && refused || matches!(step, PollStep::Fire(_)) {
@@ -159,13 +160,19 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
     });
 }
 
-/// Có phím hay nút chuột nào ngoài các phím `wanted` đang giữ, theo bàn phím và chuột thật.
-fn other_key_down(wanted: Mods) -> bool {
-    let down = |vk: u16| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
-    (1u16..=254).any(|vk| {
-        let code = u32::from(vk);
-        !Mods::key(code).and(wanted).any() && !chord::is_mask(code) && down(vk)
-    })
+/// Phím `vk` vừa được bấm. Đang giữ đủ phím tắt chỉ gồm phím bổ trợ thì đó là phím tắt của ứng dụng (Ctrl+Shift+T),
+/// không phải đổi V/E. TSF đưa phím tới ([`track_down`]); có ứng dụng không đưa, thì thấy ở thông điệp phím mà luồng
+/// này lấy ra ([`wheel`]).
+pub(crate) fn other_key_pressed(state: &Shared, vk: u32) {
+    let Ok(mut s) = state.try_borrow_mut() else {
+        return;
+    };
+    let wanted = Mods::of(s.toggle_key);
+    let other = !Mods::key(vk).and(wanted).any() && !chord::is_mask(vk);
+    // Bộ dò không chạy thì không ai xoá dấu này.
+    if other && s.poll_timer != 0 && mods_now().and(wanted) == wanted {
+        s.poll.spoil();
+    }
 }
 
 /// Các phím bổ trợ đang giữ.
@@ -246,7 +253,7 @@ pub(crate) struct State {
     /// Mã bộ đếm giờ của `poll` (0: không chạy).
     poll_timer: usize,
     /// Lúc bấm phím hay nút đổi V/E lần trước, nếu từ đó chưa có phím nào khác (mili giây).
-    toggled_at: Option<u64>,
+    pub(crate) toggled_at: Option<u64>,
     /// Bấm hai lần liền thì chữa câu vừa gõ.
     twice_rescues: bool,
     /// Hiện phím gỗ V/E cạnh con trỏ mỗi khi đổi.
@@ -3326,8 +3333,8 @@ fn key_released(
         let now = unsafe { GetTickCount64() };
         let users = !chord::is_mask(vk) && !late::is_ours(asking);
         let fire = users && s.toggle.key_up(vk, wanted, now);
-        // Ctrl+click: chỉ bộ dò thứ hai biết có nút chuột.
-        let fire = fire && !s.poll.refuses(wanted);
+        // Ctrl+Shift+click: chỉ bộ dò thứ hai biết có nút chuột.
+        let fire = fire && !s.poll.refuses();
         if fire {
             s.poll.toggled();
         }
@@ -3397,17 +3404,10 @@ fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM, asking: bool) {
     if complete && wanted.alt {
         chord::mask_alt();
     }
-    let (key, wanted) = (Mods::key(vk), Mods::of(wanted));
-    if key.and(wanted).any() {
-        if !repeat {
-            start_poll(state);
-        }
-    } else if mods.and(wanted) == wanted {
-        // Phím bấm nhanh hơn một nhịp dò: báo cho bộ dò qua sự kiện. Bộ dò không chạy thì không ai xoá dấu này.
-        let mut s = state.borrow_mut();
-        if s.poll_timer != 0 {
-            s.poll.spoil();
-        }
+    if !Mods::key(vk).and(Mods::of(wanted)).any() {
+        other_key_pressed(state, vk);
+    } else if !repeat {
+        start_poll(state);
     }
 }
 

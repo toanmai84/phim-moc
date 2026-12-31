@@ -1,22 +1,49 @@
-//! Lăn chuột trong lúc giữ phím tắt đổi V/E chỉ gồm phím bổ trợ (Ctrl+lăn để phóng to): không phải là đổi V/E.
+//! Lăn chuột (Ctrl+lăn để phóng to), bấm chuột hay bấm phím khác (Ctrl+Shift+T) trong lúc giữ phím tắt đổi V/E chỉ gồm
+//! phím bổ trợ: không phải là đổi V/E.
 //!
-//! `GetAsyncKeyState` không thấy bánh xe. Chuột nằm trên cửa sổ của luồng này thì thấy qua thông điệp; nằm
-//! trên ứng dụng khác thì Windows đưa bánh xe sang bên ấy, chỉ còn cách nhìn lần nhập cuối: vừa có thêm một
-//! lần nhập mà không phím nào đổi, chuột không dời, thì là lăn chuột.
+//! Chỉ xem các thông điệp mà luồng này tự lấy ra, và chỉ trong lúc đang giữ phím tắt: chuột nằm trên cửa sổ của
+//! luồng thì thấy bánh xe và nút chuột, ô nhập của luồng nhận phím thì thấy phím. Chuột nằm trên ứng dụng khác, hay phím
+//! là phím nóng của phần mềm khác, thì Windows đưa chúng sang bên ấy, chỉ còn cách nhìn lần nhập cuối: vừa có thêm một
+//! lần nhập mà không phím bổ trợ nào đổi, chuột không dời.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, SPI_GETKEYBOARDDELAY, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SystemParametersInfoW, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERHWHEEL, WM_POINTERWHEEL,
+    SystemParametersInfoW, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCMBUTTONDBLCLK, WM_NCMBUTTONDOWN, WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCXBUTTONDBLCLK,
+    WM_NCXBUTTONDOWN, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERWHEEL, WM_RBUTTONDBLCLK,
+    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
 };
 
-use crate::guard;
 use crate::queue::{MessageHook, taken};
-use crate::service::{Shared, State};
+use crate::service::{Shared, State, other_key_pressed};
+use crate::{guard, late};
+
+/// Một nút chuột vừa được bấm. Bấm nhanh thì cả lần bấm lọt giữa hai nhịp dò, chỉ thông điệp này cho biết.
+const CLICKS: [u32; 17] = [
+    WM_LBUTTONDOWN,
+    WM_LBUTTONDBLCLK,
+    WM_RBUTTONDOWN,
+    WM_RBUTTONDBLCLK,
+    WM_MBUTTONDOWN,
+    WM_MBUTTONDBLCLK,
+    WM_XBUTTONDOWN,
+    WM_XBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONDBLCLK,
+    WM_NCRBUTTONDOWN,
+    WM_NCRBUTTONDBLCLK,
+    WM_NCMBUTTONDOWN,
+    WM_NCMBUTTONDBLCLK,
+    WM_NCXBUTTONDOWN,
+    WM_NCXBUTTONDBLCLK,
+    WM_POINTERDOWN,
+];
 
 struct Watch {
     _hook: MessageHook,
@@ -31,7 +58,7 @@ thread_local! {
     static SEEN: Cell<Option<Seen>> = const { Cell::new(None) };
 }
 
-/// Canh bánh xe cho tới khi thả hết phím ([`stop`]).
+/// Canh bánh xe và phím khác cho tới khi thả hết phím ([`stop`]).
 pub(crate) fn watch(state: &Shared) {
     let hook = MessageHook::new(Some(on_message)).map(|hook| Watch {
         _hook: hook,
@@ -94,11 +121,21 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
             WM_POINTERWHEEL,
             WM_POINTERHWHEEL,
         ];
-        if wheels.contains(&msg.message) {
+        let key = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let click = CLICKS.contains(&msg.message);
+        if key || click || wheels.contains(&msg.message) {
             let _ = guard(|| {
                 let state = WATCH.with(|w| w.try_borrow().ok()?.as_ref()?.state.upgrade());
-                if let Some(mut state) = state.as_ref().and_then(|s| s.try_borrow_mut().ok()) {
-                    state.poll.scrolled();
+                let Some(state) = state else { return Ok(()) };
+                if click {
+                    // Nút nào cũng như nhau: không phải phím bổ trợ.
+                    other_key_pressed(&state, u32::from(VK_LBUTTON.0));
+                } else if !key {
+                    if let Ok(mut state) = state.try_borrow_mut() {
+                        state.poll.spoil();
+                    }
+                } else if !late::is_ours(false) {
+                    other_key_pressed(&state, msg.wParam.0 as u32);
                 }
                 Ok(())
             });

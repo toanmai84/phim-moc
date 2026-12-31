@@ -4,8 +4,9 @@
 use phimmoc_config::ToggleKey;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
-    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    VK_XBUTTON1, VK_XBUTTON2,
 };
 
 /// Một mình Ctrl hay Shift phải được thả trong bấy nhiêu mili giây: giữ lâu là để làm việc khác.
@@ -17,6 +18,23 @@ const HOLD_MS: u64 = 1000;
 const QUICK_MS: u64 = 150;
 /// Phím đang giữ tự lặp nhanh nhất 30 lần mỗi giây: hai lần nhập sát nhau hơn thì có một lần không phải nó.
 const REPEAT_GAP_MS: u32 = 20;
+
+/// Những phím [`ChordPoll`] hỏi thẳng bàn phím, và không hỏi phím nào khác: phím bổ trợ, nút chuột, và Esc vì
+/// Ctrl+Shift+Esc mở Task Manager mà không tới ứng dụng nào. Phím ra chữ thì không bao giờ hỏi, chỉ đợi Windows
+/// đưa tới ([`ChordPoll::spoil`]).
+pub(crate) const BESIDE: [VIRTUAL_KEY; 11] = [
+    VK_CONTROL,
+    VK_MENU,
+    VK_SHIFT,
+    VK_LWIN,
+    VK_RWIN,
+    VK_LBUTTON,
+    VK_RBUTTON,
+    VK_MBUTTON,
+    VK_XBUTTON1,
+    VK_XBUTTON2,
+    VK_ESCAPE,
+];
 
 /// Phím không có thật, gửi trong lúc giữ Alt để Windows không mở menu của ứng dụng khi thả Alt.
 const MASK: u16 = 0xE8;
@@ -133,8 +151,8 @@ impl ToggleChord {
     }
 }
 
-/// Bộ dò thứ hai, đọc thẳng bàn phím thật (`GetAsyncKeyState`) theo nhịp trong lúc đang giữ phím
-/// bổ trợ. Cần vì có ứng dụng (Notepad mới, Windows Terminal) không đưa phím bổ trợ thứ hai cho bộ gõ:
+/// Bộ dò thứ hai, đọc thẳng bàn phím thật (`GetAsyncKeyState`, chỉ các phím trong [`BESIDE`]) theo nhịp trong lúc đang
+/// giữ phím bổ trợ. Cần vì có ứng dụng (Notepad mới, Windows Terminal) không đưa phím bổ trợ thứ hai cho bộ gõ:
 /// chỉ thấy "Ctrl xuống, Ctrl lên".
 #[derive(Debug, Default)]
 pub(crate) struct ChordPoll {
@@ -149,10 +167,10 @@ pub(crate) struct ChordPoll {
     /// Đã có phím khác bấm kèm (Ctrl+Shift+T, Ctrl+Shift+→…): không đổi chế độ cho tới khi thả hết, kể
     /// cả khi phím kia được thả trước.
     pub spoiled: bool,
-    /// Đã lăn chuột: phím bổ trợ là để phóng to, cuộn ngang.
-    pub wheel: bool,
     /// Nhịp trước có một lần nhập không rõ là gì.
     unknown: bool,
+    /// Số lần nhập lạ rời nhau trong [`QUICK_MS`] đầu.
+    early: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -167,14 +185,15 @@ pub(crate) enum PollStep {
 }
 
 impl ChordPoll {
-    /// `held`: phím bổ trợ của phím tắt đang được giữ. `other`: có phím hay nút chuột khác đang giữ.
+    /// `held`: phím bổ trợ của phím tắt đang được giữ. `other`: có phím khác trong [`BESIDE`] đang giữ.
     pub fn step(&mut self, held: Mods, other: bool, wanted: ToggleKey, now: u64) -> PollStep {
         let all = held == Mods::of(wanted);
         if all && !self.all {
             self.since = now;
+            self.early = 0;
         }
         if other {
-            // Phím chữ vừa gõ chưa kịp nhả lúc mới giữ một phím bổ trợ thì chưa tính.
+            // Nút chuột chưa kịp nhả lúc mới giữ một phím bổ trợ thì chưa tính.
             if self.armed || all {
                 self.spoil();
             }
@@ -216,22 +235,19 @@ impl ChordPoll {
     ) {
         let still = self.all && !other && held == Mods::of(wanted);
         if std::mem::take(&mut self.unknown) && still {
-            self.scrolled();
+            self.spoil();
         }
         let age = now.saturating_sub(self.since);
         let quick = !wanted.is_tap() && age < QUICK_MS;
+        // Bấm rồi thả một phím là hai lần nhập rời nhau: phím nóng của phần mềm khác, không tới ứng dụng này.
+        self.early += u32::from(quick && still && rolled.is_some_and(|gap| gap >= REPEAT_GAP_MS));
         let unknown = rolled.is_some_and(|gap| age < first_repeat || gap < REPEAT_GAP_MS);
-        self.unknown = unknown && still && !quick;
+        self.unknown = unknown && still && (!quick || self.early > 1);
     }
 
-    /// Đã thấy điều mà [`ToggleChord`] không thấy được: lăn chuột, hay nút chuột bấm kèm một mình Ctrl, Shift.
-    pub fn refuses(&self, wanted: ToggleKey) -> bool {
-        self.wheel || self.spoiled && wanted.is_tap()
-    }
-
-    pub fn scrolled(&mut self) {
-        self.wheel = true;
-        self.spoil();
+    /// Đã thấy điều mà [`ToggleChord`] không thấy được: lăn chuột, bấm chuột, phím không tới bộ gõ.
+    pub fn refuses(&self) -> bool {
+        self.spoiled
     }
 
     pub fn spoil(&mut self) {
@@ -467,6 +483,68 @@ mod tests {
         );
     }
 
+    /// Phần mềm khác nhận Ctrl+Shift+phím làm phím nóng thì phím ấy không tới ứng dụng: chỉ thấy có thêm hai lần
+    /// nhập, lúc bấm và lúc thả. Chuột nhích ở mép màn hình thì chỉ một lần, hoặc cả tràng sát nhau.
+    #[test]
+    fn a_quick_hotkey_of_another_program_is_not_a_toggle() {
+        let (both, none) = (Mods::of(CTRL_SHIFT), Mods::default());
+        // Từng lần nhập lạ: lúc nào, cách lần trước đó bao nhiêu mili giây.
+        let run = |inputs: &[(u64, u32)]| {
+            let mut p = ChordPoll::default();
+            for now in (0..=130).step_by(10) {
+                let rolled = inputs.iter().find(|i| i.0 == now).map(|i| i.1);
+                p.saw_unknown_input(rolled, 240, both, false, CTRL_SHIFT, now);
+                p.step(both, false, CTRL_SHIFT, now);
+            }
+            p.step(none, false, CTRL_SHIFT, 140)
+        };
+        assert_eq!(run(&[(40, 40), (90, 50)]), PollStep::Done, "phím nóng");
+        assert_eq!(run(&[(60, 60)]), PollStep::Fire(1), "chuột nhích");
+        let push = [(60, 60), (70, 10), (80, 8), (90, 10), (100, 9)];
+        assert_eq!(run(&push), PollStep::Fire(1), "chuột tì vào mép");
+    }
+
+    /// Hỏi bàn phím lần lượt cho cả một dải mã phím là cách của phần mềm ghi phím: không chỗ nào trong bộ gõ được
+    /// làm vậy. Phím chữ thì đợi Windows đưa tới.
+    #[test]
+    fn the_keyboard_is_never_read_key_by_key() -> std::io::Result<()> {
+        let mut asked = 0;
+        for crate_dir in ["tsf", "settings", "keyboard", "setup", "config"] {
+            let dir = format!("{}/../{crate_dir}/src", env!("CARGO_MANIFEST_DIR"));
+            for entry in std::fs::read_dir(dir)? {
+                let path = entry?.path();
+                let text = std::fs::read_to_string(&path)?;
+                // Bỏ ghi chú và phần bài thử, rồi xem từng hàm.
+                let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                let code: Vec<&str> = (code.lines())
+                    .map(|l| l.split("//").next().unwrap_or_default())
+                    .collect();
+                for body in code.join("\n").split("fn ") {
+                    if !body.contains("GetAsyncKeyState(") {
+                        continue;
+                    }
+                    asked += 1;
+                    // `1u16..=254`: hai đầu đều là con số.
+                    let digit = |c: char| c.is_ascii_digit();
+                    let range = body.match_indices("..").any(|(at, _)| {
+                        let (from, to) = body.split_at(at);
+                        let from = from.rsplit(|c: char| !c.is_alphanumeric() && c != '_');
+                        let to = to.trim_start_matches(['.', '=']);
+                        to.starts_with(digit) && from.take(1).any(|n| n.starts_with(digit))
+                    });
+                    assert!(
+                        !range,
+                        "{}: {}",
+                        path.display(),
+                        body.lines().next().unwrap_or_default()
+                    );
+                }
+            }
+        }
+        assert!(asked > 3, "bài thử không đo được gì");
+        Ok(())
+    }
+
     #[test]
     fn a_cancelled_chord_waits_for_the_next_press() {
         let mut c = ToggleChord::default();
@@ -512,12 +590,12 @@ mod tests {
         for wanted in [ONLY_CTRL, CTRL_SHIFT] {
             let mut p = ChordPoll::default();
             p.step(Mods::of(wanted), false, wanted, 0);
-            p.scrolled();
+            p.spoil();
             p.step(Mods::of(wanted), false, wanted, 10);
             assert_eq!(p.step(Mods::default(), false, wanted, 20), PollStep::Done);
             // Lần sau lại đổi được.
             p.step(Mods::of(wanted), false, wanted, 100);
-            assert!(!p.wheel);
+            assert!(!p.refuses());
             assert_eq!(
                 p.step(Mods::default(), false, wanted, 110),
                 PollStep::Fire(1)
