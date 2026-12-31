@@ -4,17 +4,22 @@
 //! Không dùng khoá `Run`: Windows hoãn các chương trình ở đó tới 15–40 giây sau khi đăng nhập, còn
 //! tác vụ thì chạy ngay, kịp trước khi người dùng mở khoá.
 
-use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
 
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use phimmoc_tsf::register::ComGuard;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::TaskScheduler::{
+    ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_GROUP, TaskScheduler,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::core::BSTR;
 
 use crate::Result;
 use crate::machine::{SETTINGS, windows_dir};
 
 const NAME: &str = "PhimMoc";
+/// Nhóm Users: ai đăng nhập cũng được.
+const USERS: &str = "S-1-5-32-545";
 
 /// Hai việc này hỏng thì bộ gõ vẫn cài được, gỡ được: chỉ báo cho người dùng biết.
 pub(crate) const NOT_ADDED: &str = "Chưa tạo được tác vụ PhimMoc trong Task Scheduler của Windows. Bộ gõ vẫn dùng bình thường, chỉ là sau khi đăng nhập hay mở khoá màn hình, nếu thấy ENG thì bạn bấm Win+Space để chọn lại Phím Mộc. Chạy lại bộ cài để thử tạo lần nữa.";
@@ -41,7 +46,7 @@ fn definition(exe: &Path) -> String {
     <SessionStateChangeTrigger><Enabled>true</Enabled><StateChange>SessionUnlock</StateChange></SessionStateChangeTrigger>
   </Triggers>
   <Principals>
-    <Principal id="User"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal>
+    <Principal id="User"><GroupId>{USERS}</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal>
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
@@ -60,44 +65,38 @@ fn definition(exe: &Path) -> String {
     )
 }
 
-fn schtasks(args: &[&str]) -> Result<()> {
-    let output = Command::new(windows_dir().join("System32").join("schtasks.exe"))
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).into_owned())
-    }
+/// Làm việc với thư mục gốc của Task Scheduler. Mọi đối tượng COM phải thả trước khi `work` trả về.
+fn with_folder(work: impl FnOnce(&ITaskFolder) -> windows::core::Result<()>) -> Result<()> {
+    let run = || {
+        let _com = ComGuard::new()?;
+        let none = VARIANT::default();
+        let folder = unsafe {
+            let service: ITaskService =
+                CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+            service.Connect(&none, &none, &none, &none)?;
+            service.GetFolder(&BSTR::from("\\"))?
+        };
+        work(&folder)
+    };
+    run().map_err(|e: windows::core::Error| e.to_string())
 }
 
-/// `dir`: thư mục cài đặt. File tạm nằm trong đó vì chỉ quản trị viên ghi được, không ai tráo được.
+/// `dir`: thư mục cài đặt.
 pub(crate) fn add(dir: &Path) -> Result<()> {
-    let file = dir.join("task.xml");
-    let bytes: Vec<u8> = std::iter::once(0xfeff)
-        .chain(definition(&dir.join(SETTINGS)).encode_utf16())
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    fs::write(&file, bytes).map_err(|e| e.to_string())?;
-    let result = schtasks(&[
-        "/Create",
-        "/F",
-        "/TN",
-        NAME,
-        "/XML",
-        &file.to_string_lossy(),
-    ]);
-    let _ = fs::remove_file(&file);
-    result
+    let (name, xml) = (BSTR::from(NAME), definition(&dir.join(SETTINGS)));
+    let (users, none) = (VARIANT::from(USERS), VARIANT::default());
+    let (flags, logon) = (TASK_CREATE_OR_UPDATE.0, TASK_LOGON_GROUP);
+    with_folder(|folder| {
+        let xml = BSTR::from(xml);
+        unsafe { folder.RegisterTask(&name, &xml, flags, &users, &none, logon, &none) }.map(drop)
+    })
 }
 
 /// Không có tác vụ (cài từ bản cũ, hoặc người dùng đã xoá) thì coi như xong.
 pub(crate) fn remove() -> Result<()> {
-    // Mỗi tác vụ là một tệp ở đây. Lời báo lỗi của schtasks theo ngôn ngữ của Windows, không phân biệt được.
+    // Mỗi tác vụ là một tệp ở đây.
     let file = windows_dir().join(r"System32\Tasks").join(NAME);
-    let result = schtasks(&["/Delete", "/F", "/TN", NAME]);
+    let result = with_folder(|folder| unsafe { folder.DeleteTask(&BSTR::from(NAME), 0) });
     if file.exists() { result } else { Ok(()) }
 }
 
