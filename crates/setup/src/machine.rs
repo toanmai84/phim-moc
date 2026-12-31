@@ -1,21 +1,21 @@
 //! Phần của máy (cần quyền Admin): file trong Program Files, đăng ký DLL, mục gỡ cài đặt.
 
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
-use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
+};
 use windows::Win32::System::SystemInformation::{
     GetSystemWindowsDirectoryW, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
 };
-use windows::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, IsWow64Process2};
+use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{GUID, PCWSTR};
 
-use phimmoc_tsf::DISPLAY_NAME;
+use phimmoc_tsf::{DISPLAY_NAME, register};
 
 use crate::{Note, Result, VERSION, shortcut, task, wide};
 use phimmoc_config::registry::{delete_tree, get_string, set_dword, set_string};
@@ -32,19 +32,19 @@ const X64_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/X64.dll"));
 struct Part {
     dir: &'static str,
     files: &'static [(&'static str, &'static [u8])],
-    /// Thư mục hệ thống có regsvr32 cùng kiến trúc.
-    system: &'static str,
+    /// Phần registry mà loại ứng dụng ấy đọc.
+    view: REG_SAM_FLAGS,
 }
 
 const X64: Part = Part {
     dir: "x64",
     files: &[(DLL, X64_BYTES)],
-    system: "System32",
+    view: KEY_WOW64_64KEY,
 };
 const X86: Part = Part {
     dir: "x86",
     files: &[(DLL, include_bytes!(concat!(env!("OUT_DIR"), "/X86.dll")))],
-    system: "SysWOW64",
+    view: KEY_WOW64_32KEY,
 };
 /// Máy ARM64: ứng dụng ARM64 và ứng dụng x64 giả lập dùng chung một chỗ đăng ký, nên file đăng ký là DLL chuyển
 /// tiếp kiểu ARM64X (`scripts/arm64x.ps1`): Windows chọn file thật theo loại ứng dụng đang nạp nó.
@@ -58,7 +58,7 @@ const ARM64: Part = Part {
         ("phimmoc_x64.dll", X64_BYTES),
         (DLL, include_bytes!(concat!(env!("OUT_DIR"), "/ARM64X.dll"))),
     ],
-    system: "System32",
+    view: KEY_WOW64_64KEY,
 };
 
 /// Những phần hợp với máy này.
@@ -249,28 +249,6 @@ fn restore(path: &Path, done: &[Moved]) {
     }
 }
 
-fn regsvr32(system: &str, dll: &Path, remove: bool) -> Result<()> {
-    let mut cmd = Command::new(windows_dir().join(system).join("regsvr32.exe"));
-    cmd.arg("/s");
-    if remove {
-        cmd.arg("/u");
-    }
-    let status = cmd
-        .arg(dll)
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .status()
-        .map_err(|e| format!("Không chạy được regsvr32: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Windows không đăng ký được {} (mã {}).",
-            dll.display(),
-            status.code().unwrap_or(-1)
-        ))
-    }
-}
-
 pub(crate) fn install() -> Result<Note> {
     // Cài bằng tài khoản quản trị khác thì bàn phím nền của người dùng không nằm ở tài khoản này.
     let prepared = phimmoc_keyboard::prepare().unwrap_or(false);
@@ -306,7 +284,9 @@ fn install_files() -> Result<Note> {
     }
     place(&files, &rename_patiently)?;
     for part in &parts {
-        regsvr32(part.system, &dir.join(part.dir).join(DLL), false)?;
+        let dll = dir.join(part.dir).join(DLL);
+        register::register(&dll, part.view)
+            .map_err(|e| format!("Windows không đăng ký được {}: {e}", dll.display()))?;
     }
     // Bản tới 2.2.1 trên máy ARM64 chỉ có phần x64; chỗ đăng ký của nó vừa trỏ sang phần ARM64.
     if parts.iter().all(|part| part.dir != X64.dir) {
@@ -376,11 +356,14 @@ fn remove_files(dir: &Path, part: &Part) -> Result<()> {
 pub(crate) fn uninstall() -> Result<Note> {
     let dir = install_dir()?;
     let mut result = Ok(());
+    // Trước khi bỏ file. Không hỏi DLL còn không: phần mềm diệt virus có thể đã xoá nó.
+    for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+        result = result.and(
+            register::unregister(view)
+                .map_err(|e| format!("Windows không gỡ được đăng ký của Phím Mộc: {e}")),
+        );
+    }
     for part in &[ARM64, X64, X86] {
-        let dll = dir.join(part.dir).join(DLL);
-        if dll.exists() {
-            result = result.and(regsvr32(part.system, &dll, true));
-        }
         result = result.and(remove_files(&dir, part));
     }
     let note = task::remove().err().map(|_| task::NOT_REMOVED.into());

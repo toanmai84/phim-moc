@@ -26,7 +26,7 @@ mod launch;
 mod lift;
 mod pause;
 mod queue;
-mod register;
+pub mod register;
 mod rescue;
 mod service;
 mod thread;
@@ -128,12 +128,12 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DllRegisterServer() -> HRESULT {
-    to_hresult(register::register)
+    to_hresult(register::register_self)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DllUnregisterServer() -> HRESULT {
-    to_hresult(register::unregister)
+    to_hresult(|| register::unregister(Default::default()))
 }
 
 #[implement(IClassFactory)]

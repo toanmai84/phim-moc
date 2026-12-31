@@ -177,6 +177,12 @@ function BrokenRemovals {
     if (Test-Path "$dir\phimmoc-setup.exe") { Check 'gỡ lại' ((Setup '--uninstall') -eq 0) }
     Check 'gỡ lại thì sạch' (-not (Test-Path $un) -and -not (Test-Path 'HKCU:\Software\PhimMoc') -and (Hotkey) -eq '1') "'$(Hotkey)'"
 
+    Log '== Phần mềm diệt virus đã xoá mất DLL rồi mới gỡ'
+    $script:setup = "$in\phimmoc-setup.exe"; Check 'cài' ((Setup '--install') -eq 0)
+    foreach ($a in $main, 'x86') { Get-Item "$dir\$a\phimmoc_tsf.dll" | Rename-Item -NewName 'mat.old-thu' }
+    $script:setup = "$dir\phimmoc-setup.exe"; Check 'gỡ thoát mã 0' ((Setup '--uninstall') -eq 0)
+    $left = @(Registered | Where-Object { $_ }); Check 'không sót đăng ký nào' (-not $left) ($left -join ' | ')
+
     Log '== Windows không cho tạo và xoá tác vụ'
     # Thư mục trùng tên trong Task Scheduler, bên trong có tác vụ khác, làm cả hai việc cùng hỏng.
     schtasks.exe /Create /F /TN 'PhimMoc\giu' /TR cmd.exe /SC ONCE /ST 00:00 2>&1 | Out-Null
@@ -249,6 +255,16 @@ function Builtin {
     $script:setup = "$dir\phimmoc-setup.exe"; Check 'gỡ' ((Setup '--uninstall') -eq 0)
     Check 'đủ hai bàn phím, không cái nào lặp' (([regex]::Matches((Langs), $builtin)).Count -eq 2) (Langs)
     Set-WinUserLanguageList $was -Force; Start-Sleep 1
+}
+# Mọi thứ bộ cài ghi để Windows biết bộ gõ: đăng ký COM cho ứng dụng 64 và 32 bit, đăng ký TSF, tác vụ.
+function Registered {
+    $keys = "SOFTWARE\Classes\CLSID\$clsid", "SOFTWARE\Classes\WOW6432Node\CLSID\$clsid", "SOFTWARE\Microsoft\CTF\TIP\$clsid"
+    $lines = foreach ($k in $keys) {
+        foreach ($i in @(Get-Item "Registry::HKLM\$k" -ErrorAction SilentlyContinue) + @(Get-ChildItem "Registry::HKLM\$k" -Recurse -ErrorAction SilentlyContinue)) {
+            $i.Name.ToUpper(); foreach ($v in $i.GetValueNames() | Sort-Object) { "  $v = $($i.GetValue($v))" }
+        }
+    }
+    $lines; "$(Export-ScheduledTask PhimMoc -ErrorAction SilentlyContinue)" -split '\r?\n'
 }
 function StartMenu { @(Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs' -Filter '*Phím Mộc.lnk').Count }
 function AltShift { Chord @(0xA4, 0x38) @(0xA0, 0x2A) }
@@ -454,8 +470,12 @@ try {
     if ($previous) {
         $version = { (Get-ItemProperty $un -ErrorAction SilentlyContinue).DisplayVersion }
         Log "== Nâng cấp từ bản đang phát hành ($((Get-Item "$in\phimmoc-cu.exe").VersionInfo.ProductVersion)), ứng dụng đang mở"
+        $mineNow = Registered
         Check 'gỡ để cài bản cũ' ((Setup '--uninstall') -eq 0)
         $script:setup = "$in\phimmoc-cu.exe"; Check 'cài bản cũ' ((Setup '--install') -eq 0) (& $version)
+        # Bản tới 2.3.0 đăng ký bằng regsvr32, tạo tác vụ bằng schtasks: cách mới phải ghi ra đúng như vậy.
+        $diff = @(Compare-Object (Registered) $mineNow | ForEach-Object { "$($_.SideIndicator) $("$($_.InputObject)".Trim())" })
+        Check 'đăng ký và tác vụ giống hệt bản cũ' ($mineNow.Count -gt 20 -and -not $diff) ($diff -join ' | ')
         $first = RealTyping 'gõ bằng bản cũ' 'cu' -old
         Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' ko 'không'; Start-Keeper; Start-Sleep 2; Log "      bản cũ ghi: $(Leftovers)"
         $script:setup = "$in\phimmoc-setup.exe"; Check 'nâng cấp thoát mã 0' ((Setup '--install') -eq 0) (& $version)

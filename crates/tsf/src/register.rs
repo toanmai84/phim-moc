@@ -1,21 +1,24 @@
-//! Đăng ký / gỡ đăng ký text service với Windows (gọi qua `regsvr32`, cần quyền Admin).
+//! Đăng ký / gỡ đăng ký text service với Windows (cần quyền Admin). Bộ cài gọi thẳng; `regsvr32` thì gọi qua hai hàm
+//! `DllRegisterServer`, `DllUnregisterServer` của DLL.
 //!
 //! Ghi:
-//! - `HKCR\CLSID\{CLSID}`: tên hiển thị; `InprocServer32` = đường dẫn DLL, `ThreadingModel=Apartment`.
+//! - `HKLM\Software\Classes\CLSID\{CLSID}`, riêng cho ứng dụng 64 và 32 bit: tên hiển thị; `InprocServer32` = đường dẫn
+//!   DLL, `ThreadingModel=Apartment`.
 //! - Profile TSF cho tiếng Việt (0x042A) và các category (bàn phím, ứng dụng Store, khay hệ thống).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE, RPC_E_CHANGED_MODE, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HMODULE, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CLASSES_ROOT, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegDeleteTreeW,
-    RegOpenKeyExW, RegSetKeyValueW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE,
+    REG_SAM_FLAGS, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteTreeW,
+    RegOpenKeyExW, RegSetValueExW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::TextServices::{
@@ -37,12 +40,14 @@ const CATEGORIES: [GUID; 4] = [
     GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
 ];
 
-fn clsid_key() -> String {
-    format!("CLSID\\{{{CLSID_PHIMMOC:?}}}")
+const CLASSES: &str = r"SOFTWARE\Classes\CLSID";
+
+fn own_name() -> String {
+    format!("{{{CLSID_PHIMMOC:?}}}")
 }
 
 /// File để ứng dụng nạp. Trên máy ARM64 đó là DLL chuyển tiếp nằm cạnh file này (`scripts/arm64x.ps1`).
-fn dll_path() -> Result<String> {
+fn dll_path() -> Result<PathBuf> {
     let mut buf = vec![0u16; 32_768];
     let module = HMODULE(DLL_MODULE.load(Ordering::Relaxed));
     let len = unsafe { GetModuleFileNameW(Some(module), &mut buf) } as usize;
@@ -51,39 +56,48 @@ fn dll_path() -> Result<String> {
     }
     let own = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
     let front = own.with_file_name("phimmoc_tsf.dll");
-    let path = if front.is_file() { front } else { own };
-    Ok(path.to_string_lossy().into_owned())
+    Ok(if front.is_file() { front } else { own })
 }
 
-fn check(code: WIN32_ERROR) -> Result<()> {
-    if code == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(code.to_hresult().into())
+struct Key(HKEY);
+
+impl Key {
+    /// Mở khoá dưới HKLM, chưa có thì tạo. `view`: xem [`register`].
+    fn create(path: &str, view: REG_SAM_FLAGS) -> Result<Self> {
+        let (path, mut key) = (HSTRING::from(path), HKEY::default());
+        let (keep, access) = (REG_OPTION_NON_VOLATILE, KEY_WRITE | view);
+        let root = HKEY_LOCAL_MACHINE;
+        unsafe { RegCreateKeyExW(root, &path, None, None, keep, access, None, &mut key, None) }
+            .ok()?;
+        Ok(Self(key))
+    }
+
+    fn open(path: &str, access: REG_SAM_FLAGS) -> Result<Self> {
+        let (path, mut key) = (HSTRING::from(path), HKEY::default());
+        unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &path, None, access, &mut key) }.ok()?;
+        Ok(Self(key))
+    }
+
+    /// `name` rỗng: giá trị mặc định của khoá.
+    fn set(&self, name: &str, value: &str) -> Result<()> {
+        let data: Vec<u8> = (value.encode_utf16().chain([0]))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        unsafe { RegSetValueExW(self.0, &HSTRING::from(name), None, REG_SZ, Some(&data)) }.ok()
     }
 }
 
-fn set_string(subkey: &str, name: Option<&str>, value: &str) -> Result<()> {
-    let data: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = u32::try_from(data.len() * 2).map_err(|_| Error::from_thread())?;
-    let name = name.map(HSTRING::from).unwrap_or_default();
-    check(unsafe {
-        RegSetKeyValueW(
-            HKEY_CLASSES_ROOT,
-            &HSTRING::from(subkey),
-            &name,
-            REG_SZ.0,
-            Some(data.as_ptr().cast()),
-            bytes,
-        )
-    })
+impl Drop for Key {
+    fn drop(&mut self) {
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
 }
 
-/// Khởi tạo COM cho lời gọi đăng ký, và chỉ huỷ nếu chính mình đã khởi tạo.
-struct ComGuard(bool);
+/// Khởi tạo COM cho luồng này, và chỉ huỷ nếu chính mình đã khởi tạo.
+pub struct ComGuard(bool);
 
 impl ComGuard {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr == RPC_E_CHANGED_MODE {
             return Ok(Self(false));
@@ -101,13 +115,23 @@ impl Drop for ComGuard {
     }
 }
 
-pub(crate) fn register() -> Result<()> {
-    let path = dll_path()?;
-    let key = clsid_key();
-    set_string(&key, None, DISPLAY_NAME)?;
-    let inproc = format!("{key}\\InprocServer32");
-    set_string(&inproc, None, &path)?;
-    set_string(&inproc, Some("ThreadingModel"), "Apartment")?;
+/// `regsvr32` gọi: DLL này, phần registry của chính tiến trình đang chạy.
+pub(crate) fn register_self() -> Result<()> {
+    register(&dll_path()?, REG_SAM_FLAGS(0))
+}
+
+/// Ứng dụng sẽ nạp `dll`. `view`: phần registry của ứng dụng 64 bit (`KEY_WOW64_64KEY`) hay 32 bit
+/// (`KEY_WOW64_32KEY`); 0 là phần của tiến trình đang chạy. Phần TSF dùng chung cho cả hai.
+pub fn register(dll: &Path, view: REG_SAM_FLAGS) -> Result<()> {
+    // Phần mềm diệt virus có thể đã giữ mất file: đăng ký một file không có thì ứng dụng nào cũng gõ không ra dấu.
+    if !dll.is_file() {
+        return Err(ERROR_FILE_NOT_FOUND.to_hresult().into());
+    }
+    let path = format!(r"{CLASSES}\{}", own_name());
+    Key::create(&path, view)?.set("", DISPLAY_NAME)?;
+    let inproc = Key::create(&format!(r"{path}\InprocServer32"), view)?;
+    inproc.set("", &dll.to_string_lossy())?;
+    inproc.set("ThreadingModel", "Apartment")?;
 
     // Nâng cấp chỉ thay file DLL. Đăng ký lại một bộ gõ đang dùng có thể làm Windows bỏ nó khỏi
     // phiên làm việc: ứng dụng mở sau đó báo "VIE" mà gõ không ra dấu.
@@ -162,17 +186,16 @@ fn already_registered() -> bool {
 }
 
 fn tsf_key_exists() -> bool {
-    let key = HSTRING::from(format!(r"SOFTWARE\Microsoft\CTF\TIP\{{{CLSID_PHIMMOC:?}}}"));
-    let mut handle = HKEY::default();
-    let found = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &key, None, KEY_READ, &mut handle) };
-    if found.is_ok() {
-        let _ = unsafe { RegCloseKey(handle) };
-    }
-    found.is_ok()
+    Key::open(
+        &format!(r"SOFTWARE\Microsoft\CTF\TIP\{}", own_name()),
+        KEY_READ,
+    )
+    .is_ok()
 }
 
-/// Gỡ hết những gì [`register`] đã ghi. Cố gỡ từng phần, báo lỗi đầu tiên gặp phải.
-pub(crate) fn unregister() -> Result<()> {
+/// Gỡ hết những gì [`register`] đã ghi với cùng `view`, không cần DLL còn đó. Cố gỡ từng phần, báo lỗi đầu tiên gặp
+/// phải; không có gì để gỡ thì coi như xong.
+pub fn unregister(view: REG_SAM_FLAGS) -> Result<()> {
     let mut first_error: Option<Error> = None;
     let mut note = |r: Result<()>| {
         if let Err(e) = r {
@@ -232,9 +255,14 @@ pub(crate) fn unregister() -> Result<()> {
             first_error.get_or_insert(e);
         }
     };
-    note(check(unsafe {
-        RegDeleteTreeW(HKEY_CLASSES_ROOT, &HSTRING::from(clsid_key()))
-    }));
+    let path = format!(r"{CLASSES}\{}", own_name());
+    let removed = Key::open(&path, KEY_ALL_ACCESS | view).and_then(|key| unsafe {
+        RegDeleteTreeW(key.0, None).ok()?;
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(&path), view.0, None).ok()
+    });
+    if !matches!(&removed, Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult()) {
+        note(removed);
+    }
 
     match first_error {
         Some(e) => Err(e),
