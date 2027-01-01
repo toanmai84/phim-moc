@@ -243,6 +243,16 @@ pub(crate) fn is_made_up(keys: &[char], composed: &Result<Word, String>) -> bool
     is_oddly_ordered(keys) && composed.as_ref().is_ok_and(|word| !is_known(word))
 }
 
+/// "Các CEOs", "mấy KOCs", "ổ HDDs": chữ viết tắt thêm "s" số nhiều. Giữ Shift mà nhả hơi sớm thì "CAs" vẫn là
+/// CÁ, nên chỉ nhận khi ra chữ không ai viết ("CÉO", "KÓC", "HĐs").
+pub(crate) fn is_plural_code(keys: &[char], composed: &Result<Word, String>) -> bool {
+    matches!(keys, [code @ .., 's'] if code.len() > 1 && code.iter().all(char::is_ascii_uppercase))
+        && match composed {
+            Ok(word) => !real::is_attested(word),
+            Err(shown) => !shown.is_ascii(),
+        }
+}
+
 /// Âm tiết có thật, hoặc âm tiết có thật kéo dài mà vẫn đúng vần: "ừu" (ừ), "đủu" (đủ).
 fn is_known(word: &Word) -> bool {
     let shorter = || match word.letters.as_slice() {

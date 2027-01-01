@@ -10,11 +10,11 @@ use crate::syllable::{self, Letter, Mark, Word};
 use crate::{InputMethod, Options, english};
 
 /// Tên và từ nước ngoài hay gặp mà thêm một dấu mũ, hay đổi chỗ hai phím, thì thành chữ Việt (hiển, triết,
-/// rếu, cúp…).
+/// rếu, cúp, quản…).
 const FOREIGN: &[&str] = &[
-    "cohost", "cpus", "deux", "dieux", "donar", "donas", "donax", "gains", "gaits", "geist",
-    "hiern", "honer", "lesch", "leur", "lyas", "reus", "sechs", "tmux", "totes", "triens",
-    "triest", "tyus", "viest", "xmas", "yeux",
+    "cmax", "cohost", "cpus", "deux", "dieux", "donar", "donas", "donax", "gains", "gaits",
+    "geist", "hiern", "honer", "lesch", "leur", "lyas", "quran", "reus", "sechs", "tahir", "techs",
+    "tmux", "totes", "triens", "triest", "tyus", "viest", "xmas", "yeux",
 ];
 
 /// Phụ âm đầu của tiếng Anh: "snags" không phải "sangs", "Stoj" không phải "sotj".
@@ -270,7 +270,7 @@ fn only_tone(keys: &[char]) -> Option<usize> {
 }
 
 /// "vietj" → việt, "nhieuf" → nhiều, "thues" → thuế. Vần "iêt" không có dạng thiếu dấu mũ, nên có dấu thanh
-/// là đủ biết. "muons" có thể là muốn hay mướn: không đoán.
+/// là đủ biết. "Luongs" có thể là luống hay lướng: không đoán, trừ các chữ trong [`LIKELY`].
 fn with_missing_mark(keys: &[char], word: &Word, options: &Options) -> Option<Vec<char>> {
     only_tone(keys)?;
     // "Siren", "Curzon", "Bufo".
@@ -511,6 +511,8 @@ mod tests {
         for word in [
             "swung",
             "use",
+            "Quran",
+            "Cmax",
             "diets",
             "Siren",
             "Curzon",

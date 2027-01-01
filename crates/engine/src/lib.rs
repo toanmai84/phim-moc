@@ -352,14 +352,16 @@ impl Engine {
         if self.formula.claims(&self.keys, next) {
             return self.has_marks().then(|| self.current_keys());
         }
+        let composed = compose::compose(&self.keys, &self.options);
         let english = self.knows_english()
             && (self
                 .sentence
                 .wants_raw(&self.keys, &self.shown, next, self.is_final)
                 || self.sentence.is_initial(&self.keys, next)
-                || self.is_taught())
+                || self.is_taught()
+                || compose::is_plural_code(&self.keys, &composed)
+                    && !self.sentence.is_typed_again(&self.keys))
             || self.is_vni_code();
-        let composed = compose::compose(&self.keys, &self.options);
         // Dính liền chữ số, "_", "@" thì là tên: "lieux2", "tiens_1".
         let ends = next.is_some_and(|c| !c.is_ascii_digit() && !matches!(c, '_' | '@'));
         // Xoá từ đã được sửa rồi gõ lại y như vậy: người dùng muốn đúng các phím đó.
@@ -1131,6 +1133,10 @@ mod tests {
                 ("Arraapj Xeeuts Libawng ", "Ảrập Xêút Libăng "),
                 // Dài hơn một chữ thì không còn là từ mượn.
                 ("aloof aloofness ", "aloof aloofness "),
+                // Chữ viết tắt thêm "s" số nhiều; giữ Shift mà nhả sớm thì vẫn là chữ Việt.
+                ("casc CEOs, masy VIPs ", "các CEOs, máy VIPs "),
+                ("KOCs SOPs ICs OEMs HDDs ", "KOCs SOPs ICs OEMs HDDs "),
+                ("CAs HAf NOOIj COOs ", "CÁ HÀ NỘI CỐ "),
                 // Tên nước ngoài có chữ đôi.
                 ("Luffy Torres Messi Cassini ", "Luffy Torres Messi Cassini "),
                 ("Mississippi Hoffman Essex ", "Mississippi Hoffman Essex "),
