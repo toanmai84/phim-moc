@@ -29,9 +29,6 @@ const START: &str = "^";
 /// Dấu câu, hết dòng.
 const STOP: &str = ".";
 
-/// Một tên riêng.
-const NAME: &str = "*";
-
 /// Chữ sai duy nhất được sửa khi viết hoa giữa câu. Còn lại là tên người, tên đất: Nguyễn Thị Khã, ông Trãi.
 const SURNAME: &str = "nguyển";
 
@@ -55,6 +52,17 @@ const ONE_WORD: &[&str] = &[
     "kĩ năng",
     "nhu cầu",
     "yêu cầu",
+    "bị bắt",
+    "nắm bắt",
+    "truy bắt",
+    "vây bắt",
+    "đuổi bắt",
+    "ngày có",
+    "tháng có",
+    "năm có",
+    "tuổi có",
+    "chục có",
+    "trăm có",
 ];
 
 /// Hai từ sau đi với nhau thì từ đầu lại đúng: sửa thành (cột một), chữ đã gõ, từ kế, rồi các từ sau nữa.
@@ -126,12 +134,29 @@ fn has(list: &str, word: &str) -> bool {
     !word.is_empty() && list.split(' ').any(|w| w == word)
 }
 
-/// Chữ đúng của `word` khi đứng giữa `before` và `after` (chữ thường, dấu đặt kiểu mới; rỗng là không rõ).
-/// `after` là `None`: chưa biết từ sau là gì.
-fn right(before: &str, word: &str, after: Option<&str>) -> Option<&'static str> {
+/// Một từ đứng cạnh: chữ thường, dấu đặt kiểu mới; rỗng là không rõ.
+#[derive(Debug, Clone, Copy, Default)]
+struct Beside<'a> {
+    word: &'a str,
+    /// Chữ của một tên riêng. Nó không cho biết từ thường đứng cạnh viết sai ("Hưng Yên | tỉnh", "thứ sử |
+    /// Lý Thần"), chỉ cho biết từ đó viết đúng ("tỉnh | Sơn La").
+    is_name: bool,
+}
+
+impl<'a> From<&'a str> for Beside<'a> {
+    fn from(word: &'a str) -> Self {
+        Self {
+            word,
+            is_name: false,
+        }
+    }
+}
+
+/// Chữ đúng của `word` khi đứng giữa `before` và `after`. `after` là `None`: chưa biết từ sau là gì.
+fn right(before: Beside, word: &str, after: Option<Beside>) -> Option<&'static str> {
     let found = entry(word)?;
     let after_known = after.unwrap_or_default();
-    if has(found.not_after, before) || has(found.not_before, after_known) {
+    if has(found.not_after, before.word) || has(found.not_before, after_known.word) {
         return None;
     }
     let pairs = || {
@@ -141,16 +166,20 @@ fn right(before: &str, word: &str, after: Option<&str>) -> Option<&'static str> 
             Some((right, left, next))
         })
     };
-    if let Some((right, ..)) = pairs().find(|(_, left, _)| has(left, before)) {
+    if let Some((right, ..)) =
+        pairs().find(|(_, left, _)| !before.is_name && has(left, before.word))
+    {
         return Some(right);
     }
-    if before.is_empty() && !found.not_after.is_empty() {
+    if before.word.is_empty() && !found.not_after.is_empty() {
         return None;
     }
-    if let Some((right, ..)) = pairs().find(|(.., next)| has(next, after_known)) {
+    if let Some((right, ..)) =
+        pairs().find(|(.., next)| !after_known.is_name && has(next, after_known.word))
+    {
         return Some(right);
     }
-    let waits = after.is_none_or(str::is_empty) && !found.not_before.is_empty();
+    let waits = after.is_none_or(|after| after.word.is_empty()) && !found.not_before.is_empty();
     (!found.alone.is_empty() && !waits).then_some(found.alone)
 }
 
@@ -291,6 +320,28 @@ fn side(text: &str, known: bool) -> String {
     }
 }
 
+fn is_upper(text: &str) -> bool {
+    text.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// `text` dừng sau một tên riêng: "thành phố Hưng Yên ", "công nghệ SAN ". Một chữ viết hoa đứng lẻ thì chưa
+/// chắc: "Ngân hàn", "Bệnh viện Chia sẽ".
+fn ends_with_capital(text: &str) -> bool {
+    last_word(text).is_some_and(|(before, word)| {
+        Case::of(word) == Some(Case::Upper)
+            || is_upper(word) && last_word(before).is_some_and(|(_, word)| is_upper(word))
+    })
+}
+
+/// Mấy từ liền trước đều không dấu: người dùng đang gõ không dấu, hay gõ tiếng nước ngoài.
+fn is_bare(text: &str) -> bool {
+    const WORDS: usize = 4;
+    let words = text
+        .rsplit(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty());
+    words.take(WORDS).filter(|word| word.is_ascii()).count() == WORDS
+}
+
 /// `text` dừng giữa một họ tên: "nguyễn thị ", "TRẦN VĂN ".
 fn ends_with_name(text: &str) -> bool {
     let Some((before, middle)) = last_word(text) else {
@@ -421,9 +472,9 @@ impl Nearby {
     pub(crate) fn fix(&self, text: &str, next: char, options: &Options) -> Option<String> {
         let after = match next {
             c if is_space(c) => None,
-            '.' | ',' | '!' | '?' | ';' | ':' => Some(STOP),
-            c if c.is_control() => Some(STOP),
-            ')' | ']' | '"' | '”' | '’' | '…' => Some(""),
+            '.' | ',' | '!' | '?' | ';' | ':' => Some(STOP.into()),
+            c if c.is_control() => Some(STOP.into()),
+            ')' | ']' | '"' | '”' | '’' | '…' => Some("".into()),
             // "cũa-", "cũa/", "cũa@": có thể là một phần của tên, địa chỉ.
             _ => return None,
         };
@@ -434,7 +485,7 @@ impl Nearby {
         &self,
         before: &str,
         text: &str,
-        after: Option<&str>,
+        after: Option<Beside>,
         options: &Options,
     ) -> Option<String> {
         let word = plain(text);
@@ -444,6 +495,14 @@ impl Nearby {
             return None;
         }
         if !before.chars().next_back().is_none_or(starts_word) {
+            return None;
+        }
+        // "Tac gia lang man" đang gõ không dấu, "giá XAU" là chữ viết tắt: không dấu ở đó không phải là thiếu.
+        let is_code = || {
+            Case::of(text) == Some(Case::Upper)
+                && last_word(before).is_some_and(|(_, w)| Case::of(w) != Some(Case::Upper))
+        };
+        if text.is_ascii() && (is_bare(before) || is_code()) {
             return None;
         }
         let case = Case::of(text)?;
@@ -457,7 +516,11 @@ impl Nearby {
         } else if ends_with_name(before) {
             None
         } else {
-            right(&side, word, after)
+            let side = Beside {
+                word: &side,
+                is_name: case == Case::Lower && ends_with_capital(before),
+            };
+            right(side, word, after)
         };
         let fixed = found.map(str::to_owned).or(spelled)?;
         let wanted = case.apply(&fixed);
@@ -471,15 +534,13 @@ impl Nearby {
             return None;
         }
         let (before, earlier) = last_word(&self.text)?;
-        // "thứ sử Lý Thần": tên riêng thì không nói lên gì về từ thường đứng trước nó.
-        let is_upper = |text: &str| text.chars().next().is_some_and(char::is_uppercase);
-        let after = plain(word);
-        let after = if is_upper(word) && !is_upper(earlier) {
-            NAME
-        } else {
-            &after
+        let plain_word = plain(word);
+        let after = Beside {
+            word: &plain_word,
+            is_name: is_upper(word) && !is_upper(earlier),
         };
-        if let Some((shown, typed)) = self.take_back(before, earlier, after) {
+        let back = (!after.is_name).then(|| self.take_back(before, earlier, after.word));
+        if let Some((shown, typed)) = back.flatten() {
             let front = last_word(before).map_or("", |(front, _)| front);
             self.text = format!("{front}{typed} ");
             self.before_fix = None;
@@ -488,7 +549,7 @@ impl Nearby {
         // "Lẫn trốn": lúc sửa "lẩn" chỉ mới thấy từ trước, giờ từ sau cho biết chữ gốc đúng.
         let restored = self.before_fix.take().filter(|typed| {
             entry(&plain(typed)).is_some_and(|e| {
-                has(e.not_before, after)
+                has(e.not_before, after.word)
                     && last_word(before).is_none_or(|(_, w)| !SURE.contains(&plain(w).as_str()))
             })
         });
@@ -609,6 +670,19 @@ mod tests {
         }
     }
 
+    /// Bài Wikipedia ngắn lặp đi lặp lại "được Ruiz mô tả", "Diels miêu tả": tên riêng cũng thành cặp hay gặp.
+    #[test]
+    fn every_right_word_is_a_vietnamese_syllable() {
+        for line in TABLE.lines() {
+            let entry = entry(line.split('|').next().unwrap_or_default()).unwrap_or_default();
+            let pairs = entry.pairs.split('|').filter_map(|p| p.split_once('<'));
+            let rights = pairs.map(|(right, _)| right).chain([entry.alone]);
+            for right in rights.filter(|right| !right.is_empty()) {
+                assert!(real::is_attested(&read(right)), "{line}");
+            }
+        }
+    }
+
     /// Sửa rồi thì thôi: chữ đã sửa đứng đúng chỗ đó không được đổi tiếp.
     #[test]
     fn a_corrected_word_stays_corrected() {
@@ -620,11 +694,11 @@ mod tests {
                 };
                 let (left, next) = sides.split_once('>').unwrap_or_default();
                 for before in left.split(' ').filter(|w| !w.is_empty()) {
-                    let again = right(before, fixed, None);
+                    let again = right(before.into(), fixed, None);
                     assert!(again.is_none(), "{before} {word} → {fixed} → {again:?}");
                 }
                 for after in next.split(' ').filter(|w| !w.is_empty()) {
-                    let again = right("", fixed, Some(after));
+                    let again = right("".into(), fixed, Some(after.into()));
                     assert!(again.is_none(), "{word} {after} → {fixed} → {again:?}");
                 }
             }
