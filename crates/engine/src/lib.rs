@@ -1126,6 +1126,11 @@ mod tests {
                 // Từ mượn viết liền, dấu thanh gõ ở đâu cũng được.
                 ("Kitoo Gieesu kiloomets ", "Kitô Giêsu kilômét "),
                 ("kiloomest beetoong NSUWT ", "kilômét bêtông NSƯT "),
+                ("aloo baloo patee caroo gatoo ", "alô balô patê carô gatô "),
+                ("ximawng kioots ioots viruts ", "ximăng kiốt iốt virút "),
+                ("Arraapj Xeeuts Libawng ", "Ảrập Xêút Libăng "),
+                // Dài hơn một chữ thì không còn là từ mượn.
+                ("aloof aloofness ", "aloof aloofness "),
                 // Tên nước ngoài có chữ đôi.
                 ("Luffy Torres Messi Cassini ", "Luffy Torres Messi Cassini "),
                 ("Mississippi Hoffman Essex ", "Mississippi Hoffman Essex "),
@@ -1143,6 +1148,7 @@ mod tests {
                 ("SD9T hd9ld9", "SĐT hđlđ"),
                 ("o6to6 vaoooo2", "ôtô vàoooo"),
                 ("Kito6 kilo6me1t ", "Kitô kilômét "),
+                ("alo6 balo6 xima8ng kio61t ", "alô balô ximăng kiốt "),
                 ("vuot76 tuong76 nuoc761 ", "vuôt tuông nuốc "),
                 ("d9a6u2u mo7i1i u72uu na2yy ", "đầuu mớii ừuu nàyy "),
                 ("mi2ngg do39o ", "mìngg đỏo "),
