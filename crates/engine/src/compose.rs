@@ -299,6 +299,14 @@ pub(crate) fn compose(keys: &[char], options: &Options) -> Result<Word, String> 
 }
 
 fn compose_keys(keys: &[char], options: &Options) -> Result<Word, String> {
+    compose_word(keys, options).map_err(|shown| {
+        let raw = options.spell_check && shown.chars().eq(keys.iter().copied());
+        let code = raw.then(|| capital_code(keys, options)).flatten();
+        code.unwrap_or(shown)
+    })
+}
+
+fn compose_word(keys: &[char], options: &Options) -> Result<Word, String> {
     if options.spell_check {
         if let Some(special) = special_word(keys, options) {
             return special;
@@ -379,40 +387,103 @@ fn tone_comes_later(word: &Word, rest: &[char], options: &Options) -> Option<Wor
 
 /// Chuỗi không phải một âm tiết mà người Việt vẫn gõ.
 fn special_word(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
-    abbreviation(keys, options)
+    joined_word(keys, options)
+        .map(Err)
+        .or_else(|| abbreviation(keys, options))
         .or_else(|| price(keys, options).map(Err))
-        .or_else(|| joined_word(keys, options).map(Err))
 }
 
-/// Chữ viết tắt có "đ" ở giữa hay cuối: "SDDT" → SĐT, "HDDLDD" → HĐLĐ, "QDD" → QĐ. Gõ thêm phím nữa
-/// thì huỷ: "HDDD" → HDD. Chữ mở đầu bằng "đ" thì [`syllable::is_valid`] đã nhận.
+/// Chữ viết tắt toàn phụ âm có "đ": "SDDT" → SĐT, "HDDLDD" → HĐLĐ, "DDKKD" → ĐKKD, "GDDDT" → GDĐT. Gõ thêm phím
+/// nữa thì huỷ: "HDDD" → HDD. Chữ chỉ có "đ" đứng đầu thì [`syllable::is_valid`] đã nhận.
 fn abbreviation(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
-    let consonant = |k: &char| k.is_ascii_alphabetic() && !is_vowel_key(*k);
-    if !keys.first().is_some_and(consonant) {
+    if !keys.first().is_some_and(is_consonant_key) {
         return uoc_abbreviation(keys, options);
     }
-    let is_stroke = |k: char| matches!(action_for(k, options), Action::Stroke);
+    if !keys
+        .iter()
+        .all(|k| is_consonant_key(k) || is_stroke_key(*k, options))
+    {
+        return None;
+    }
+    let word = match with_strokes(keys, options)? {
+        Ok(word) => word,
+        Err(undone) => return Some(Err(undone)),
+    };
+    let is_d = |l: &Letter| l.base == 'd';
+    let found = word.letters.iter().skip(1).any(is_d);
+    let marked = word.letters.iter().any(|l| l.mark == Mark::Stroke);
+    (found && marked).then_some(Ok(word))
+}
+
+/// Chữ viết tắt có "đ" và có cả nguyên âm, viết hoa hết: "NHDDA" → NHĐA, "HDDBA" → HĐBA, "DDATP" → ĐATP. Chỉ xét khi
+/// các phím không ra chữ Việt nào. Trong từ tiếng Anh thì "DD" thường đứng sau nguyên âm.
+fn capital_code(keys: &[char], options: &Options) -> Option<String> {
+    let capital = |k: char| {
+        k.is_ascii_uppercase() && k != 'W' || k.is_ascii_digit() && is_stroke_key(k, options)
+    };
+    let vowels = |two: &[char]| is_vowel_key(two[0]) && is_vowel_key(two[1]);
+    if !keys.iter().all(|&k| capital(k)) || keys.windows(2).any(vowels) {
+        return None;
+    }
+    let word = with_strokes(keys, options)?.ok()?;
+    let marks = |l: &Letter| l.mark == Mark::Stroke;
+    // ADD, MIDDLE; rồi DDRAM, FDDI, KDDI.
+    let english = word.letters.windows(2).any(|two| {
+        marks(&two[1]) && is_vowel_key(two[0].base)
+            || marks(&two[0]) && matches!(two[1].base, 'r' | 'i')
+    });
+    let found = !english && word.letters.iter().any(marks);
+    found.then(|| syllable::render(&word, options.tone_style))
+}
+
+/// Đọc từng chữ, "dd" (VNI: "d9") là "đ". Ba chữ "d" liền nhau là "dđ" nếu đó là chữ viết tắt dài ("GDDDT",
+/// "QSDDD"), không thì là huỷ: `Err`. `None`: gõ thừa theo kiểu khác.
+fn with_strokes(keys: &[char], options: &Options) -> Option<Result<Word, String>> {
+    let is_stroke = |k: &&char| is_stroke_key(**k, options);
     let mut word = Word::default();
-    let mut found = false;
     let mut i = 0;
     while let Some(&key) = keys.get(i) {
-        if !consonant(&key) {
+        if !key.is_ascii_alphabetic() {
             return None;
         }
         let mut letter = Letter::from_key(key);
-        if letter.base == 'd' && keys.get(i + 1).is_some_and(|&k| is_stroke(k)) {
-            if keys.get(i + 2).is_some_and(|&k| is_stroke(k)) {
-                let shown = keys[..=i].iter().chain(&keys[i + 2..]).collect();
-                return (i > 0 && !found).then_some(Err(shown));
+        if letter.base == 'd' {
+            let strokes = keys[i + 1..].iter().take_while(is_stroke).count();
+            // "HDDDs" là HDDs.
+            let goes_on = |next: &char| next.is_ascii_uppercase() == key.is_ascii_uppercase();
+            let long = word.letters.len() > 1 || keys.get(i + strokes + 1).is_some_and(goes_on);
+            let telex = options.input_method != InputMethod::Vni;
+            // GDDR6, LPDDR5: không chữ viết tắt tiếng Việt nào có "ĐR".
+            let memory = telex && i > 0 && keys.get(i + strokes + 1) == Some(&'R');
+            if memory && matches!(strokes, 1 | 2) {
+                let shown = keys[..=i].iter().chain(&keys[i + strokes..]).collect();
+                return Some(Err(shown));
             }
-            letter.mark = Mark::Stroke;
-            found |= i > 0;
-            i += 1;
+            // "GDDDDH", "DDDDKH": hai chữ "đ" liền nhau. Nhiều "d" hơn nữa, hay chỉ toàn "d", là giữ lì phím.
+            let twice = telex && strokes == 3 && (i > 0 || long);
+            if strokes == 2 && telex && i > 0 && long {
+                // Chữ "d" này đứng riêng, hai chữ sau mới là "đ".
+            } else if strokes > 1 && !twice {
+                let shown = keys[..=i].iter().chain(&keys[i + 2..]).collect();
+                let only = word.letters.iter().all(|l| l.mark == Mark::None);
+                return (i > 0 && only).then_some(Err(shown));
+            } else if strokes > 0 {
+                letter.mark = Mark::Stroke;
+                i += 1;
+            }
         }
         word.letters.push(letter);
         i += 1;
     }
-    found.then_some(Ok(word))
+    Some(Ok(word))
+}
+
+fn is_stroke_key(key: char, options: &Options) -> bool {
+    matches!(action_for(key, options), Action::Stroke)
+}
+
+fn is_consonant_key(key: &char) -> bool {
+    key.is_ascii_alphabetic() && !is_vowel_key(*key)
 }
 
 /// "UWCLN" → ƯCLN. Chỉ khi viết hoa cả và đủ dài: "UWP", "UWB" là chữ tiếng Anh.
@@ -547,6 +618,7 @@ const JOINED: &[(char, &[&str])] = &[
     (
         'c',
         &[
+            "cđdc",
             "ca-na-đa",
             "ca-nô",
             "ca-ri-bê",
@@ -703,6 +775,7 @@ const JOINED: &[(char, &[&str])] = &[
         's',
         &[
             "sa-kê",
+            "sdđ",
             "sac-ca-rô-zơ",
             "sâm-banh",
             "sê-ri",
@@ -718,6 +791,7 @@ const JOINED: &[(char, &[&str])] = &[
         'v',
         &[
             "vác-xin",
+            "vpđd",
             "vắc-xin",
             "vec-tơ",
             "véc-tơ",
@@ -1338,7 +1412,57 @@ mod tests {
                 ("SDDT", "SĐT"),
                 ("HDDLDD", "HĐLĐ"),
                 ("HDDD", "HDD"),
+                ("HDDDs", "HDDs"),
                 ("UWCLN", "ƯCLN"),
+                // Có thêm một chữ "D" thường.
+                ("DDKKD", "ĐKKD"),
+                ("DDTXD", "ĐTXD"),
+                ("ddkkd", "đkkd"),
+                ("GDDDT", "GDĐT"),
+                ("DDTDDD", "ĐTDĐ"),
+                ("GCNQSDDD", "GCNQSDĐ"),
+                ("GDDDDH", "GĐĐH"),
+                ("SDDD", "SDĐ"),
+                ("HDDDD", "HĐĐ"),
+                ("DDDDKH", "ĐĐKH"),
+                // Giữ lì phím "d" thì không ra một dãy "đ".
+                ("dddd", "ddd"),
+                ("ddddd", "dddd"),
+                ("dddddd", "ddddd"),
+                ("DDDDDDDD", "DDDDDDD"),
+                ("HDDDDDD", "HDDDDD"),
+                ("VPDDD", "VPĐD"),
+                ("DVD", "DVD"),
+                ("GDDR", "GDDR"),
+                ("GDDDR", "GDDR"),
+                ("LPDDR5", "LPDDR5"),
+                // Có nguyên âm thì chỉ nhận khi viết hoa hết.
+                ("DDATP", "ĐATP"),
+                ("HDDBA", "HĐBA"),
+                ("NHDDA", "NHĐA"),
+                ("NLDDO", "NLĐO"),
+                ("hddba", "hddba"),
+                ("HddBA", "HddBA"),
+                ("ADD", "ADD"),
+                ("MIDDLE", "MIDDLE"),
+                ("WEDDING", "WEDDING"),
+                ("DDRAM", "DDRAM"),
+                ("KDDI", "KDDI"),
+            ],
+        );
+    }
+
+    #[test]
+    fn vni_abbreviations_keep_their_stroke() {
+        check(
+            &with(InputMethod::Vni),
+            &[
+                ("GDD9T", "GDĐT"),
+                ("D9KKD", "ĐKKD"),
+                ("HD9BA", "HĐBA"),
+                ("D9ATP", "ĐATP"),
+                ("HD99", "HD9"),
+                ("KT9", "KT9"),
             ],
         );
     }

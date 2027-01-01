@@ -1739,6 +1739,21 @@ mod tests {
         }
     }
 
+    /// Giữ lì phím "d": sau "đ" là huỷ, rồi mỗi lần lặp thêm đúng một chữ, không nhấp nháy thành "đđ".
+    #[test]
+    fn a_held_d_only_grows() {
+        for key in ['d', 'D'] {
+            let mut engine = Engine::default();
+            let mut text = String::new();
+            engine.push_key(key).apply_to(&mut text);
+            engine.push_key(key).apply_to(&mut text);
+            for length in 2..200 {
+                engine.push_key(key).apply_to(&mut text);
+                assert_eq!(text, key.to_string().repeat(length));
+            }
+        }
+    }
+
     #[test]
     fn very_long_word_stops_tracking_without_growing() {
         let mut e = Engine::default();
