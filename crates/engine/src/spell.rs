@@ -597,6 +597,18 @@ mod tests {
         assert!(entry("không").is_none() && entry("").is_none() && entry("ỹỹỹỹ").is_none());
     }
 
+    /// Văn bản dùng để đếm có lẫn chữ Hán, chữ Hy Lạp và chữ hỏng bảng mã. Chúng không được lọt vào bảng.
+    #[test]
+    fn the_table_holds_only_vietnamese_letters() {
+        const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzàáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ";
+        for line in TABLE.lines() {
+            let strange = line
+                .chars()
+                .find(|&c| !LETTERS.contains(c) && !" |<>^.*".contains(c));
+            assert_eq!(strange, None, "{line}");
+        }
+    }
+
     /// Sửa rồi thì thôi: chữ đã sửa đứng đúng chỗ đó không được đổi tiếp.
     #[test]
     fn a_corrected_word_stays_corrected() {
