@@ -77,6 +77,13 @@ $cases = @(
     # Gõ xong từ sau mới biết từ đầu câu là tiếng Anh: quay lại sửa. "Thí sinh" thì không.
     @('This option is new. If you see it.', 'This option is new. If you see it.'),
     @('This sinh ddoox.', 'Thí sinh đỗ.'),
+    # Tên tỉnh không phải chữ viết sai; từ mượn viết liền; chữ viết tắt số nhiều, chữ viết tắt có đ.
+    @('thanhf phoos Hwng Yeen tirnh Hwng Yeen ', 'thành phố Hưng Yên tỉnh Hưng Yên '),
+    @('aloo baloo patee ', 'alô balô patê '),
+    @('cacs CEOs, VIPs ', 'các CEOs, VIPs '),
+    @('DDKKD GDDDT HDDBA HDDD ', 'ĐKKD GDĐT HĐBA HDD '),
+    # Chữ viết sai thật thì vẫn sửa.
+    @('nhaf yeen tirnh ', 'nhà yên tĩnh '),
     @('thank you for your email, been em last nuwax goij', 'thank you for your email, bên em lát nữa gọi'),
     # Phím di chuyển giữa lúc gõ dở: chốt từ rồi mới di chuyển (Ⓐ = Ctrl+A, ⏎ = Enter).
     @('Vieej←s', 'Visệ'),
@@ -164,7 +171,7 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     # Chromium tự chèn ký tự bơm lúc đang gõ dở, không đưa tới bộ gõ (đã ghi vết): bỏ ca đó.
     $mine = @($cases | Where-Object { $name -notin 'Edge', 'Chrome' -or $_[0] -notmatch '\SⓊ' })
     # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại hay sửa lại từ đã chốt được.
-    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option' }) }
+    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option|^nhaf yeen' }) }
     foreach ($want in $Gaps) {
     foreach ($c in $mine) {
         # Notepad mới tự rớt chữ gõ thẳng khi phím cách nhau 5 ms, cả với bàn phím tiếng Anh (đo 11/40 lượt).

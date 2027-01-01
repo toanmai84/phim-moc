@@ -4080,6 +4080,18 @@ fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u
             "cungr coos, ddang nghir owr nhaf",
             "củng cố, đang nghỉ ở nhà",
         ),
+        (
+            "tên tỉnh không phải chữ sai",
+            "thanhf phoos Hwng Yeen tirnh Hwng Yeen, nhaf yeen tirnh",
+            "thành phố Hưng Yên tỉnh Hưng Yên, nhà yên tĩnh",
+        ),
+        ("từ mượn viết liền", "aloo baloo patee", "alô balô patê"),
+        ("chữ viết tắt số nhiều", "cacs CEOs, VIPs", "các CEOs, VIPs"),
+        (
+            "chữ viết tắt có đ",
+            "DDKKD GDDDT HDDBA HDDD",
+            "ĐKKD GDĐT HĐBA HDD",
+        ),
     ] {
         host.reset();
         for k in keys_of(&format!("{text} ")) {

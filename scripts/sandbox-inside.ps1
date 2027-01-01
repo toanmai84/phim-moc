@@ -385,7 +385,7 @@ try {
             & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦' 10 keep | Out-Null; AltShift
         }
         Check "$a`: ô nhập đang dùng Phím Mộc" ((Lang $h) -eq '0409042a'); Shot "khay-$a"
-        foreach ($gap in $(if ($a -eq 'x86') { 40, 8 } else { 8 })) { foreach ($c in @('Vieejt Nam ', 'Việt Nam '), @('chaof ⇄hello⇄ banj ', 'chào hello bạn '), @('dduwowngf, ', 'đường, '), @('mootj⏎hai ', "một`r`nhai "), @('quas←ddi ', 'quđi á'), @('chaofⒶbajn ', 'bạn '), @('xin chaof⇦bajn ', 'xin bạn '), @('nawm 2026 ', 'năm 2026 '), @('VN vn, vn⏎a.vn ', "VIỆT NAM Việt Nam, Việt Nam`r`na.vn "), @('Ddi ddaau? ', 'Đi đâu? ')) {
+        foreach ($gap in $(if ($a -eq 'x86') { 40, 8 } else { 8 })) { foreach ($c in @('Vieejt Nam ', 'Việt Nam '), @('chaof ⇄hello⇄ banj ', 'chào hello bạn '), @('dduwowngf, ', 'đường, '), @('mootj⏎hai ', "một`r`nhai "), @('quas←ddi ', 'quđi á'), @('chaofⒶbajn ', 'bạn '), @('xin chaof⇦bajn ', 'xin bạn '), @('nawm 2026 ', 'năm 2026 '), @('VN vn, vn⏎a.vn ', "VIỆT NAM Việt Nam, Việt Nam`r`na.vn "), @('Ddi ddaau? ', 'Đi đâu? '), @('Hwng Yeen tirnh Hwng Yeen ', 'Hưng Yên tỉnh Hưng Yên '), @('aloo baloo ', 'alô balô '), @('cacs CEOs, VIPs ', 'các CEOs, VIPs '), @('DDKKD GDDDT ', 'ĐKKD GDĐT ')) {
             & "$in\e2e-x64.exe" type-window "hwnd:$h" ('⌦' + $c[0]) $gap keep | Out-Null
             $got = Read-Box "$env:TEMP\edit.txt" $c[1]
             Check "$a $gap ms: $($c[0])" ($got -ceq $c[1]) "-> '$got' $(Front $h)"

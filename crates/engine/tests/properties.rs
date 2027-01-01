@@ -99,8 +99,8 @@ fn simulate(options: &Options, ops: &[Op]) -> Result<String, TestCaseError> {
                     let length = text.chars().count();
                     prop_assert!(edit.delete <= length, "xoá quá cả văn bản");
                     let mut removed = text.chars().skip(length - edit.delete);
-                    // "[", "]" cũng là phím của từ khi chúng gõ ra "ơ", "ư".
-                    let bracket = |c| options.bracket_vowels && matches!(c, '[' | ']');
+                    // "[", "]", "{", "}" cũng là phím của từ khi chúng gõ ra "ơ", "ư", "Ơ", "Ư".
+                    let bracket = |c| options.bracket_vowels && matches!(c, '[' | ']' | '{' | '}');
                     let in_words = |c: char| {
                         c.is_alphabetic() || bracket(c) || matches!(c, ' ' | '\u{a0}' | '\'' | '’')
                     };
