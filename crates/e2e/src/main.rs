@@ -4171,6 +4171,10 @@ fn run_groups(host: &mut Host, report: &mut Report) {
         // Xoá dấu cách gõ lỡ sau chữ số: "w" vẫn là đơn vị watt.
         ("den 65w 60 ⌫w ", "den 65w 60w "),
         ("nam Vieet ⌫⌫⌫⌫⌫⌫s", "nams"),
+        // Gõ trùng một từ rồi xoá từ sau: chữ gõ tiếp không phải đợi.
+        ("ddi ddi ⌫⌫⌫em", "đi em"),
+        ("xin chaof, chaof, ⌫⌫⌫⌫⌫⌫banj", "xin chào, bạn"),
+        ("Hai Hai ⌫⌫⌫⌫baf", "Hai bà"),
     ];
     for (text, expected) in resumed.repeat(repeat) {
         for trust in [false, true] {

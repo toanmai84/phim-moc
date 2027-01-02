@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use phimmoc_engine::glues_word;
+use phimmoc_engine::{MAX_WORD_KEYS, glues_word};
 use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_READ,
     TF_ES_SYNC,
@@ -21,10 +21,14 @@ use crate::thread::ThreadBound;
 
 /// Ứng dụng này không xoá lùi theo cách đã đếm: đợi hụt chừng ấy lần thì thôi hẳn.
 const MAX_MISSES: u32 = 3;
+/// Số ký tự đứng trước con trỏ được xem lại khi mở lại từ.
+pub(crate) const SEEN: usize = MAX_WORD_KEYS + 1;
 
 /// Từ vừa chốt, và số ký tự người dùng đã gõ thêm hay xoá bớt sau nó.
 #[derive(Default)]
 pub(crate) struct Behind {
+    /// Chữ đứng trước từ ấy, đủ dài bằng phần [`notice`](Self::notice) được xem.
+    ahead: Vec<char>,
     word: Vec<char>,
     after: isize,
     /// Lúc bấm phím đã đếm. Windows hỏi mỗi phím có khi hai lần: cùng một lúc mà chưa thả ra là cùng một phím.
@@ -35,6 +39,13 @@ pub(crate) struct Behind {
 }
 
 impl Behind {
+    /// Từ sắp gõ, hay vừa mở lại, đứng sau `text`.
+    pub(crate) fn stands_after(&mut self, text: &str) {
+        let skipped = text.chars().count().saturating_sub(SEEN);
+        self.ahead.clear();
+        self.ahead.extend(text.chars().skip(skipped));
+    }
+
     /// Vừa chốt `word` cùng một dấu cách hay dấu câu; `None`: không có từ nào để mở lại.
     pub(crate) fn start(&mut self, word: Option<&str>) {
         self.word.clear();
@@ -60,7 +71,9 @@ impl Behind {
     /// `text`, chữ đứng trước con trỏ, không phải những gì phải còn lại. `was`: từ vừa chốt có lúc hiện ra như
     /// thế này trong khi gõ không.
     pub(crate) fn notice(&mut self, text: &[char], was: impl Fn(&str) -> bool) -> bool {
-        self.late = self.misses < MAX_MISSES && is_old(text, &self.word, self.after, was);
+        self.late = self.misses < MAX_MISSES
+            && !is_expected(text, &self.ahead, &self.word, self.after)
+            && is_old(text, &self.word, self.after, was);
         self.late
     }
 
@@ -113,6 +126,20 @@ impl ITfEditSession_Impl for LookAtSelection_Impl {
     }
 }
 
+/// Văn bản đã đúng như phải còn lại. "đi đi", xoá cả từ sau: còn "đi ", giống hệt lúc ứng dụng chưa xoá gì sau một từ
+/// "đi" duy nhất, nên phải xem cả chữ đứng trước.
+fn is_expected(text: &[char], ahead: &[char], word: &[char], after: isize) -> bool {
+    let left = word.len() as isize + after;
+    if ahead.is_empty() || after > 0 || left < 0 {
+        return false;
+    }
+    // Trang web đổi qua đổi lại giữa dấu cách thường và dấu cách không ngắt.
+    let plain = |c: &char| if c.is_whitespace() { ' ' } else { *c };
+    let all: Vec<char> = (ahead.iter().chain(&word[..left as usize]).map(plain)).collect();
+    let text: Vec<char> = text.iter().map(plain).collect();
+    all.ends_with(&text) && (all.len() == text.len() || text.len() >= SEEN)
+}
+
 fn is_old(text: &[char], word: &[char], after: isize, was: impl Fn(&str) -> bool) -> bool {
     let left = word.len() as isize + after;
     if word.is_empty() || after > 0 || left < 0 {
@@ -133,7 +160,7 @@ fn is_old(text: &[char], word: &[char], after: isize, was: impl Fn(&str) -> bool
 
 #[cfg(test)]
 mod tests {
-    use super::is_old;
+    use super::{SEEN, is_expected, is_old};
 
     fn old(text: &str, word: &str, after: isize) -> bool {
         let chars = |s: &str| s.chars().collect::<Vec<_>>();
@@ -153,6 +180,32 @@ mod tests {
         assert!(old("xin Vie", "Viêt", 0));
         // Đã xoá hết cả từ.
         assert!(old("nh V", "Viêt", -4));
+    }
+
+    #[test]
+    fn a_word_typed_twice_and_deleted_once_is_not_old() {
+        let expected = |text: &str, ahead: &str, word: &str, after: isize| {
+            let chars = |s: &str| s.chars().collect::<Vec<_>>();
+            is_expected(&chars(text), &chars(ahead), &chars(word), after)
+        };
+        // "đi đi ", xoá cả "đi " sau.
+        assert!(old("đi ", "đi", -2) && expected("đi ", "đi ", "đi", -2));
+        assert!(expected("đi\u{a0}", "đi ", "đi", -2));
+        assert!(expected("đi, ", "đi, ", "đi", -2));
+        // Chưa xoá gì, hay mới xoá dấu cách.
+        assert!(!expected("đi đi ", "đi ", "đi", -2));
+        assert!(!expected("đi đi", "đi ", "đi", -2));
+        assert!(!expected("xin Viêt ", "xin ", "Viêt", 0));
+        assert!(!expected("đi ", "", "đi", -2));
+        // Chỉ thấy phần cuối của đoạn dài.
+        let long = "chúng ta cùng nhau ra biển chơi đi ";
+        let seen: String = long.chars().skip(long.chars().count() - SEEN).collect();
+        assert!(expected(&seen, &seen, "đi", -2));
+        let more: String = format!("{long}đi ")
+            .chars()
+            .skip(long.chars().count() + 3 - SEEN)
+            .collect();
+        assert!(!expected(&more, &seen, "đi", -2));
     }
 
     #[test]

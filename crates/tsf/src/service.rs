@@ -390,6 +390,7 @@ impl State {
     }
 
     fn remember_ahead(&mut self, before: &str) {
+        self.behind.stands_after(before);
         self.ahead.clear();
         if !self.symbols.is_empty() {
             let skipped = before.chars().count().saturating_sub(MAX_MACRO_NAME);
@@ -2149,7 +2150,7 @@ impl ITfEditSession_Impl for ReopenSession_Impl {
             let range = unsafe { caret.Clone()? };
             unsafe { range.Collapse(ec, TF_ANCHOR_START)? };
             let mut moved = 0;
-            let mut buf = [0u16; MAX_WORD_KEYS + 1];
+            let mut buf = [0u16; behind::SEEN];
             let mut read = 0;
             unsafe {
                 range.ShiftStart(ec, -(buf.len() as i32), &mut moved, std::ptr::null())?;
