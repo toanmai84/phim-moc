@@ -68,6 +68,35 @@ jobs:
           git diff --stat
           cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
 
+  tim-goc:
+    if: ${{ contains(github.event.head_commit.message, '[chi:tim-goc') }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: C:\phimmoc-in
+          merge-multiple: true
+      - name: Ca mat chu
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe
+          & C:\phimmoc-in\may-github.ps1
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $env:PHIMMOC_TUNG_BUOC = '1'; $env:PHIMMOC_RONG_CA = '6'
+          foreach ($b in 'setup', 'cu') {
+            $p = Start-Process "C:\phimmoc-in\phimmoc-$b.exe" '--install --silent' -PassThru -Wait
+            Start-Sleep 15
+            $k = 'HKCU:\Software\PhimMoc\Config'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+            Set-ItemProperty $k -Name Trace -Value 1 -Type DWord
+            foreach ($i in 1..3) { "=== $b $i"; & C:\phimmoc-in\e2e-x64.exe ngau-nhien rong 800 401 25 }
+            Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, C:\Users\Public -Recurse -Filter phimmoc-trace*.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.FullName)"; Get-Content $_.FullName -Encoding UTF8 -Tail 400; Remove-Item $_.FullName }
+            if ($b -eq 'setup') { Start-Process "C:\phimmoc-in\phimmoc-setup.exe" '--uninstall --silent' -Wait; Start-Sleep 5 }
+          }
+
   # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
   bo-ca-lon:
     if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:bo-ca-lon') || contains(github.event.head_commit.message, ',bo-ca-lon') }}

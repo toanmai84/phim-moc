@@ -586,9 +586,17 @@ fn type_out(host: &mut Host, there: &str, acts: &[Act]) -> (String, String) {
     engine.reset();
     engine.forget_sentence();
     let mut place = Place::new(engine, there, false);
+    // Tìm gốc: in chữ trong ô sau từng phím.
+    let steps = std::env::var_os("PHIMMOC_TUNG_BUOC").is_some();
     for &act in acts {
         place.act(act);
         perform(host, act);
+        if steps {
+            let (want, got) = (place.text(), host.text(0).replace("\r\n", "\r"));
+            let tail = |t: &str| t.chars().skip(there.chars().count()).collect::<String>();
+            let same = if want == got { "đúng" } else { "KHÁC" };
+            println!("         {} {same} {:?}", written(&[act]), tail(&got));
+        }
     }
     CAPS.set(false);
     set_held(&[]);
