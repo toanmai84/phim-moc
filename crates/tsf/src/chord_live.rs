@@ -212,20 +212,21 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
     // Ứng dụng khựng ngay sau một phím tắt khác: cả chữ gõ trước Ctrl+Shift lẫn Ctrl+Shift tới dồn một lượt, lúc bàn phím
     // thật vẫn đang giữ Ctrl+Shift.
     let mut stalled = Vec::new();
-    for last in [80, 5, 80, 5] {
+    for (capital, last) in [(false, 80), (false, 5), (true, 80), (true, 5)] {
         let before = state.borrow().english;
         state.borrow_mut().toggled_at = None;
         send((ctrl, false));
         pump(&state, None, 30);
-        for (key, wait) in [
+        let mut keys = vec![
             ((VK_LEFT, false), 20),
             ((VK_LEFT, true), 20),
             ((ctrl, true), 20),
-            ((T, false), 5),
-            ((T, true), 5),
-            ((ctrl, false), last),
-            ((shift, false), last),
-        ] {
+        ];
+        keys.extend(capital.then_some(((shift, false), 5)));
+        keys.extend([((T, false), 5), ((T, true), 5)]);
+        keys.extend(capital.then_some(((shift, true), 5)));
+        keys.extend([((ctrl, false), last), ((shift, false), last)]);
+        for (key, wait) in keys {
             send(key);
             std::thread::sleep(Duration::from_millis(wait));
         }
@@ -236,9 +237,10 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
         }
         pump(&state, None, 200);
         let once = state.borrow().english != before;
-        println!("ô đang khựng: chữ T rồi Ctrl+Shift: đổi đúng một lần: {once}");
+        let line = format!("ô đang khựng: chữ T (hoa: {capital}) rồi Ctrl+Shift, cách {last} ms");
+        println!("{line}: đổi đúng một lần: {once}");
         if !once {
-            stalled.push("ô đang khựng: chữ T rồi Ctrl+Shift".to_owned());
+            stalled.push(line);
         }
     }
     chosen(ToggleKey::CTRL_SHIFT);

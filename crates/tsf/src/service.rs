@@ -3414,7 +3414,12 @@ fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM, asking: bool) {
         return;
     }
     let (vk, repeat) = (wparam.0 as u32, is_repeat(lparam));
-    let mods = mods_now();
+    // Xem [`other_key_pressed`]: Shift của một chữ hoa gõ trước Ctrl+Shift cũng có thể tới muộn, lúc Ctrl đã giữ rồi.
+    let mods = if wheel::hears_keys() {
+        mods_heard()
+    } else {
+        mods_now()
+    };
     let now = unsafe { GetTickCount64() };
     let (after, complete) = {
         let chord = &mut state.borrow_mut().toggle;
