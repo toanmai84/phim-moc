@@ -1,4 +1,5 @@
-﻿# Đóng gói bộ cài: build DLL x64, x86, ARM64 và cửa sổ cài đặt rồi nhúng hết vào một file dist\phimmoc-setup.exe.
+﻿# Đóng gói bộ cài: build DLL x64, x86, ARM64 và cửa sổ cài đặt, rồi dựng dist\phimmoc.msi (Windows Installer tự cài,
+# không có chương trình cài riêng) và dist\phimmoc-setup.exe (một chương trình chứa hết mọi file).
 # Máy build chưa có đồ nghề ARM64 (rustup target add aarch64-pc-windows-msvc, công cụ C++ ARM64 của Visual Studio) thì
 # bộ cài thiếu phần đó và từ chối máy ARM64; trên GitHub Actions thì thiếu là trượt.
 # Cách chạy: .\scripts\build-setup.ps1
@@ -28,6 +29,8 @@ try {
     . "$PSScriptRoot\ky-so.ps1"
     $cert = Get-PhimMocCert
     $pack = 'target\dong-goi'
+    # Không để sót file của lần build trước: bộ cài MSI lấy mọi thứ có trong thư mục này.
+    Remove-Item $pack -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force "$pack\x64", "$pack\x86" | Out-Null
     Copy-Item "target\$x64\release\phimmoc_tsf.dll" "$pack\x64"
     Copy-Item "target\$x86\release\phimmoc_tsf.dll" "$pack\x86"
@@ -40,6 +43,10 @@ try {
         $inner.PHIMMOC_DLL_ARM64 = "$pack\arm64\phimmoc_arm64.dll"; $inner.PHIMMOC_DLL_ARM64X = "$pack\arm64\phimmoc_tsf.dll"
     }
     if ($cert) { Set-PhimMocSignature $cert @($inner.Values) }
+    New-Item -ItemType Directory -Force dist | Out-Null
+    Invoke-Cargo build --locked --release --manifest-path tools\msi\Cargo.toml --target-dir target\msi
+    & target\msi\release\phimmoc-msi.exe $pack dist\phimmoc.msi
+    if ($LASTEXITCODE) { Write-Host 'THẤT BẠI: dựng bộ cài MSI'; exit 1 }
     foreach ($name in $inner.Keys) { Set-Item "Env:$name" (Resolve-Path $inner[$name]).Path }
     Invoke-Cargo build --locked --release --target $x64 -p phimmoc-setup
 } finally {
@@ -61,9 +68,8 @@ foreach ($f in $made) {
 }
 & "$PSScriptRoot\khong-mang.ps1" -Files $made
 if ($LASTEXITCODE) { exit 1 }
-New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item "target\$x64\release\phimmoc-setup.exe" dist\phimmoc-setup.exe
-if ($cert) { Set-PhimMocSignature $cert 'dist\phimmoc-setup.exe'; Write-Host "Đã ký: $($cert.Subject)" }
+if ($cert) { Set-PhimMocSignature $cert 'dist\phimmoc-setup.exe', 'dist\phimmoc.msi'; Write-Host "Đã ký: $($cert.Subject)" }
 else { Write-Host 'CHƯA KÝ SỐ: chạy .\scripts\tao-chung-chi.ps1 một lần để có chứng chỉ.' }
 if (-not $arm) { Write-Host 'Bộ cài này không có phần cho máy ARM64.' }
-Get-Item dist\phimmoc-setup.exe | ForEach-Object { Write-Host "Xong: $($_.FullName) ($([int]($_.Length / 1KB)) KB)" }
+Get-Item dist\phimmoc.msi, dist\phimmoc-setup.exe | ForEach-Object { Write-Host "Xong: $($_.FullName) ($([int]($_.Length / 1KB)) KB)" }

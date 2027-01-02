@@ -28,13 +28,17 @@ if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
     Invoke-Step 'Test (cargo test)'    { cargo test --locked --workspace }
 }
 Invoke-Step 'Doc test'                 { cargo test --locked --workspace --doc }
+# Trình dựng bộ cài MSI đứng riêng: workspace khác, Cargo.lock khác.
+Invoke-Step 'Trình dựng MSI: định dạng' { cargo fmt --manifest-path tools\msi\Cargo.toml -- --check }
+Invoke-Step 'Trình dựng MSI: lint'      { cargo clippy --locked --manifest-path tools\msi\Cargo.toml --all-targets -- -D warnings }
+Invoke-Step 'Trình dựng MSI: test'      { cargo test --locked --manifest-path tools\msi\Cargo.toml }
 
 if (-not $Quick) {
     Invoke-Step 'Build x64 release'    { cargo build --locked --workspace --release --target x86_64-pc-windows-msvc }
     Invoke-Step 'Build x86 release'    { cargo build --locked --workspace --release --target i686-pc-windows-msvc }
     # Thiếu cargo-deny là trượt: cổng im lặng bỏ qua thì không phải là cổng (cargo install --locked cargo-deny).
     Invoke-Step 'Giấy phép & bảo mật (cargo deny)' {
-        if (Get-Command cargo-deny -ErrorAction SilentlyContinue) { cargo deny --locked check }
+        if (Get-Command cargo-deny -ErrorAction SilentlyContinue) { cargo deny --locked check; if (-not $LASTEXITCODE) { cargo deny --locked --manifest-path tools\msi\Cargo.toml check } }
         else { Write-Host 'Chưa cài cargo-deny.'; cmd /c 'exit 1' }
     }
     Invoke-Step 'Không có đường ra mạng'          { & "$PSScriptRoot\khong-mang.ps1" }

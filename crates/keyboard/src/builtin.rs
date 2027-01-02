@@ -79,7 +79,13 @@ pub(crate) fn hide_again(ids: &[String]) -> Result<()> {
     hide(SETTINGS, &InputDll::load()?, ids)
 }
 
-fn hidden(key: &str) -> Vec<String> {
+/// Còn bàn phím đã ẩn mà chưa trở lại danh sách.
+pub(crate) fn still_hidden() -> bool {
+    let listed = current_layouts();
+    hidden(SETTINGS).iter().any(|id| !contains(&listed, id))
+}
+
+pub(crate) fn hidden(key: &str) -> Vec<String> {
     let saved = get_string(HKEY_CURRENT_USER, key, HIDDEN).unwrap_or_default();
     // Chỉ nhận đúng thứ mình đã ghi.
     let ids = saved.split(';').filter(|id| is_builtin(id));

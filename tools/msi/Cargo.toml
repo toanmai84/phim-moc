@@ -1,0 +1,24 @@
+[package]
+name = "phimmoc-msi"
+description = "Dựng bộ cài MSI cho Windows Installer từ các file đã build; chỉ chạy lúc đóng gói"
+version = "0.1.0"
+authors = ["Mai Mỹ Toàn"]
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Đứng ngoài workspace của bộ gõ: thư viện dùng ở đây không bao giờ vào DLL hay cửa sổ cài đặt.
+[workspace]
+
+[dependencies]
+cab = "0.6"
+msi = "0.11"
+uuid = { version = "1", features = ["v5"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

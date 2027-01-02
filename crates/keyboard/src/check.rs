@@ -36,7 +36,7 @@ impl Problem {
     pub fn text(self) -> &'static str {
         match self {
             Self::NotInstalled => {
-                "Windows không tìm thấy bộ gõ Phím Mộc. Hãy chạy lại bộ cài phimmoc-setup.exe."
+                "Windows không tìm thấy bộ gõ Phím Mộc. Hãy chạy lại bộ cài Phím Mộc."
             }
             Self::NotListed => "Phím Mộc không có trong danh sách bàn phím của Windows.",
             Self::NotDefault => {

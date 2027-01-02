@@ -15,13 +15,12 @@
 
 mod machine;
 mod shortcut;
-mod task;
 mod ui;
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use phimmoc_keyboard as user;
+use phimmoc_keyboard::{self as user, task};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND};
 use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,

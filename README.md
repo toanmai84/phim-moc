@@ -40,6 +40,8 @@ Phím Mộc không tự cập nhật. Muốn xem có bản mới không, bấm *
 
 Chạy không hỏi: `phimmoc-setup.exe --install --silent` hoặc `--uninstall --silent`; thêm `--hide-windows-keyboards` khi cài để ẩn bàn phím Telex, VNI của Windows, `--keep-settings` khi gỡ để giữ cài đặt. Mã thoát: 0 là xong; 3 là đã xong nhưng Windows không cho tạo hay xoá tác vụ *PhimMoc*, hoặc không ẩn được hai bàn phím kia; số khác là chưa xong.
 
+Với bộ cài MSI: `msiexec /i phimmoc.msi /qn` hoặc `msiexec /x phimmoc.msi /qn`; thêm `HIDEWINDOWSKEYBOARDS=1` khi cài, `KEEPSETTINGS=1` khi gỡ.
+
 Bộ cài hiện **chưa có chữ ký số được Windows tin cậy**, nên Windows có thể báo "không rõ nhà phát hành". Máy bật **Smart App Control** (Windows 11, trong *Windows Security → App & browser control*) thì không chỉ báo: Windows chặn luôn bộ cài, và nếu bật sau khi đã cài thì ứng dụng mở mới không nạp được bộ gõ. Trên máy đó hiện chưa dùng được Phím Mộc. Xem [Chính sách ký số](#chính-sách-ký-số-code-signing-policy).
 
 ## Cách dùng
@@ -105,6 +107,7 @@ crates/settings Cửa sổ cài đặt (phimmoc-settings.exe): kiểu gõ, chín
 crates/tsf      DLL bộ gõ TSF (phimmoc_tsf.dll)
 crates/keyboard Danh sách bàn phím và phím nóng của Windows: thêm, gỡ, kiểm tra, sửa
 crates/setup    Bộ cài một file (phimmoc-setup.exe): cài, nâng cấp, gỡ
+tools/msi       Trình dựng bộ cài MSI (phimmoc.msi), chỉ chạy lúc đóng gói; việc cài là của Windows Installer
 crates/resource Dùng khi build: nhúng biểu tượng, thông tin phiên bản, manifest
 assets/         Biểu tượng (vẽ bằng scripts\ve-bieu-tuong.ps1) và manifest
 crates/e2e      Kiểm thử đầu-cuối qua TSF thật: .\scripts\e2e.ps1 (cần DLL đã đăng ký)

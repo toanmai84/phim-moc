@@ -5,6 +5,7 @@ mod builtin;
 mod check;
 mod layout;
 mod signin;
+pub mod task;
 
 pub use builtin::{has_windows_keyboards, hide_windows_keyboards};
 pub use check::{Problem, find_problems};
@@ -397,6 +398,45 @@ fn restore_startup() -> Result<()> {
         InputDll::load()?.set_startup(PCWSTR(HSTRING::from(id).as_ptr()));
     }
     Ok(())
+}
+
+/// [`disable`] cho bộ cài MSI: Windows Installer gọi mỗi bước trong một tiến trình riêng, nên điều cần nhớ phải nằm
+/// trong registry. Phần nào trả lại được rồi thì bỏ giá trị cũ của nó: còn giá trị cũ nghĩa là chưa trả được.
+pub fn leave() -> Result<()> {
+    let restored = disable();
+    let done = |result: &Result<()>, name| match result {
+        Ok(()) => delete_value(HKEY_CURRENT_USER, SETTINGS, name),
+        Err(e) => Err(e.clone()),
+    };
+    done(&restored.hotkey, SAVED_HOTKEY).and(done(&restored.keyboards, SAVED_STARTUP))
+}
+
+/// Windows Installer dừng việc gỡ giữa chừng sau [`leave`]: đưa bàn phím trở lại như lúc chưa gỡ.
+pub fn come_back() -> Result<()> {
+    let enabled = enable();
+    let hidden = if is_listed() {
+        builtin::hide_again(&builtin::hidden(SETTINGS))
+    } else {
+        Ok(())
+    };
+    enabled.and(hidden)
+}
+
+/// [`forget`] cho bộ cài MSI, sau [`leave`].
+pub fn forget_after_leaving(keep: bool) -> Result<()> {
+    let traces = phimmoc_config::delete_traces();
+    if keep {
+        signin::forget_old_values();
+    }
+    let saved = |name: &&str| get_string(HKEY_CURRENT_USER, SETTINGS, name).is_some();
+    let mut needed: Vec<&str> = [SAVED_HOTKEY, SAVED_STARTUP]
+        .into_iter()
+        .filter(saved)
+        .collect();
+    if builtin::still_hidden() {
+        needed.push(builtin::HIDDEN);
+    }
+    forget_settings(SETTINGS, keep, &needed).and(traces)
 }
 
 /// Dọn khoá cài đặt sau khi đã gỡ xong. `keep`: để lại bảng gõ tắt và cài đặt, chỉ bỏ phần ghi nhớ

@@ -132,7 +132,11 @@ pub fn register(dll: &Path, view: REG_SAM_FLAGS) -> Result<()> {
     let inproc = Key::create(&format!(r"{path}\InprocServer32"), view)?;
     inproc.set("", &dll.to_string_lossy())?;
     inproc.set("ThreadingModel", "Apartment")?;
+    register_profile()
+}
 
+/// Phần TSF của [`register`]. Bộ cài MSI gọi riêng: khoá của DLL thì Windows Installer tự ghi.
+pub fn register_profile() -> Result<()> {
     // Nâng cấp chỉ thay file DLL. Đăng ký lại một bộ gõ đang dùng có thể làm Windows bỏ nó khỏi
     // phiên làm việc: ứng dụng mở sau đó báo "VIE" mà gõ không ra dấu.
     if already_registered() {
@@ -196,6 +200,18 @@ fn tsf_key_exists() -> bool {
 /// Gỡ hết những gì [`register`] đã ghi với cùng `view`, không cần DLL còn đó. Cố gỡ từng phần, báo lỗi đầu tiên gặp
 /// phải; không có gì để gỡ thì coi như xong.
 pub fn unregister(view: REG_SAM_FLAGS) -> Result<()> {
+    let profile = unregister_profile();
+    let path = format!(r"{CLASSES}\{}", own_name());
+    let removed = Key::open(&path, KEY_ALL_ACCESS | view).and_then(|key| unsafe {
+        RegDeleteTreeW(key.0, None).ok()?;
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(&path), view.0, None).ok()
+    });
+    let missing = matches!(&removed, Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult());
+    profile.and(if missing { Ok(()) } else { removed })
+}
+
+/// Phần TSF của [`unregister`], xem [`register_profile`].
+pub fn unregister_profile() -> Result<()> {
     let mut first_error: Option<Error> = None;
     let mut note = |r: Result<()>| {
         if let Err(e) = r {
@@ -250,20 +266,6 @@ pub fn unregister(view: REG_SAM_FLAGS) -> Result<()> {
         // Kết quả đúng như mong muốn, dù bước nào ở trên báo "không có để gỡ".
         first_error = None;
     }
-    let mut note = |r: Result<()>| {
-        if let Err(e) = r {
-            first_error.get_or_insert(e);
-        }
-    };
-    let path = format!(r"{CLASSES}\{}", own_name());
-    let removed = Key::open(&path, KEY_ALL_ACCESS | view).and_then(|key| unsafe {
-        RegDeleteTreeW(key.0, None).ok()?;
-        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(&path), view.0, None).ok()
-    });
-    if !matches!(&removed, Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult()) {
-        note(removed);
-    }
-
     match first_error {
         Some(e) => Err(e),
         None => Ok(()),

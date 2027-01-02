@@ -1,4 +1,5 @@
 /target
+/tools/msi/target
 **/*.rs.bk
 *.pdb
 .vs/

@@ -8,17 +8,16 @@ use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileE
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
 };
-use windows::Win32::System::SystemInformation::{
-    GetSystemWindowsDirectoryW, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
-};
+use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64};
 use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{GUID, PCWSTR};
 
 use phimmoc_tsf::{DISPLAY_NAME, register};
 
-use crate::{Note, Result, VERSION, shortcut, task, wide};
+use crate::{Note, Result, VERSION, shortcut, wide};
 use phimmoc_config::registry::{delete_tree, get_string, set_dword, set_string};
+use phimmoc_keyboard::task;
 
 const DLL: &str = "phimmoc_tsf.dll";
 const SETUP: &str = "phimmoc-setup.exe";
@@ -120,12 +119,6 @@ pub(crate) fn compare(installed: &str, ours: &str) -> Age {
         std::cmp::Ordering::Equal => Age::Same,
         std::cmp::Ordering::Greater => Age::Newer,
     }
-}
-
-pub(crate) fn windows_dir() -> PathBuf {
-    let mut buf = [0u16; 260];
-    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
-    PathBuf::from(String::from_utf16_lossy(buf.get(..n).unwrap_or_default()))
 }
 
 fn delete_at_reboot(path: &Path) {
@@ -295,7 +288,9 @@ fn install_files() -> Result<Note> {
 
     shortcut::add(&dir.join(SETTINGS))?;
     // Máy tắt Task Scheduler thì vẫn gõ được, chỉ là đăng nhập xong phải tự chọn Phím Mộc.
-    let note = task::add(&dir).err().map(|_| task::NOT_ADDED.into());
+    let note = task::add(&dir.join(SETTINGS))
+        .err()
+        .map(|_| task::NOT_ADDED.into());
     let root = HKEY_LOCAL_MACHINE;
     let quoted = format!("\"{}\"", setup.display());
     set_string(root, UNINSTALL_KEY, "DisplayName", DISPLAY_NAME)?;

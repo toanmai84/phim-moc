@@ -12,6 +12,7 @@
 //! - `--set Tên=số`, `--app tên.exe 0|1`: chỉ lưu một cài đặt, hoặc chế độ V/E của một ứng
 //!   dụng, rồi thoát. Bộ gõ trong ứng dụng đóng gói (MSIX) nhờ vậy vì registry của ứng dụng đó
 //!   là bản sao riêng.
+//! - `--msi <bước>`: Windows Installer gọi khi cài, gỡ bằng bộ cài MSI ([`msi`]).
 
 #![windows_subsystem = "windows"]
 
@@ -19,6 +20,7 @@ mod about;
 mod convert;
 mod doctor;
 mod layout;
+mod msi;
 mod quick;
 mod transfer;
 mod window;
@@ -868,6 +870,9 @@ fn main() -> ExitCode {
     if args == [phimmoc_keyboard::KEEP_ARG] {
         phimmoc_keyboard::select_after_install();
         return ExitCode::SUCCESS;
+    }
+    if let Some(result) = msi::run(&args) {
+        return ExitCode::from(u8::from(result.is_err()));
     }
     let done = match args.as_slice() {
         ["--set", setting] => {
