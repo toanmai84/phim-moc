@@ -76,8 +76,10 @@ impl Place {
         match act {
             Act::Type(key) => {
                 if self.chosen > 0 && matches!(key, Key::Char(_) | Key::Back) {
-                    // RichEdit giữ dấu xuống dòng cuối cùng khi đoạn bôi đen tới hết văn bản, có bộ gõ hay không.
-                    let last = self.chosen == self.after.len() && self.after.ends_with(&['\r']);
+                    // RichEdit giữ dấu xuống dòng ở cuối đoạn bôi đen khi gõ đè, và khi đoạn ấy tới hết văn bản thì xoá
+                    // cũng giữ, có bộ gõ hay không.
+                    let end = self.chosen == self.after.len();
+                    let last = (end || key != Key::Back) && self.after[self.chosen - 1] == '\r';
                     self.after.drain(..self.chosen - usize::from(last));
                     self.chosen = 0;
                     if key == Key::Back {
@@ -597,12 +599,19 @@ fn type_out(host: &mut Host, there: &str, acts: &[Act]) -> (String, String) {
 
 /// Dòng báo nhóm này dừng ở lượt nào.
 pub(crate) const STOPPED: &str = "[rộng] dừng ở lượt ";
+/// Biến môi trường chọn vài ca của một lượt, và dòng báo mấy ca ấy vẫn sai.
+pub(crate) const ONLY: &str = "PHIMMOC_RONG_CA";
+pub(crate) const STILL: &str = "[rộng] vẫn sai";
 
 /// Chạy từ lượt `from`, dừng ở lượt đầu tiên có ca sai: từ đó bộ gõ và mô hình có thể đã nhớ khác nhau.
 pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64, from: usize) {
     const EACH: usize = 25;
     // Trước con trỏ đã có nhiều chữ hơn mức bộ gõ đọc lại.
     let long = "Hôm nay trời đẹp quá, cả nhà cùng đi chơi công viên rồi ghé ăn phở. ".repeat(3);
+    // Tìm gốc: chỉ gõ vài ca của lượt ấy (`PHIMMOC_RONG_CA=3,17`), in ra từng ca.
+    let only = std::env::var(ONLY).ok();
+    let only: Option<Vec<usize>> =
+        only.map(|list| list.split(',').filter_map(|n| n.parse().ok()).collect());
     'rounds: for round in from..random.div_ceil(EACH) {
         // Mỗi lượt một hạt giống, để chạy lại được từ lượt bất kỳ.
         let mut rng =
@@ -654,6 +663,12 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
             };
             let acts = typist(&mut rng, &options, words, habits);
             let there = if case % 6 == 0 { long.as_str() } else { "" };
+            if let Some(only) = &only {
+                if !only.contains(&case) {
+                    continue;
+                }
+                println!("       ca {case}: {}", written(&acts));
+            }
             let (mut want, mut got) = type_out(host, there, &acts);
             // Cửa sổ khác giành tiền cảnh giữa chừng thì phím không tới bộ gõ: gõ lại cả dãy.
             for _ in 0..3 {
@@ -662,6 +677,11 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
                 }
                 wait_pumping(1500);
                 (want, got) = type_out(host, there, &acts);
+            }
+            if want != got && only.is_some() {
+                println!("{STILL}");
+                report.failed += 1;
+                break 'rounds;
             }
             if want != got {
                 // Ngắn lại tới mức còn sai, để dễ tìm gốc.
@@ -681,11 +701,14 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
                 if want != got {
                     report.check_text(&name, &format!("{mark}{}", written(&short)), &want, &got);
                 }
-                println!("{STOPPED}{round}");
+                println!("{STOPPED}{round},{case}");
                 break 'rounds;
             } else {
                 report.passed += 1;
             }
+        }
+        if only.is_some() {
+            break;
         }
     }
     host.trust_test.set(false);

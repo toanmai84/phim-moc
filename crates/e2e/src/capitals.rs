@@ -207,7 +207,8 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
         ..Model::default()
     };
     let (mut english, mut raised, mut refused) = (false, None, false);
-    let mut doubted = false;
+    // `unsure`: trong ô từng có chữ, giờ chỉ còn dấu cách. Bộ gõ viết hoa hay không tuỳ nó đã kịp đọc chữ ấy chưa (S9).
+    let (mut doubted, mut seen, mut unsure) = (false, false, false);
     let mut keys = Vec::new();
     for mut key in random_keys(rng, false) {
         // Nhiều đầu câu hơn.
@@ -242,6 +243,7 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
                 let blank =
                     !before.is_empty() && before.trim().is_empty() && !before.contains('\r');
                 doubted |= blank;
+                unsure |= blank && seen;
                 // Từ vừa chốt được mở lại thì chữ ấy không mở đầu từ nào, mà khi đó trước con trỏ là một chữ cái.
                 if starts_sentence(&before, cut) && !blank {
                     raised = Some(c);
@@ -252,6 +254,11 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
             }
             _ => model.key(key, english),
         }
+        // Enter: chưa sửa tiếp được từ đứng trước (S12).
+        if key == Key::Char('\r') {
+            model.recent = None;
+        }
+        seen |= !model.text().trim().is_empty();
         refused &= match key {
             Key::Char(c) => c.is_alphabetic(),
             _ => true,
@@ -259,7 +266,9 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
     }
     let got = type_all(host, &keys);
     let want = model.text();
-    report.check("viết hoa đầu câu: ngẫu nhiên", &keys, &want, &got);
+    if !unsure {
+        report.check("viết hoa đầu câu: ngẫu nhiên", &keys, &want, &got);
+    }
     host.taught = std::mem::take(&mut model.engine);
     if doubted {
         // Ô mới có mỗi dấu cách thì bộ gõ chưa tin là ô cho thấy chữ, tới khi đọc được chữ thật trong ô.

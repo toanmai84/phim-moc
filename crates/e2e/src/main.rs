@@ -3957,37 +3957,76 @@ fn worse(a: ExitCode, b: ExitCode) -> ExitCode {
 fn run_random_group(name: &str, random: usize, seed: u64) -> ExitCode {
     let mut code = ExitCode::SUCCESS;
     let mut from = 0;
+    let mut traced = 0;
     loop {
-        let args = ["ngau-nhien".into(), name.into(), random.to_string()];
-        let out = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe)
-                .args(args)
-                .args([seed.to_string(), from.to_string()])
-                .stderr(std::process::Stdio::inherit())
-                .output()
-        });
-        let out = match out {
-            Ok(out) => out,
-            Err(e) => {
-                println!("LỖI: không chạy được nhóm {name}: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let said = String::from_utf8_lossy(&out.stdout);
+        let (said, good) = run_apart(name, random, seed, from, None);
         print!("{said}");
-        if !out.status.success() {
+        if !good {
             code = ExitCode::FAILURE;
         }
         let stopped = said.lines().find_map(|line| {
-            line.strip_prefix(wide::STOPPED)?
-                .trim()
-                .parse::<usize>()
-                .ok()
+            let (round, case) = line.strip_prefix(wide::STOPPED)?.split_once(',')?;
+            Some((round.parse().ok()?, case.trim().parse().ok()?))
         });
-        match stopped {
-            Some(round) => from = round + 1,
-            None => return code,
+        let Some((round, case)) = stopped else {
+            return code;
+        };
+        if traced < 4 {
+            traced += 1;
+            println!("{}", find_cause(random, seed, round, case));
         }
+        from = round + 1;
+    }
+}
+
+/// Chạy một nhóm ngẫu nhiên bằng tiến trình mới. Trả về mọi dòng nó in, và nó có đạt không.
+fn run_apart(
+    name: &str,
+    random: usize,
+    seed: u64,
+    from: usize,
+    only: Option<&str>,
+) -> (String, bool) {
+    let out = std::env::current_exe().and_then(|exe| {
+        let mut child = std::process::Command::new(exe);
+        child
+            .args(["ngau-nhien", name])
+            .args([random.to_string(), seed.to_string(), from.to_string()])
+            .stderr(std::process::Stdio::inherit());
+        if let Some(only) = only {
+            child.env(wide::ONLY, only);
+        }
+        child.output()
+    });
+    match out {
+        Ok(out) => (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            out.status.success(),
+        ),
+        Err(e) => (format!("LỖI: không chạy được nhóm {name}: {e}\n"), false),
+    }
+}
+
+/// Ca sai của nhóm "rộng" có cần ca nào đứng trước không: gõ lại một mình nó, rồi kèm từng ca trước nó.
+fn find_cause(random: usize, seed: u64, round: usize, case: usize) -> String {
+    let fails = |cases: &str| {
+        let (said, _) = run_apart("rong", random, seed, round, Some(cases));
+        let typed = said.lines().filter(|l| l.contains("  ca "));
+        said.contains(wide::STILL)
+            .then(|| typed.collect::<Vec<_>>().join("\n"))
+    };
+    if fails(&case.to_string()).is_some() {
+        return "       gõ một mình ca này cũng sai".into();
+    }
+    for before in (0..case).rev() {
+        if let Some(typed) = fails(&format!("{before},{case}")) {
+            return format!("       chỉ sai khi gõ sau một ca khác:\n{typed}");
+        }
+    }
+    let all: Vec<String> = (0..=case).map(|n| n.to_string()).collect();
+    match fails(&all.join(",")) {
+        Some(typed) => format!("       cần nhiều ca trước nó:\n{typed}"),
+        None => "       cần cả những lượt trước".into(),
     }
 }
 
