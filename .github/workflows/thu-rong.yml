@@ -59,71 +59,6 @@ jobs:
         run: .\scripts\check.ps1 -Quick
       - name: Bam phim that
         run: cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
-      - name: Nhu truoc khi sua
-        if: always()
-        continue-on-error: true
-        run: |
-          $f = 'crates\tsf\src\service.rs'; $t = [IO.File]::ReadAllText("$pwd\$f")
-          [IO.File]::WriteAllText("$pwd\$f", $t.Replace('!wheel::hears_keys() &&', 'true &&'))
-          git diff --stat
-          cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
-
-  tim-goc:
-    if: ${{ contains(github.event.head_commit.message, '[chi:tim-goc') }}
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: C:\phimmoc-in
-          merge-multiple: true
-      - name: Ca mat chu
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe
-          & C:\phimmoc-in\may-github.ps1
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $env:PHIMMOC_TUNG_BUOC = '1'; $env:PHIMMOC_RONG_CA = '6'
-          foreach ($b in 'setup', 'cu') {
-            $p = Start-Process "C:\phimmoc-in\phimmoc-$b.exe" '--install --silent' -PassThru -Wait
-            Start-Sleep 15
-            $k = 'HKCU:\Software\PhimMoc\Config'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
-            Set-ItemProperty $k -Name Trace -Value 1 -Type DWord
-            foreach ($ca in "800 401 25", "4000 4031 92") { foreach ($i in 1..2) { "=== $b $ca $i"; & C:\phimmoc-in\e2e-x64.exe ngau-nhien rong ($ca -split " ")[0] ($ca -split " ")[1] ($ca -split " ")[2] } }
-            & C:\phimmoc-in\e2e-x64.exe ngau-nhien san 1 1 0 | Select-Object -Last 60
-            Get-ChildItem $env:LOCALAPPDATA, $env:TEMP, C:\Users\Public -Recurse -Filter phimmoc-trace*.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.FullName)"; Get-Content $_.FullName -Encoding UTF8 -Tail 400; Remove-Item $_.FullName }
-            if ($b -eq 'setup') { Start-Process "C:\phimmoc-in\phimmoc-setup.exe" '--uninstall --silent' -Wait; Start-Sleep 5 }
-          }
-
-  vet:
-    if: ${{ contains(github.event.head_commit.message, '[chi:vet') }}
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        hat: [501, 502, 503, 504]
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: C:\phimmoc-in
-          merge-multiple: true
-      - name: Khung khung
-        run: |
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          & C:\phimmoc-in\may-github.ps1
-          $p = Start-Process C:\phimmoc-in\phimmoc-setup.exe '--install --silent' -PassThru -Wait
-          Start-Sleep 15
-          $d = 'target\x86_64-pc-windows-msvc\release'; New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item C:\phimmoc-in\e2e-x64.exe $d\phimmoc-e2e.exe
-          python -m pip install -q PySide6-Essentials
-          .\scripts\khung-khac.ps1 -Kinds qt-lag -DaCai -Gap 12 -Ca '200:${{ matrix.hat }}' -Python (Get-Command python).Source
 
   # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
   bo-ca-lon:
@@ -133,11 +68,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
-        hat: [401, 402, 403]
+        hat: [601, 602, 603]
         ban: [moi]
         include:
-          - { os: windows-2025, hat: 401, ban: cu }
-          - { os: windows-11-arm, hat: 401, ban: cu }
+          - { os: windows-2025, hat: 601, ban: cu }
+          - { os: windows-11-arm, hat: 601, ban: cu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
