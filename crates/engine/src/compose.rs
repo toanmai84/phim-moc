@@ -564,6 +564,28 @@ pub(crate) fn is_processor(keys: &[char], options: &Options) -> bool {
     options.input_method == InputMethod::Vni && matches!(keys, ['I' | 'i', '3' | '5'])
 }
 
+/// "Giấy A3", "bằng lái A1", "lớp A1", "khối A1" ở VNI. "Á", "Ả" cũng viết hoa giữa câu ("châu Á", "tiếng Ả Rập") nên chỉ
+/// nhận sau những từ mà chữ Việt ấy không bao giờ đứng sau. Khổ giấy, hạng bằng lái thì viết thường cũng vậy.
+pub(crate) fn is_room_or_size(keys: &[char], before: &str, options: &Options) -> bool {
+    let (upper, third) = match keys {
+        ['A', '1'] => (true, false),
+        ['A', '3'] => (true, true),
+        ['a', '1'] => (false, false),
+        ['a', '3'] => (false, true),
+        _ => return false,
+    };
+    options.input_method == InputMethod::Vni
+        && match before {
+            "giấy" | "khổ" | "lái" => true,
+            "lớp" | "hạng" | "phòng" | "toà" | "tầng" | "dãy" | "lô" | "cỡ" | "độ" | "cổng" => {
+                upper
+            }
+            // "Khối Ả Rập", "nhóm Ả Rập".
+            "khối" | "nhóm" | "bậc" => upper && !third,
+            _ => false,
+        }
+}
+
 /// Số tiền kiểu VNI: "000d9" → 000đ (chữ số ở VNI cũng thuộc từ). Gõ thêm "9" thì huỷ.
 fn price(keys: &[char], options: &Options) -> Option<String> {
     if options.input_method != InputMethod::Vni {

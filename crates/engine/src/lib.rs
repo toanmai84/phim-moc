@@ -443,6 +443,7 @@ impl Engine {
             return !matches!(self.nearby.last().as_str(), "ầm" | "ồn");
         }
         self.after_small && compose::is_label(&self.keys, &self.options)
+            || compose::is_room_or_size(&self.keys, &self.nearby.last(), &self.options)
             || compose::is_processor(&self.keys, &self.options)
                 && matches!(
                     self.nearby.last().as_str(),
@@ -1511,6 +1512,13 @@ mod tests {
                 ("U23 U17 A380 E10 ip15 ", "U23 U17 A380 E10 ip15 "),
                 ("khi1 CO2 ", "khí CO2 "),
                 ("lop71 A2 ", "lớp A2 "),
+                ("lop71 A1, lop71 A3 ", "lớp A1, lớp A3 "),
+                ("giay61 A3, giay61 a3 ", "giấy A3, giấy a3 "),
+                ("bang82 lai1 A1 ", "bằng lái A1 "),
+                ("trinh2 d9o65 A1 ", "trình độ A1 "),
+                ("khoi61 A1, khoi61 A3 Rap65 ", "khối A1, khối Ả Rập "),
+                ("chau6 A1, tieng61 A3 Rap65 ", "châu Á, tiếng Ả Rập "),
+                ("lop71 a1, a3 ", "lớp á, ả "),
                 ("chip I5 ", "chip I5 "),
                 ("laptop core i5 mo71i ", "laptop core i5 mới "),
                 ("CPU i3, Intel Core i5 ", "CPU i3, Intel Core i5 "),
