@@ -3,7 +3,7 @@
 # -VietHoa: thử tự viết hoa đầu câu ở WPF và trình duyệt, thay cho các ca thường. -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
-param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai, [switch]$VietHoa)
+param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai, [switch]$VietHoa, [switch]$AnDanh)
 $ErrorActionPreference = 'Stop'
 $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() })
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -330,6 +330,7 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
         # Thanh địa chỉ dùng hồ sơ riêng: chung hồ sơ thì Edge mở lại cửa sổ trang thử của ca trước.
         $data = "$tmp\$proc$(if ($t[0] -eq 'diachi') { '-diachi' })"
         $flags = @("--user-data-dir=`"$data`"", '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-features=CalculateNativeWinOcclusion', '--disable-background-networking', '--proxy-server=127.0.0.1:9', '--host-resolver-rules="MAP * ~NOTFOUND"', '--window-size=900,600')
+        if ($AnDanh) { $flags += if ($proc -eq 'msedge') { '--inprivate' } else { '--incognito' } }
         $flags += if ($t[0] -eq 'diachi') { 'about:blank' } else { "--app=$url#$($t[0])" }
         Start-Process $path -ArgumentList $flags
         $mine = $null

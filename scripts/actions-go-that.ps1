@@ -115,6 +115,7 @@ switch ($Bai) {
     'electron' { Get-Electron; Run real-apps '-Apps', 'Electron', '-DaCai' }
     'code' { choco install vscode -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Code', '-DaCai' }
     'brave' { Get-Brave; Run real-apps '-Apps', 'Brave', '-DaCai'; Run o-nhap '-Apps', 'Brave', '-DaCai', '-Only', 'mail,text,ce,ta,chat,muon,chude,diachi' }
+    'an-danh' { Run o-nhap '-Apps', 'Edge,Chrome', '-DaCai', '-AnDanh', '-Only', 'mail,thu,pw,text,ce' }
     'wordpad' { Run real-apps '-Apps', 'WordPad', '-DaCai'; Run real-apps '-Apps', 'WordPad', '-DaCai', '-Gaps', '12', '-Ca', "100:$Hat" }
     'viet-hoa' { Run o-nhap '-Apps', 'WPF,Edge,Chrome', '-VietHoa', '-DaCai' }
     'khay' { Run khay }
