@@ -129,13 +129,13 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 let Some(state) = state else { return Ok(()) };
                 if click {
                     // Nút nào cũng như nhau: không phải phím bổ trợ.
-                    other_key_pressed(&state, u32::from(VK_LBUTTON.0));
+                    other_key_pressed(&state, u32::from(VK_LBUTTON.0), false, msg.time);
                 } else if !key {
                     if let Ok(mut state) = state.try_borrow_mut() {
                         state.poll.spoil();
                     }
                 } else if !late::is_ours(false) {
-                    other_key_pressed(&state, msg.wParam.0 as u32);
+                    other_key_pressed(&state, msg.wParam.0 as u32, false, msg.time);
                 }
                 Ok(())
             });

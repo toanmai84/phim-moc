@@ -139,6 +139,11 @@ impl ToggleChord {
         self.armed && !was_armed
     }
 
+    /// Ứng dụng đã đưa tới đủ các phím của tổ hợp, chưa đưa phím nào khác.
+    pub fn is_complete(&self) -> bool {
+        self.armed
+    }
+
     /// Lần bấm này đã xong ở nơi khác ([`ChordPoll`]).
     pub fn cancel(&mut self) {
         self.armed = false;

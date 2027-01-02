@@ -209,6 +209,39 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
         }
     }
     chosen(ToggleKey::CTRL_SHIFT);
+    // Ứng dụng khựng ngay sau một phím tắt khác: cả chữ gõ trước Ctrl+Shift lẫn Ctrl+Shift tới dồn một lượt, lúc bàn phím
+    // thật vẫn đang giữ Ctrl+Shift.
+    let mut stalled = Vec::new();
+    for _ in 0..3 {
+        let before = state.borrow().english;
+        state.borrow_mut().toggled_at = None;
+        send((ctrl, false));
+        pump(&state, None, 30);
+        for (key, wait) in [
+            ((VK_LEFT, false), 20),
+            ((VK_LEFT, true), 20),
+            ((ctrl, true), 20),
+            ((T, false), 15),
+            ((T, true), 15),
+            ((ctrl, false), 80),
+            ((shift, false), 40),
+        ] {
+            send(key);
+            std::thread::sleep(Duration::from_millis(wait));
+        }
+        pump(&state, None, 40);
+        for key in [(shift, true), (ctrl, true)] {
+            send(key);
+            pump(&state, None, 80);
+        }
+        pump(&state, None, 200);
+        let once = state.borrow().english != before;
+        println!("ô đang khựng: chữ T rồi Ctrl+Shift: đổi đúng một lần: {once}");
+        if !once {
+            stalled.push("ô đang khựng: chữ T rồi Ctrl+Shift".to_owned());
+        }
+    }
+    chosen(ToggleKey::CTRL_SHIFT);
     let hot = [
         (ctrl, false),
         (shift, false),
@@ -248,6 +281,7 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
         windows::Win32::System::Registry::HKEY_CURRENT_USER,
         &settings,
     );
+    wrong.extend(stalled);
     assert!(wrong.is_empty(), "SAI:\n{}", wrong.join("\n"));
     Ok(())
 }

@@ -25,7 +25,7 @@ use phimmoc_engine::{
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Globalization::{CP_UTF8, GetACP};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::Ime::{
@@ -43,10 +43,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     CWPSTRUCT, CallNextHookEx, ES_PASSWORD, GUITHREADINFO, GWL_STYLE, GetClassNameW,
-    GetGUIThreadInfo, GetMessageExtraInfo, GetWindowLongW, GetWindowThreadProcessId,
-    IsWindowUnicode, KillTimer, SendMessageW, SetTimer, SetWindowsHookExW, UNICODE_NOCHAR,
-    UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_STARTCOMPOSITION, WM_UNICHAR,
+    GetGUIThreadInfo, GetMessageExtraInfo, GetMessageTime, GetWindowLongW,
+    GetWindowThreadProcessId, IsWindowUnicode, KillTimer, SendMessageW, SetTimer,
+    SetWindowsHookExW, UNICODE_NOCHAR, UnhookWindowsHookEx, WH_CALLWNDPROC, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_UNICHAR,
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
@@ -163,15 +163,35 @@ unsafe extern "system" fn poll_tick(_hwnd: HWND, _msg: u32, id: usize, _time: u3
 /// Phím `vk` vừa được bấm. Đang giữ đủ phím tắt chỉ gồm phím bổ trợ thì đó là phím tắt của ứng dụng (Ctrl+Shift+T),
 /// không phải đổi V/E. TSF đưa phím tới ([`track_down`]); có ứng dụng không đưa, thì thấy ở thông điệp phím mà luồng
 /// này lấy ra ([`wheel`]).
-pub(crate) fn other_key_pressed(state: &Shared, vk: u32) {
+///
+/// Ứng dụng khựng thì phím gõ trước phím tắt tới muộn, đúng lúc bàn phím thật đang giữ đủ phím tắt. `after`: các phím của
+/// phím tắt đã tới trước phím này. `typed_at`: lúc bấm phím này (mili giây, như `GetMessageTime`).
+pub(crate) fn other_key_pressed(state: &Shared, vk: u32, after: bool, typed_at: u32) {
     let Ok(mut s) = state.try_borrow_mut() else {
         return;
     };
     let wanted = Mods::of(s.toggle_key);
     let other = !Mods::key(vk).and(wanted).any() && !chord::is_mask(vk);
+    let all = |mods: Mods| mods.and(wanted) == wanted;
+    // Phím bấm từ lâu thì bàn phím thật lúc này không nói gì về lúc đó, chỉ tin trạng thái phím của luồng.
+    let just_typed = (unsafe { GetTickCount() }.wrapping_sub(typed_at) as i32) < JUST_MS;
+    let held = || after || all(mods_heard()) || just_typed && all(mods_now());
     // Bộ dò không chạy thì không ai xoá dấu này.
-    if other && s.poll_timer != 0 && mods_now().and(wanted) == wanted {
+    if other && s.poll_timer != 0 && held() {
         s.poll.spoil();
+    }
+}
+
+/// Xem [`other_key_pressed`]. Không ai gõ một chữ rồi bấm xong cả hai phím của phím tắt nhanh thế này.
+const JUST_MS: i32 = 50;
+
+/// Các phím bổ trợ đang giữ theo những thông điệp mà luồng này đã lấy ra.
+fn mods_heard() -> Mods {
+    Mods {
+        ctrl: is_down(VK_CONTROL.0),
+        alt: is_down(VK_MENU.0),
+        shift: is_down(VK_SHIFT.0),
+        win: is_down(VK_LWIN.0) || is_down(VK_RWIN.0),
     }
 }
 
@@ -3399,15 +3419,16 @@ fn track_down(state: &Shared, wparam: WPARAM, lparam: LPARAM, asking: bool) {
     let (vk, repeat) = (wparam.0 as u32, is_repeat(lparam));
     let mods = mods_now();
     let now = unsafe { GetTickCount64() };
-    let complete = state
-        .borrow_mut()
-        .toggle
-        .key_down(vk, repeat, mods, wanted, now);
+    let (after, complete) = {
+        let chord = &mut state.borrow_mut().toggle;
+        let after = chord.is_complete();
+        (after, chord.key_down(vk, repeat, mods, wanted, now))
+    };
     if complete && wanted.alt {
         chord::mask_alt();
     }
     if !Mods::key(vk).and(Mods::of(wanted)).any() {
-        other_key_pressed(state, vk);
+        other_key_pressed(state, vk, after, unsafe { GetMessageTime() } as u32);
     } else if !repeat {
         start_poll(state);
     }
