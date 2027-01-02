@@ -232,7 +232,7 @@ if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 $config = 'HKCU:\Software\PhimMoc\Config'; if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
 $oldMethod = (Get-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue).InputMethod
 Set-ItemProperty $config -Name InputMethod -Value (@{ telex = 0; 'don-gian' = 1; vni = 2 }[$Kieu]) -Type DWord
-if ($DoiVe) { Set-ItemProperty $config -Name Trace -Value 1 -Type DWord }
+if ($DoiVe -or $Ca) { Set-ItemProperty $config -Name Trace -Value 1 -Type DWord }
 try {
     $saved = Set-Language 042a
     foreach ($kind in $Kinds) {
@@ -270,18 +270,21 @@ try {
             }
             if ($i -in 15..49) { Write-Host "  (đợi chữ $(($i + 1) * 100) ms)" }
             Check $c[0] $got $want
-            if ($DoiVe) {
-                # Vết chỉ có tên sự kiện và phím bổ trợ, không có chữ đã gõ. Sai thì đổi lại một lần cho ca sau bắt đầu đúng.
+            if ($DoiVe -or $Ca) {
+                # Vết chỉ có tên sự kiện và phím bổ trợ, không có chữ đã gõ. Lần đổi V/E cuối một ca chỉ lộ ra ở ca sau, nên in
+                # cả vết của ca trước. Sai thì đổi lại một lần cho ca sau bắt đầu đúng.
                 if ($got -cne $want) {
-                    Get-Content $trace -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      $_" }
-                    & $exe type-window "hwnd:$($to.Window)" '⇄' $Gap keep | Out-Null
+                    # Lỡ một lần đổi V/E thì mọi ca sau đều sai theo: ba vết đầu là đủ.
+                    if ($script:failed -le 3) { foreach ($t in "$trace.truoc", $trace) { Write-Host "      -- vết"; Get-Content $t -Encoding UTF8 -Tail 150 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      $_" } } }
+                    if ($DoiVe) { & $exe type-window "hwnd:$($to.Window)" '⇄' $Gap keep | Out-Null }
                 }
-                Remove-Item $trace -ErrorAction SilentlyContinue
+                Move-Item $trace "$trace.truoc" -Force -ErrorAction SilentlyContinue
             }
         }
     }
 } finally {
     Remove-ItemProperty $config -Name Trace -ErrorAction SilentlyContinue
+    Remove-Item $trace, "$trace.truoc" -ErrorAction SilentlyContinue
     if ($saved -and $saved -ne '042a') { Set-Language $saved | Out-Null }
     $running | ForEach-Object { if (-not $_.HasExited) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
     # Firefox và LibreOffice tự mở lại mình bằng tiến trình khác: tìm theo thư mục hồ sơ tạm.

@@ -133,7 +133,8 @@ impl Place {
                     _ => before,
                 });
             }
-            Act::Away => self.leave(),
+            // Về lại đúng chỗ cũ: như ứng dụng tự chốt chữ, câu đang gõ vẫn còn nhớ.
+            Act::Away => self.model.key(Key::Cut, self.english),
             Act::Caps => {}
         }
     }
