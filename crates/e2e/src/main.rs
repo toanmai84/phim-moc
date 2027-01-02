@@ -3901,8 +3901,8 @@ fn main() -> ExitCode {
             let arg = |n| std::env::args().nth(n).and_then(|a| a.parse::<u64>().ok());
             let (random, seed) = (arg(2).unwrap_or(60) as usize, arg(3).unwrap_or(7));
             let written = match name {
-                "bang-ma" => run_all(&charsets::run, 0),
-                "viet-hoa" => run_all(&capitals::run, 0),
+                "bang-ma" => run_random_group("bang-ma-san", 0, 0),
+                "viet-hoa" => run_random_group("viet-hoa-san", 0, 0),
                 _ => ExitCode::SUCCESS,
             };
             worse(written, run_random_group(name, random, seed))
@@ -3916,6 +3916,9 @@ fn main() -> ExitCode {
             let name = arg(2);
             run_all(
                 &|host, report| match name.as_str() {
+                    "san" => run_groups(host, report),
+                    "bang-ma-san" => charsets::run(host, report),
+                    "viet-hoa-san" => capitals::run(host, report),
                     "bang-ma" => charsets::random(host, report, random, seed),
                     "viet-hoa" => capitals::random(host, report, random, seed),
                     "rong" => wide::run(host, report, random, seed, from),
@@ -3925,15 +3928,16 @@ fn main() -> ExitCode {
             )
         }
         _ => {
-            let written = run_all(&run_groups, seed);
+            // Tiến trình này không mở cửa sổ nào: nó đứng đợi, cửa sổ của nó sẽ bị Windows coi là treo và giành tiền cảnh.
             [
+                ("san", 0),
                 ("phim", random_cases),
                 ("bang-ma", random_cases / 4),
                 ("viet-hoa", random_cases),
                 ("rong", random_cases),
             ]
             .into_iter()
-            .fold(written, |code, (name, count)| {
+            .fold(ExitCode::SUCCESS, |code, (name, count)| {
                 worse(code, run_random_group(name, count, seed))
             })
         }
