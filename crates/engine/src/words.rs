@@ -30,12 +30,12 @@ const LOOK_ALIKES: &str = "\
 /// Trong các từ trên, những từ mà chữ Việt cùng phím thì ngày nào cũng gõ ("bên", "cả", "quên"),
 /// kể cả tiếng đệm ("í", "ò").
 const EVERYDAY: &str = "\
-    air airs ar arms as bans barn bars bats bee beef been beer boos boson buns burns burst bust cams caps \
+    air airs ar arms as bans barn bars bats bee beef been beer bits boos boson buns burns burst bust cams caps \
     car cars cast cats chaos cheers chest chins congo cow cows cups dad dams dee deeds defends did eps hair \
     hairs hans has hats homo host huts if is its kee lama lars las last lawn lee ler lost lots low macaws \
     mars mas mast mats max maxi maya mets mex mono mons moon mow must nest nets noon nuts of or oro own \
-    queen rays rest roo roots row rust see sets sir six songs sows tans tar tars teen tees theme there \
-    these this thus tins too tor tow trans turf us vary vex wong yens";
+    queen quest rays rest roo roots row rust sachs see sets sir six songs sows tans tar tars teen tees theme there \
+    these this thus tins too tor tow trans turf us vans vars vary vex wong yens";
 
 /// Từ Anh mà người Việt hay chen vào câu tiếng Việt ("shop í sale kìa", "team bên em"): gặp chúng thì chưa
 /// thể nói cả câu là tiếng Anh.

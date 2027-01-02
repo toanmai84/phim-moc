@@ -68,7 +68,8 @@ impl Rescuer {
             .or_else(|| {
                 let (words, last) = line.last_to_english(options)?;
                 Some((words, true, true, Some(last)))
-            })?;
+            })
+            .or_else(|| Some((line.last_to_vietnamese(options)?, true, false, None)))?;
         let old: String = line.words.concat();
         let new: String = words.concat();
         // Chỉ thay phần thật sự khác: phần đầu giữ nguyên thì định dạng ở đó cũng còn nguyên.
@@ -274,6 +275,27 @@ impl<'a> Line<'a> {
         let mut words: Vec<String> = self.words.iter().map(|w| (*w).to_owned()).collect();
         words[last] = word;
         Some((words, keys.into_iter().collect()))
+    }
+
+    /// Chỉ từ cuối cùng gõ nhầm lúc để E, mà nó trùng với một từ tiếng Anh: "trong danh sachs" → "trong danh sách",
+    /// "bấm nuts" → "bấm nút". Đứng ngay sau chữ Việt, và chữ Việt cùng phím phải là chữ hay dùng.
+    fn last_to_vietnamese(&self, options: &Options) -> Option<Vec<String>> {
+        let last = self
+            .words
+            .iter()
+            .rposition(|word| !letters(word).is_empty())?;
+        let before = self.words[last.checked_sub(1)?];
+        let word = self.words[last];
+        let keys = letters(word);
+        let follows = is_accented(before) || is_vietnamese(&letters(before), options);
+        if !follows || ends_sentence(before) || !words::has_everyday_twin(&keys) {
+            return None;
+        }
+        let typed: String = keys.iter().collect();
+        let shown = compose::transform(&keys, options);
+        let mut words: Vec<String> = self.words.iter().map(|w| (*w).to_owned()).collect();
+        words[last] = word.replacen(&typed, &shown, 1);
+        (shown != typed).then_some(words)
     }
 }
 
@@ -579,6 +601,19 @@ mod tests {
         );
     }
 
+    /// Từ cuối gõ nhầm lúc để E mà trùng với một từ tiếng Anh.
+    #[test]
+    fn a_last_word_that_looks_english() {
+        check(
+            &Options::default(),
+            &[
+                ("xoá khỏi danh sachs.", "xoá khỏi danh sách.", true),
+                ("sau đó bấm nuts ", "sau đó bấm nút ", true),
+                ("Cập nhật tất car", "Cập nhật tất cả", true),
+            ],
+        );
+    }
+
     #[test]
     fn a_right_sentence_stays() {
         let options = Options::default();
@@ -589,6 +624,10 @@ mod tests {
             "Anh ở bên em",
             "Em quên mất",
             "team bên em có list",
+            "xoá khỏi danh sách.",
+            "ảnh đã quét",
+            "gỡ bản vá",
+            "shop car",
             "This is the best song",
             "Check the list",
             "cả nhà",
