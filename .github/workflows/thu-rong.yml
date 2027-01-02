@@ -1,4 +1,5 @@
 # Thử rộng, chạy tay hay trên nhánh thử: nhiều hạt giống, nhiều ứng dụng và tình huống hơn cổng phát hành (build.yml).
+# Lời ghi commit có "[chi:nang-cap,cai-thu-msi]" thì chỉ chạy các phần ấy.
 name: thu-rong
 on:
   workflow_dispatch:
@@ -42,6 +43,7 @@ jobs:
 
   # Bo bai thu cua ma nguon, va bam phim that cho phim tat doi V/E.
   bai-thu:
+    if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:bai-thu') || contains(github.event.head_commit.message, ',bai-thu') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -60,6 +62,7 @@ jobs:
 
   # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
   bo-ca-lon:
+    if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:bo-ca-lon') || contains(github.event.head_commit.message, ',bo-ca-lon') }}
     needs: build
     strategy:
       fail-fast: false
@@ -99,6 +102,7 @@ jobs:
           exit $bad
 
   ung-dung:
+    if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:ung-dung') || contains(github.event.head_commit.message, ',ung-dung') }}
     needs: build
     strategy:
       fail-fast: false
@@ -144,6 +148,7 @@ jobs:
           Get-Process | Where-Object MainWindowHandle | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }
 
   cai-thu-msi:
+    if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:cai-thu-msi') || contains(github.event.head_commit.message, ',cai-thu-msi') }}
     needs: build
     strategy:
       fail-fast: false
@@ -168,6 +173,7 @@ jobs:
           & C:\phimmoc-in\msi-inside.ps1
 
   nang-cap:
+    if: ${{ !contains(github.event.head_commit.message, '[chi:') || contains(github.event.head_commit.message, '[chi:nang-cap') || contains(github.event.head_commit.message, ',nang-cap') }}
     needs: build
     strategy:
       fail-fast: false
