@@ -2802,21 +2802,23 @@ fn act_on(state: &Shared, ctx: Option<&ITfContext>, vk: u32, lparam: LPARAM) -> 
     }
 }
 
-/// Từ sắp gõ dính liền một chữ số vừa gõ. Ứng dụng có thể đã xoá ô hay dời con trỏ từ lúc đó, nên hỏi
-/// lại chữ đứng trước, nếu nó cho đọc.
+/// Từ sắp gõ dính liền một chữ số. Hỏi lại chữ đứng trước con trỏ: ứng dụng có thể đã xoá ô hay dời con trỏ từ lúc gõ
+/// chữ số. Ô không cho đọc thì đành tin phím vừa gõ.
 fn is_after_digit(state: &Shared, ctx: &ITfContext) -> bool {
-    {
+    let typed = {
         let s = state.borrow();
-        let digit = s.last_char.is_some_and(|c| c.is_ascii_digit());
-        if !digit || s.last_field != field_id(Some(ctx)) || !s.composed.is_empty() {
+        if !s.composed.is_empty() {
             return false;
         }
-    }
+        let digit = s.last_char.is_some_and(|c| c.is_ascii_digit());
+        digit && s.last_field == field_id(Some(ctx))
+    };
     match char_before(state, ctx) {
         // Đang bận chèn chính chữ số đó.
-        Err(_) => true,
+        Err(_) => typed,
+        // Kể cả khi vừa xoá lùi hay bấm chuột về ngay sau nó.
         Ok(Some(c)) => c.is_ascii_digit(),
-        Ok(None) => !state.borrow().reads_text,
+        Ok(None) => typed && !state.borrow().reads_text,
     }
 }
 
