@@ -45,6 +45,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 # Màn hình tắt thì Windows ngừng vẽ: trình duyệt cập nhật chữ rất trễ và click bị treo, kết quả
 # sai hết. Word và Terminal đọc chữ không qua màn hình nên vẫn thử được.
+Add-Type -Namespace PM -Name Box -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);'
 Add-Type -Namespace PM -Name Screen -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f); [DllImport("dwmapi.dll")] public static extern int DwmFlush(); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("kernel32.dll")] public static extern int GetPackageFullName(IntPtr h, ref uint len, IntPtr name); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string cls, IntPtr title); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);'
 [void][PM.Screen]::SetThreadExecutionState([uint32]2147483651)
 $frame = [Diagnostics.Stopwatch]::StartNew(); [void][PM.Screen]::DwmFlush()
@@ -620,11 +621,18 @@ if ($Apps -contains 'Explorer' -and -not $Ca) {
                 }
                 & $exe type-window $title ("⌦" + $c[0]) $gap keep | Out-Null
                 Start-Sleep -Milliseconds 400
-                # Lúc ô vừa vẽ lại, UI Automation có thể chỉ thấy khung chứa: đọc lại tới khi thấy ô nhập.
-                for ($i = 0; $i -lt 15; $i++) {
-                    $el = [Windows.Automation.AutomationElement]::FocusedElement; $p = $null
-                    if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $got = $p.Current.Value; break }
-                    $got = "(không đọc được: $($el.Current.ClassName))"; Start-Sleep -Milliseconds 100
+                # Lúc ô vừa vẽ lại, UI Automation có thể chỉ thấy khung chứa: đọc lại tới khi thấy ô nhập. Explorer của Windows 10,
+                # Server 2022 không báo từ đang ghép: còn thiếu thì bấm → cho từ cuối được chốt rồi đọc lại.
+                foreach ($turn in 1, 2) {
+                    for ($i = 0; $i -lt 15; $i++) {
+                        $el = [Windows.Automation.AutomationElement]::FocusedElement; $p = $null
+                        if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $got = $p.Current.Value; break }
+                        $native = [IntPtr]$el.Current.NativeWindowHandle
+                        if ($el.Current.ClassName -eq 'Edit' -and $native -ne [IntPtr]::Zero) { $s = New-Object Text.StringBuilder 400; [void][PM.Box]::SendMessageW($native, 13, [IntPtr]400, $s); $got = "$s"; break }
+                        $got = "(không đọc được: $($el.Current.ClassName))"; Start-Sleep -Milliseconds 100
+                    }
+                    if ($got -ceq $c[1] -or $turn -eq 2) { break }
+                    & $exe type-window $title '→' 40 keep | Out-Null; Start-Sleep -Milliseconds 300
                 }
                 if ($got -cne $c[1]) {
                     $edit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Edit)
