@@ -98,6 +98,7 @@ try {
     $script:reference = Registered; Log "      $($script:reference.Count) dòng đăng ký"
     $box = RealTyping 'gõ bằng bản .exe' 'cu'
     Set-ItemProperty 'HKCU:\Software\PhimMoc\Macros' ko 'không'; Set-ItemProperty 'HKCU:\Software\PhimMoc' ToggleKey 858 -Type DWord
+    Set-QuickHotkey 'Ctrl+Alt+K'
     Start-Keeper
     $code = Msi "/i `"$new`"" 'tu-exe' { param($p) Start-Sleep 3; Shot 'tien-do'; Check 'trang cài xong' (Answer 'Đã cài xong Phím Mộc' 8 'cai-xong') $script:front }
     Check 'cài xong' ($code -eq 0) "mã $code"
@@ -107,6 +108,7 @@ try {
     Check 'hết mục gỡ và chương trình của bộ cài .exe' (-not (Test-Path $un) -and -not (Test-Path "$dir\phimmoc-setup.exe"))
     Check 'còn nguyên gõ tắt và cài đặt' ((Macro ko) -eq 'không' -and (Get-ItemProperty 'HKCU:\Software\PhimMoc').ToggleKey -eq 858)
     Remove-ItemProperty 'HKCU:\Software\PhimMoc' ToggleKey
+    Check 'còn phím nóng người dùng đã đổi cho Ô gõ nhanh' ((QuickLink).Hotkey -eq 'Alt+Ctrl+K') (QuickLink).Hotkey
     $h = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEditcu')
     & "$in\e2e-x64.exe" type-window "hwnd:$h" '⌦chaof ' 20 keep | Out-Null
     $got = Read-Box "$env:TEMP\cu.txt" 'chào '; Check 'ứng dụng mở từ trước: vẫn gõ được' ($got -clike '*chào ') "-> '$got' $(Lang $h) $(Front $h)"
@@ -121,6 +123,7 @@ try {
     Remove-Item "$dir\phimmoc-settings.exe"; $was = Hashes
     $code = Msi "/i `"$new`" /qn" 'sua'; Check 'chép lại file thiếu' ($code -eq 0 -and @(Hashes).Count -eq $was.Count + 1) "mã $code"
     Installed-Well 'chạy lại' $version
+    Check 'chạy lại: còn phím nóng đã đổi' ((QuickLink).Hotkey -eq 'Alt+Ctrl+K') (QuickLink).Hotkey
 
     Log '== Bộ cài cũ hơn: phải từ chối và không đụng gì'
     $was = Hashes; $code = Msi "/i `"$old`" /qn" 'lui'; $diff = @(Compare-Object $was (Hashes))
@@ -139,16 +142,21 @@ try {
     Log '== Bộ cài MSI cũ, rồi nâng cấp với cửa sổ nhỏ nhất, ứng dụng đang mở'
     $code = Msi "/i `"$old`" /qn" 'cai-cu'; Check 'cài ngay sau khi gỡ' ($code -eq 0) "mã $code"
     $oldVersion = @(Entries)[0].DisplayVersion; Installed-Well 'bản MSI cũ' $oldVersion
+    Check 'cài mới: Ô gõ nhanh có phím nóng Ctrl+Alt+G' ((QuickLink).Hotkey -eq 'Alt+Ctrl+G') (QuickLink).Hotkey
+    Set-QuickHotkey ''
     $box = RealTyping 'gõ bằng bản MSI cũ' 'cu2'; $was = Hashes
 
     Log '-- nâng cấp mà bước đăng ký hỏng: bản cũ phải còn nguyên'
     $code = Msi "/i `"$broken`" /qn" 'hong-nang-cap'; $diff = @(Compare-Object $was (Hashes) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
     Check 'báo lỗi, file cũ về chỗ' ($code -eq 1603 -and (Broke 'hong-nang-cap') -and -not $diff) "mã $code $($diff -join ', ')"
     Installed-Well 'sau khi nâng cấp hỏng' $oldVersion
+    Check 'sau khi nâng cấp hỏng: phím nóng vẫn bỏ trống như người dùng để' (-not (QuickLink).Hotkey) (QuickLink).Hotkey
 
     Log '-- nâng cấp thật'
     $code = Msi "/i `"$new`" /qb" 'nang-cap'; Check 'không hỏi gì, mã 0' ($code -eq 0) "mã $code"
     Installed-Well 'nâng cấp' $version
+    Check 'nâng cấp: phím nóng vẫn bỏ trống' (-not (QuickLink).Hotkey) (QuickLink).Hotkey
+    Check 'không sót khoá tạm' (-not (Test-Path 'HKLM:\SOFTWARE\PhimMocInstalling'))
     Check 'còn gõ tắt' ((Macro ko) -eq 'không')
     $second = RealTyping 'ứng dụng mở sau khi nâng cấp' 'moi2'
     foreach ($b in $box, $second) { [void]$b.CloseMainWindow(); [void]$b.WaitForExit(5000) }; Start-Sleep 1

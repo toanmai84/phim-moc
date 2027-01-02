@@ -134,6 +134,21 @@ fn steps() -> Vec<Step> {
     // Gỡ có hiện cửa sổ thì hỏi giữ hay xoá cài đặt; gỡ im lặng thì xoá, trừ khi có KEEPSETTINGS=1.
     let asking = "UILevel > 2 AND NOT MsiUIProgressOnly AND NOT KEEPSETTINGS";
     vec![
+        // Cài, sửa lại: bước chuẩn CreateShortcuts (4500) ghi đè mục Ô gõ nhanh, kèm phím nóng người dùng đã đổi.
+        run(
+            "KeepHotkey",
+            user | AS_SYSTEM,
+            "--msi keep-hotkey",
+            INSTALLING,
+            4410,
+        ),
+        run(
+            "GiveHotkeyBack",
+            user | AS_SYSTEM,
+            "--msi give-hotkey-back",
+            INSTALLING,
+            4510,
+        ),
         // Cài: xong phần tệp và registry.
         run("UndoPrepare", undo, "--msi unprepare", INSTALLING, 5010),
         run("Prepare", user, "--msi prepare", INSTALLING, 5020),
@@ -980,6 +995,26 @@ mod tests {
                 assert_eq!(row[1].as_str(), Some("0"));
             }
         }
+    }
+
+    /// Nhớ phím nóng trước khi Windows Installer ghi lại mục trong menu Start, rồi mới đặt lại; cả hai bước phải sau
+    /// lúc chép `phimmoc-settings.exe`, vì chính nó làm việc này.
+    #[test]
+    fn the_hotkey_is_kept_around_the_shortcut_step() {
+        let mut msi = made(&payload(), "2.3.0");
+        let rows = rows(&mut msi, "InstallExecuteSequence");
+        let at = |name: &str| {
+            let row = rows.iter().find(|r| r[0].as_str() == Some(name)).unwrap();
+            row[2].as_int().unwrap()
+        };
+        let order = [
+            "InstallFiles",
+            "KeepHotkey",
+            "CreateShortcuts",
+            "GiveHotkeyBack",
+        ]
+        .map(at);
+        assert!(order.is_sorted(), "{order:?}");
     }
 
     /// Bản mới phải nhận ra đồ của bản cũ. Đổi các mã này là nâng cấp sẽ gỡ nhầm phần vừa cài.

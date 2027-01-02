@@ -55,6 +55,7 @@ try {
     Put 'Modes' 'notepad.exe' 1; Put 'Modes' 'zalo.exe' 0; Put 'Macros' vn 'Việt Nam'; Put 'Macros' hn 'Hà Nội'
     # Các bản tới 2.1.0 từng ghi lại bàn phím đã dùng.
     Set-ItemProperty $root LastSignIn 'thử' -Type String
+    $quick = Test-Path 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Ô gõ nhanh Phím Mộc.lnk'; if ($quick) { Set-QuickHotkey 'Ctrl+Alt+K' }
     $chosen = Chosen; Log "      $chosen"
     $old = Try-Typing "$Doi" 'doicu'; $oldWindow = [P.U]::FindWindowW('PhimMocEditHost', 'PhimMocEditdoicu')
 
@@ -65,6 +66,7 @@ try {
     Check 'một mục gỡ cài đặt' (@(Entries).Count -eq 1) "$(@(Entries).Count)"
     Check 'hai mục trong menu Start' ((StartMenu) -eq 2)
     Check 'phím nóng Ctrl+Shift của Windows vẫn tắt, có trong danh sách bàn phím' ((Hotkey) -eq '3' -and (Langs) -match $clsid) "$(Langs) | '$(Hotkey)'"
+    if ($quick) { Check 'còn phím nóng người dùng đã đổi cho Ô gõ nhanh' ((QuickLink).Hotkey -eq 'Alt+Ctrl+K') (QuickLink).Hotkey }
     Again 'ứng dụng mở từ trước' 'doicu' $oldWindow
     $new = Try-Typing 'ứng dụng mở sau' 'doimoi'
     $p = Pending; Check 'không hẹn xoá nhầm file chính' (-not ($p -match 'PhimMoc\\.*(phimmoc_tsf\.dll|settings\.exe|setup\.exe)$')) ($p -join ', ')

@@ -267,6 +267,9 @@ function Registered {
     $lines; "$(Export-ScheduledTask PhimMoc -ErrorAction SilentlyContinue)" -split '\r?\n'
 }
 function StartMenu { @(Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs' -Filter '*Phím Mộc.lnk').Count }
+# Phím nóng của mục Ô gõ nhanh trong menu Start; người dùng đổi được trong Properties của nó.
+function QuickLink { (New-Object -ComObject WScript.Shell).CreateShortcut('C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Ô gõ nhanh Phím Mộc.lnk') }
+function Set-QuickHotkey([string]$keys) { $l = QuickLink; $l.Hotkey = $keys; $l.Save() }
 function AltShift { Chord @(0xA4, 0x38) @(0xA0, 0x2A) }
 
 # Máy ARM64 của GitHub mở sẵn trang chào "Microsoft account" chiếm tiền cảnh; đóng nó thì tới lượt menu Start.

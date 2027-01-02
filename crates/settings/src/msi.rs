@@ -2,7 +2,7 @@
 //! tác vụ của Windows, danh sách bàn phím của người dùng. Windows Installer chép tệp xong thì gọi
 //! `phimmoc-settings.exe --msi <bước>`, mỗi bước một tiến trình.
 //!
-//! - Chạy bằng tài khoản hệ thống: `add`, `remove`.
+//! - Chạy bằng tài khoản hệ thống: `add`, `remove`, `keep-hotkey`, `give-hotkey-back`.
 //! - Chạy bằng tài khoản đang dùng máy: `prepare`, `unprepare`, `welcome`, `enable`, `leave`, `come-back`, `forget`.
 //!
 //! Thêm `ask` thì được hiện hộp thoại; cài im lặng thì không có.
@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HRESULT, HSTRING, PCWSTR, w};
 
-use crate::config::Result;
+use crate::{config::Result, hotkey};
 
 const OPEN_SETTINGS: i32 = 101;
 const KEEP: i32 = 102;
@@ -263,6 +263,8 @@ pub(crate) fn run(args: &[&str]) -> Option<Result<()>> {
         "unprepare" => user::undo_prepare(),
         "add" => add(),
         "remove" => remove(),
+        "keep-hotkey" => hotkey::keep(),
+        "give-hotkey-back" => hotkey::give_back(),
         "welcome" => welcome(),
         "enable" => enable(has("ask"), has("hide")),
         "leave" => {

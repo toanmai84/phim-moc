@@ -19,6 +19,7 @@
 mod about;
 mod convert;
 mod doctor;
+mod hotkey;
 mod layout;
 mod msi;
 mod quick;
