@@ -59,6 +59,14 @@ jobs:
         run: .\scripts\check.ps1 -Quick
       - name: Bam phim that
         run: cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
+      - name: Nhu truoc khi sua
+        if: always()
+        continue-on-error: true
+        run: |
+          $f = 'crates\tsf\src\service.rs'; $t = [IO.File]::ReadAllText("$pwd\$f")
+          [IO.File]::WriteAllText("$pwd\$f", $t.Replace('const JUST_MS: i32 = 50;', 'const JUST_MS: i32 = i32::MAX;'))
+          git diff --stat
+          cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
 
   # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
   bo-ca-lon:
@@ -67,9 +75,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
-        hat: [301, 302]
+        os: [windows-2022, windows-2025, windows-11-arm]
+        hat: [401, 402, 403]
         ban: [moi]
+        include:
+          - { os: windows-2025, hat: 401, ban: cu }
+          - { os: windows-11-arm, hat: 401, ban: cu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -106,7 +117,18 @@ jobs:
       matrix:
         os: [windows-2025]
         ban: [moi]
-        bai: [an-danh]
+        bai: [explorer, terminal, electron, code, brave, viet-hoa, khay, nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung, doi-ve, an-danh]
+        include:
+          - { os: windows-2022, ban: moi, bai: wordpad }
+          - { os: windows-2022, ban: moi, bai: explorer }
+          - { os: windows-2022, ban: moi, bai: nn-co-dien }
+          - { os: windows-2022, ban: moi, bai: nn-web }
+          - { os: windows-2022, ban: moi, bai: nn-firefox }
+          - { os: windows-11-arm, ban: moi, bai: may-arm }
+          - { os: windows-11-arm, ban: cu, bai: may-arm }
+          - { os: windows-2025, ban: cu, bai: nn-co-dien }
+          - { os: windows-2025, ban: cu, bai: nn-web }
+          - { os: windows-2025, ban: cu, bai: nn-electron }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
