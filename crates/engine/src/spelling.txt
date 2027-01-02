@@ -45,7 +45,7 @@ bạng|||duật phấn|bạn<anh biết cho các có cô cả cậu của giúp 
 bạt|||cật dã giang hoảng hổ khuê khắp lân lên lò lăng lộc lực mạng ngàn nhạc phất sa tai thắng tuấn tư tất xước y|bạc<cờ sòng tiền>
 bả|||vai|bã<buồn cặn>
 bải|bãi|bai bơ bốc chối|hoải hải
-bảng|||a b biểu chữ cân câu cấm cầu d danh dưới ghi hiệu hướng khắc kê lương lảng màu mã mạch mỗi nhãn phân quảng rưỡi số thông thống trắng tuần tên tính uefa việt vàng xếp đen đeo điều điểm đá đấu đếm|bản<cơ kịch nhật phiên>
+bảng|||a b biểu chữ cân câu cấm cầu d danh dưới ghi hiệu hướng khắc kê lương lảng màu mã mạch mỗi nhãn phân quảng rưỡi số thông thống trắng tuần tên tính uefa việt vàng xếp đen đeo điều điểm đá đấu đếm|bản<cơ kịch phiên>
 bảo||họach mách mũ nhằm quỹ răn trỏ đảm|bối dưỡng hiểm hạp hộ lãnh trì tàng tồn vê vệ đảm|bão<cơn>táp
 bấc||cái gió gỗ họ sợi|cũng lùng thấp đèn|bất<hay hơn sự thấy với>bình chấp cứ hạnh hợp khả kì kể kỳ lịch lợi lực mãn ngờ thường tiện tỉnh tử đồng động ổn
 bẩng||||bẩn<dơ>thỉu
@@ -241,7 +241,7 @@ chực||bay chầu chỉ chờ ăn đang đứng|chờ hầu khóc ngoài ngã r
 chựu||||chịu<ai anh có dễ gánh khó không người phải sẽ thể tôi đã>hơn nghe nói nổi sự thua thôi trách đau đi được đựng ảnh
 cong||bẻ bị chạy cong cạnh cựa hoặc hơi khúc kiếm luồng mái mọc mỏ nhị sừng tháp thường uốn đao đuôi đường đỉnh độ|cong cánh dài gấp hình kỳ lên lưng lưỡi mông ngược nét queo quỹ theo thời viên vào vênh vút vẹo xuống đtch đuôi đít đặc|con<bọn thằng đứa>bé bò búp chim chip chuột chó cá cừu dao dê gà gái gấu heo khỉ lợn ma mèo mồi mụ ngựa nhện nít quái quỷ rắn rồng thoi thú thỏ trai tầu vịt điếm đĩ đực
 cun|||cút|cung<hoàng hậu mê nguồn nhà sẽ thể trong tử vào vương được>cấp của nữ thủ và điện
-cuối||bàn chặng câu dòng dịp giọt hàng lần lớp ngày người năm phút phần tháng thở trang tuần tới vào đoạn đầu đến||cúi<>chào xuống đầu
+cuối||bàn chặng câu dòng dịp giọt hàng lần lớp ngày người năm phía phút phần tháng thở trang tuần tới vào đoạn đầu đến ở||cúi<>chào xuống đầu
 cuống||bên cuồng giữa gốc hình không luống mỗi phía phần thắt trên trục tận viêm|cuồng hoa họng lá lưỡi phiếu phổi quýt rốn vé|cuốn<>băng sách sổ
 cuồn||bắp sóng|cuộn|cuồng<cuồng họ>cuồng nhiệt
 cuổm|cuỗm||
@@ -1807,7 +1807,7 @@ tẫy|tẩy||
 tậc||||tật<bệnh tàn>
 tậng||||tận<hãy ngày tới vô đã đến>cùng dụng hưởng mắt thế tuỵ tâm đây
 tắc||bí bế cây lắc nghẽn nguyên phép quy quả tuyệt tích tùng vô ùn|an bật chung cơ cục của duy giao gondor hoạt họng kinh kè lưỡi mạch nghiêm nghẽn ngoại nguồn ngón riêng ruột số thiên thuỷ thở truyền trách tôn tắc tị vàng vô xi xã đơn đường đạo đống ứng|tắt<dập>
-tắt||bật camera châm chớp dập giập gọi lòng lối lửa nút nến phím quên sắp thổi tóm viết vắn vụt đèn đường|bếp bớt camera chuông chế chữ cuộc cái cơn dùm dần hết hệ lò lửa màn máy ngay nghẽn nguồn ngúm ngọn nhạc nó nến penny pha quạt radio sonar sạch the thở tv tập van vòi ánh đi điện đài đám đèn động|tắc<nguyên phép quy>kè
+tắt||bật camera châm chớp dập giập gọi lòng lối lửa nút nến phím quên sắp thổi tóm viết vắn vụt đèn đường|bếp bớt camera chuông chế chữ cuộc cái cơn dùm dần hết hệ lò lửa màn máy ngay nghẽn nguồn ngúm ngọn nhạc nó nến penny pha quạt radio sonar sạch the thở tv tập van vòi ánh đi điện đài đám đèn động|tắc<nguyên quy>kè
 tặn||tiện||tặng<ban quà sẽ trao đã được>cho thưởng
 tặt||||tặc<hải>
 tẽ||||tẻ<buồn lẻ>nhạt
@@ -1886,7 +1886,7 @@ vắn||cáo nói than thở tin vuông|dài tắt|vắng<>mặt
 vẹc||||vẹt<loài>
 vẹng||||vẹn<nguyên trọn>
 vẻ||có dáng làm muôn mỗi nhiều ra rạng trăm tỏ vui vắng vẽ với đượm đủ|buồn bảnh bận bề bối bồn bực chán cáu căng cứng duyên dễ giận giống gầy hiền hoang hài háo hơi hạnh hấp hớn hứng khinh khoái khá khó khôn kiêu lo lúng lơ lạ lộng lừng mặt mệt mỉa nghiêm ngon ngoài nguy ngây ngạc ngạo ngầu ngớ nha nhàm nhá nhé như phấn quen quyến rất sửng thoải thích thô thú trầm trịch tí tệ vang vui vênh êm điên đắt đẹp ốm ổn|vẽ<bản bức hình tranh>tranh
-vẽ||bày bút bản bảng bức chuyên cháu cu cọ dám dạy giấy giỏi hình khéo lớp màu mẫu nghề ngừng nét phấn sĩ sơn thi thuật thích thợ tranh tô tục từng vò xưởng đang đo đã ổng|. anh biếm biểu bí bóng bùa bướm bản bậy bằng bởi bức chi cho chuyện chân chì chút chữ con cái cây dấu em giỏi gì gốc hai hoa hoặc hình khuôn khéo không khổng kiến kỹ lên lông lại minh màu mây móng mũi mấy mẫu mắt mặt một nazca nguệch nhiều nhà nàng nét nó nữa phim phong phác phấn ra rồng son suốt sơ sơn theo thiết thêm trang tranh truyện trên tên tương voi vào vòng vời vừa xong xấu à áo đường được đầy đẹp để đồ đồng ảnh|vẻ<có dáng tỏ vui>vang
+vẽ||bày bút bản bảng bức chuyên cháu cu cọ dám dạy giấy giỏi hình khéo lớp màu mẫu nghề ngừng nét phấn sĩ sơn thi thuật thích thợ tranh tô tục từng vò xưởng đang đo đã ổng|. anh biếm biểu bí bóng bùa bướm bản bậy bằng bởi bức chi cho chuyện chân chì chút chữ con cái cây dấu em giỏi gì gốc hai hoa hoặc hình khung khuôn khéo không khổng kiến kỹ lên lông lưới lược lại minh màu mây móng mũi mấy mẫu mắt mặt một nazca nguệch nhiều nhà nàng nét nó nữa phim phong phác phấn ra rồng son suốt sơ sơn theo thiết thêm trang tranh truyện trên tên tương viền voi vào vòng vời vừa xong xấu à áo ô đường được đầy đẹp để đồ đồng ảnh|vẻ<có dáng tỏ vui>vang
 vếc||||vết<các có dấu là một những>bầm cắn của nứt sẹo thương
 vỉ||cái sai trịnh tử van|khải lãm nướng ruồi thuốc trứng tử việt và đập đến|vĩ<binh cao chiêu cây diên gia hãn hùng khổng người nước quốc sĩ sự thuỷ thật thắng vua điều đại>cầm mô tuyến văn đại độ
 vỉnh|vĩnh||

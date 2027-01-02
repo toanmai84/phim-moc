@@ -294,6 +294,7 @@ const AFTER: &[(&str, &[&str])] = &[
     ),
     ("cast", &["broad", "chrome", "pod", "screen", "voice"]),
     ("cost", &["average", "low", "shipping", "total"]),
+    ("docs", &["google"]),
     (
         "gas",
         &[
@@ -472,9 +473,18 @@ const TET: &[&str] = &[
 /// cả: giữa một câu viết hoa thì đó là chữ Việt. Không ghi chữ hay được viết hoa để nhấn mạnh ("CÓ",
 /// "CẢ", "GÌ", "MÃ", "CÁ", "Á"), kể cả khi trùng với chữ viết tắt.
 const CAPITALS: &[&str] = &[
-    "asap", "asf", "caf", "cis", "dos", "ems", "er", "est", "gas", "gis", "his", "hose", "ics",
-    "ir", "irs", "is", "mes", "mis", "nas", "nes", "nw", "nwa", "os", "osi", "ost", "raf", "rar",
-    "sars", "sas", "sos", "ups", "us", "usaf", "ux", "var", "visa",
+    "ar", "arm", "asap", "asf", "box", "caf", "cis", "dos", "ems", "eof", "eos", "er", "esc",
+    "est", "exo", "gas", "gis", "his", "hose", "ics", "if", "ir", "irs", "is", "mes", "mips",
+    "mis", "misa", "nas", "nes", "nw", "nwa", "or", "os", "osi", "ost", "raf", "rar", "sars",
+    "sas", "sos", "tiff", "ups", "uri", "us", "usaf", "ux", "var", "visa", "xor",
+];
+
+/// Trong các chữ viết tắt trên, những chữ ở đầu dòng cũng nhận ra được, khi từ ngay sau viết thường: "VAR từ chối
+/// bàn thắng", "NAS là gì". Chữ Việt cùng phím ("VẢ", "NÁ") không ai viết hoa cả rồi viết tiếp chữ thường.
+const OPENING_CAPITALS: &[&str] = &[
+    "ar", "arm", "asap", "asf", "ems", "eof", "eos", "esc", "exo", "gas", "gis", "ics", "if",
+    "irs", "mips", "nas", "or", "os", "osi", "ost", "rar", "sars", "sos", "tiff", "uri", "usaf",
+    "var", "xor",
 ];
 
 /// Tên riêng mà chữ Việt cùng phím ("Mảy", "Ló", "Rút") không ai viết hoa giữa câu. Chỉ nhận khi viết hoa
@@ -483,14 +493,14 @@ const CAPITALS: &[&str] = &[
 /// Trước khi thêm: đếm trong văn bản thật xem chữ Việt đó có từng viết hoa ở chỗ như vậy không ("Mã",
 /// "Hán", "Môn", "Lá" thì có).
 const NAMES: &[&str] = &[
-    "bari", "bern", "best", "boer", "chaos", "cosmo", "cox", "dawn", "dow", "gary", "gus", "haas",
-    "horn", "horst", "isar", "kern", "kira", "laos", "laura", "lens", "los", "luis", "lux", "maas",
-    "meuse", "moor", "nero", "queen", "queens", "rama", "rust", "saar", "samar", "sufi", "thorn",
-    "vest", "visa", "vos", "worms",
+    "bari", "bern", "best", "boer", "chaos", "cosmo", "cox", "dawn", "docs", "dow", "gary", "gus",
+    "haas", "horn", "horst", "isar", "kern", "kira", "laos", "laura", "lens", "los", "luis", "lux",
+    "maas", "meuse", "moor", "nero", "queen", "queens", "rama", "rust", "saar", "samar", "sufi",
+    "thorn", "vest", "visa", "vos", "worms",
 ];
 
-/// Tên riêng mà chữ Việt cùng phím ("Mảy", "Lía") không ai viết hoa, kể cả ở đầu câu.
-const SURE_NAMES: &[&str] = &["lisa", "mary"];
+/// Tên riêng mà chữ Việt cùng phím ("Mảy", "Lía", "Mấn") không ai viết hoa, kể cả ở đầu câu. "Esc" là tên phím.
+const SURE_NAMES: &[&str] = &["esc", "lisa", "mary", "masan", "photos"];
 
 /// Chữ viết hoa cả mà chỉ đứng sau các từ này mới là viết tắt.
 const CAPITALS_AFTER: &[(&str, &[&str])] = &[
@@ -499,6 +509,10 @@ const CAPITALS_AFTER: &[(&str, &[&str])] = &[
     ("aff", &["cúp", "giải"]),
     ("gif", &["dạng", "file", "hình", "tệp", "đuôi", "ảnh"]),
 ];
+
+fn opens_as_code(keys: &[char]) -> bool {
+    keys.iter().all(char::is_ascii_uppercase) && is_in(OPENING_CAPITALS, keys)
+}
 
 /// Từ mở đầu câu đã lỡ hiện chữ Việt thì từ ngay sau phải thế nào mới chắc đó là câu Anh.
 struct First {
@@ -1037,7 +1051,9 @@ impl Sentence {
             }
         }
         let doubtful = !raw
-            && (self.start && FIRSTS.iter().any(|f| is_in(&[f.keys], keys)) || is_doubtful(keys));
+            && (self.start
+                && (FIRSTS.iter().any(|f| is_in(&[f.keys], keys)) || opens_as_code(keys))
+                || is_doubtful(keys));
         let vietnamese = (raw && self.is_guess(keys))
             .then(|| compose::transform(keys, options))
             .filter(|word| word != text && self.wants_raw(keys, word, None, false));
@@ -1084,6 +1100,11 @@ impl Sentence {
         let first = FIRSTS
             .iter()
             .find(|f| doubt.known.start && is_in(&[f.keys], &doubt.keys));
+        // "VAR từ chối": giờ mới thấy cả dòng không viết hoa.
+        let code = doubt.known.start
+            && gap == ' '
+            && opens_as_code(&doubt.keys)
+            && keys.iter().all(char::is_ascii_lowercase);
         let sure = if self.quote {
             // Tiếng Việt không có dấu nháy giữa chữ.
             first.is_some() && (is_in(CONTRACTIONS, keys) || is_in(&["s"], keys))
@@ -1098,7 +1119,7 @@ impl Sentence {
                         f.is_before(keys, is_in(LINKS, keys), is_foreign(keys, options))
                     }))
         };
-        sure.then(|| Earlier {
+        (sure || code).then(|| Earlier {
             shown: doubt.shown.clone(),
             keys: doubt.keys.iter().collect(),
             gap,
@@ -1802,6 +1823,40 @@ mod tests {
             ("thees kyr XIX, Louis IX ", "thế kỷ XIX, Louis IX "),
             ("KHOSC AAMF IX ", "KHÓC ẦM Ĩ "),
             ("3 pin AA ", "3 pin AA "),
+        ]);
+    }
+
+    /// Đầu dòng chưa biết cả dòng có viết hoa không: từ sau viết thường thì từ trước là chữ viết tắt.
+    #[test]
+    fn a_line_may_open_with_an_abbreviation() {
+        check(&[
+            ("VAR tuwf choois banf thawngs ", "VAR từ chối bàn thắng "),
+            ("NAS laf gif ", "NAS là gì "),
+            ("xong. GAS tawng gias ", "xong. GAS tăng giá "),
+            ("OR DDAAU ", "Ỏ ĐÂU "),
+            ("GAS LEEN ", "GÁ LÊN "),
+            (
+                "kinhs AR, chip ARM, phims ESC ",
+                "kính AR, chip ARM, phím ESC ",
+            ),
+            ("hamf IF, hamf OR ", "hàm IF, hàm OR "),
+            ("phaanf meemf MISA ", "phần mềm MISA "),
+            ("NUWOWCS MISA ", "NƯỚC MÍA "),
+            ("casi GIF nayf ", "cái GÌ này "),
+        ]);
+    }
+
+    /// Tên phím, tên ứng dụng, tên hãng quen thuộc.
+    #[test]
+    fn everyday_names_are_kept() {
+        check(&[
+            ("baams Esc ", "bấm Esc "),
+            (
+                "mowr Google Docs, Google Photos ",
+                "mở Google Docs, Google Photos ",
+            ),
+            ("Masan vaf Vingroup ", "Masan và Vingroup "),
+            ("noi dosc, docs toor ", "noi dóc, dóc tổ "),
         ]);
     }
 

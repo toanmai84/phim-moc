@@ -68,6 +68,12 @@ const ONE_WORD: &[&str] = &[
 /// Hai từ sau đi với nhau thì từ đầu lại đúng: sửa thành (cột một), chữ đã gõ, từ kế, rồi các từ sau nữa.
 const TAKEN_BACK: &[(&str, &str, &str, &str)] = &[
     ("đặc", "đặt", "biệt", "danh hiệu thự"),
+    (
+        "gián",
+        "dán",
+        "đoạn",
+        "băng chat chữ code ghi link mã nhạc nhật phim thơ trích từ văn đã đầu",
+    ),
     ("truyền", "chuyền", "thông", "minh"),
 ];
 
@@ -399,6 +405,12 @@ impl Nearby {
         last_word(&self.text).map_or_else(String::new, |(_, word)| plain(word))
     }
 
+    /// Ngay trước là một từ rồi dấu chấm, không có dấu cách: "anh.", "backup.tar.".
+    pub(crate) fn ends_with_file_name(&self) -> bool {
+        let name = self.text.strip_suffix('.');
+        name.is_some_and(|name| name.ends_with(|c: char| c.is_alphanumeric() || c == ')'))
+    }
+
     /// Không có chữ nào đứng trước.
     pub(crate) fn open(&mut self) {
         self.known |= self.text.is_empty();
@@ -545,6 +557,13 @@ impl Nearby {
             self.text = format!("{front}{typed} ");
             self.before_fix = None;
             return Some((shown, typed));
+        }
+        // "RAM giữ mã", "CAM kết nối": viết hoa cả mà từ sau viết thường thì là chữ viết tắt, không phải thiếu dấu.
+        if earlier.is_ascii()
+            && Case::of(earlier) == Some(Case::Upper)
+            && Case::of(word) != Some(Case::Upper)
+        {
+            return None;
         }
         // "Lẫn trốn": lúc sửa "lẩn" chỉ mới thấy từ trước, giờ từ sau cho biết chữ gốc đúng.
         let restored = self.before_fix.take().filter(|typed| {
@@ -810,6 +829,25 @@ mod tests {
             "quả chín mùi thơm ",
             "nước mắc lắm ",
             "bà ấy chửa được ba tháng ",
+        ]);
+    }
+
+    /// Cụm hay gặp ở màn hình, tài liệu mà bảng từng sửa nhầm.
+    #[test]
+    fn everyday_office_phrases_stay() {
+        keeps(&[
+            "cập nhật bảng giá, cập nhật bảng lương",
+            "cho phép tắt phím nóng, cho phép tắt máy",
+            "dán đoạn văn vào đây, dán đoạn mã này",
+            "ở cuối đầu vào",
+            "có vẽ khung quanh ô",
+            "RAM giữ mã, CAM kết nối",
+        ]);
+        check(&[
+            ("dán đoạn liên lạc ", "gián đoạn liên lạc "),
+            ("quy tắt ", "quy tắc "),
+            ("có vẽ như ", "có vẻ như "),
+            ("cuối đầu chào ", "cúi đầu chào "),
         ]);
     }
 

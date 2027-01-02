@@ -359,6 +359,9 @@ impl Engine {
                 .wants_raw(&self.keys, &self.shown, next, self.is_final)
                 || self.sentence.is_initial(&self.keys, next)
                 || self.is_taught()
+                || self.nearby.ends_with_file_name()
+                    && english::is_one_of(english::EXTENSIONS, &self.keys)
+                    && !self.sentence.is_typed_again(&self.keys)
                 || compose::is_plural_code(&self.keys, &composed)
                     && !self.sentence.is_typed_again(&self.keys))
             || self.is_vni_code();
@@ -952,6 +955,25 @@ mod tests {
         assert_eq!(engine.current_word(), "hò");
     }
 
+    /// Đuôi tên file dính liền tên.
+    #[test]
+    fn file_extensions_keep_their_letters() {
+        let options = Options::default();
+        for (typed, wanted) in [
+            ("hinhf.gif ", "hình.gif "),
+            ("file backup.tar.gz ", "file backup.tar.gz "),
+            ("taif anh (1).rar ", "tài anh (1).rar "),
+            ("lichj.ics, sources.list ", "lịch.ics, sources.list "),
+            ("phim.ass ", "phim.ass "),
+            // Câu mới thì vẫn là chữ Việt.
+            ("xong. gif ", "xong. gì "),
+            ("... gif ", "... gì "),
+            ("hinhf.ddepj ", "hình.đẹp "),
+        ] {
+            assert_eq!(convert(typed, &options), wanted, "{typed}");
+        }
+    }
+
     /// Phải tự sửa "lít" về "list" một lần thì lần sau khỏi sửa.
     #[test]
     fn a_word_corrected_once_is_remembered() {
@@ -1129,6 +1151,9 @@ mod tests {
                 ("Kitoo Gieesu kiloomets ", "Kitô Giêsu kilômét "),
                 ("kiloomest beetoong NSUWT ", "kilômét bêtông NSƯT "),
                 ("aloo baloo patee caroo gatoo ", "alô balô patê carô gatô "),
+                ("loogarits toopoo niutown ", "lôgarít tôpô niutơn "),
+                ("broom eetilen proopan ", "brôm êtilen prôpan "),
+                ("Peeru Meehicoo Nanoo ", "Pêru Mêhicô Nanô "),
                 ("ximawng kioots ioots viruts ", "ximăng kiốt iốt virút "),
                 ("Arraapj Xeeuts Libawng ", "Ảrập Xêút Libăng "),
                 // Dài hơn một chữ thì không còn là từ mượn.

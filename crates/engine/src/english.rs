@@ -524,6 +524,11 @@ const NUMBERED: &[&str] = &[
     "box", "bus", "host", "list", "post", "row", "test", "tests", "var", "ver",
 ];
 
+/// Đuôi tên file hay gặp mà chữ Việt cùng phím ("gì", "rả", "tả", "lít") không thể viết dính sau dấu chấm.
+pub(crate) const EXTENSIONS: &[&str] = &[
+    "ass", "cer", "gif", "ics", "jar", "list", "rar", "tar", "tex", "war",
+];
+
 /// Mở đầu tên trong mã nguồn: "is_valid", "max_size". "Mã_số" cũng hay được viết liền như vậy, nhưng khi ấy
 /// không ai gõ dấu.
 const BEFORE_UNDERSCORE: &[&str] = &["as", "has", "is", "last", "max", "os", "us"];
