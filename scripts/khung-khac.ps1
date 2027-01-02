@@ -244,7 +244,7 @@ try {
             if ($Only -and $c[0] -notmatch $Only) { continue }
             $want = $c[1]
             # Thanh địa chỉ: Enter là mở trang. Ô một dòng bỏ Enter nên mũi tên đi qua chỗ xuống dòng thì lệch.
-            if ($kind -eq 'firefox-diachi' -and $c[0].Contains('⏎') -or $Ca -and $kind -like '*-dong' -and $c[0] -match '⏎.*[←→]') { continue }
+            if (($kind -eq 'firefox-diachi' -and $c[0].Contains('⏎')) -or ($Ca -and $kind -like '*-dong' -and $c[0] -match '⏎.*[←→]')) { continue }
             if ($kind -like '*-dong') { $want = $want -replace "`n", '' }
             # Trừ Firefox, các khung này nhận chữ qua IMM32, không cho đọc lại chữ đã gõ: từ đầu câu Anh không sửa lại được.
             if ($kind -notlike 'firefox-*') { $want = $want -creplace '^This option', 'Thí option' }
