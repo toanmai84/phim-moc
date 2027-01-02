@@ -88,7 +88,7 @@ fn type_all(host: &mut Host, keys: &[Key]) -> String {
     host.text(0).replace("\r\n", "\r")
 }
 
-pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64) {
+pub(crate) fn run(host: &mut Host, report: &mut Report) {
     const NAME: &str = "viết hoa đầu câu";
     let _ = phimmoc_config::save_macro("ko", "không");
     if !set(host, report, true) {
@@ -181,16 +181,19 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
         report.check(&format!("{NAME}: {name} {saved:?}"), &keys, want, &got);
     }
 
-    // Hạt giống của riêng nhóm này: gõ lại đúng câu của nhóm khác thì bộ gõ coi là người dùng đòi giữ chữ vừa bị sửa.
-    let mut rng = Rng(seed.rotate_left(31) | 1);
-    host.forget_lessons();
-    for _ in 0..random {
-        run_random(host, report, &mut rng);
-    }
     set(host, report, false);
     let got = type_all(host, &keys);
     report.check(&format!("{NAME}: tắt"), &keys, "xong. đi ok. a ", &got);
     host.reset();
+}
+
+pub(crate) fn random(host: &mut Host, report: &mut Report, random: usize, seed: u64) {
+    set(host, report, true);
+    let mut rng = Rng(seed.rotate_left(31) | 1);
+    for _ in 0..random {
+        run_random(host, report, &mut rng);
+    }
+    set(host, report, false);
 }
 
 /// Phím ngẫu nhiên: phải ra đúng như khi người dùng tự giữ Shift ở mỗi chữ đầu câu.

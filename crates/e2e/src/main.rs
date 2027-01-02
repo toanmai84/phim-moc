@@ -1205,22 +1205,6 @@ impl Host {
     }
 }
 
-impl Host {
-    /// Tắt Phím Mộc rồi bật lại: bộ gõ mới tinh, không nhớ người dùng đã dạy gì ở những ca trước. Các ca không đi qua mô
-    /// hình cũng dạy nó, nên trước một loạt ca ngẫu nhiên thì hai bên phải cùng quên.
-    fn forget_lessons(&mut self) {
-        let options = self.taught.options().clone();
-        let done = self
-            .switch_to_english_language()
-            .and_then(|()| self.switch_language());
-        if let Err(e) = done {
-            println!("LỖI: không tắt bật lại được bộ gõ: {e}");
-        }
-        self.reset();
-        self.taught = Engine::new(options);
-    }
-}
-
 /// Số nút V/E (GUID_LBI_INPUTMODE) đang có trong khay ngôn ngữ của luồng này.
 fn langbar_items(host: &Host) -> usize {
     let Ok(mgr) = host.thread_mgr.cast::<ITfLangBarItemMgr>() else {
@@ -3911,34 +3895,104 @@ fn main() -> ExitCode {
         Some("rieng-tu") => ExitCode::SUCCESS,
         // Chỉ một nhóm: `phimmoc-e2e bang-ma 200`, `phimmoc-e2e viet-hoa 200 [hạt giống]`, `phimmoc-e2e rong 400`.
         Some(name @ ("bang-ma" | "viet-hoa" | "rong")) => {
-            let random = std::env::args().nth(2).and_then(|n| n.parse().ok());
-            let group = match name {
-                "bang-ma" => charsets::run,
-                "rong" => wide::run,
-                _ => capitals::run,
+            let arg = |n| std::env::args().nth(n).and_then(|a| a.parse::<u64>().ok());
+            let (random, seed) = (arg(2).unwrap_or(60) as usize, arg(3).unwrap_or(7));
+            let written = match name {
+                "bang-ma" => run_all(&charsets::run, 0),
+                "viet-hoa" => run_all(&capitals::run, 0),
+                _ => ExitCode::SUCCESS,
             };
-            let seed = std::env::args().nth(3).and_then(|n| n.parse().ok());
-            run_all(random.unwrap_or(60), Some(group), seed.unwrap_or(7))
+            worse(written, run_random_group(name, random, seed))
         }
-        _ => run_all(random_cases, None, seed),
+        // Tiến trình con của `run_random_group`.
+        Some("ngau-nhien") => {
+            let arg = |n| std::env::args().nth(n).unwrap_or_default();
+            let random: usize = arg(3).parse().unwrap_or(60);
+            let seed: u64 = arg(4).parse().unwrap_or(7);
+            let from: usize = arg(5).parse().unwrap_or(0);
+            let name = arg(2);
+            run_all(
+                &|host, report| match name.as_str() {
+                    "bang-ma" => charsets::random(host, report, random, seed),
+                    "viet-hoa" => capitals::random(host, report, random, seed),
+                    "rong" => wide::run(host, report, random, seed, from),
+                    _ => random_keys_group(host, report, random, seed),
+                },
+                seed,
+            )
+        }
+        _ => {
+            let written = run_all(&run_groups, seed);
+            [
+                ("phim", random_cases),
+                ("bang-ma", random_cases / 4),
+                ("viet-hoa", random_cases),
+                ("rong", random_cases),
+            ]
+            .into_iter()
+            .fold(written, |code, (name, count)| {
+                worse(code, run_random_group(name, count, seed))
+            })
+        }
     };
     // Sau mọi lượt gõ, kể cả lượt sai: chữ đã gõ không được nằm lại ở đâu.
-    let kept = privacy::check();
-    let code = if code == ExitCode::SUCCESS {
-        kept
-    } else {
+    // Tiến trình con thì để tiến trình mẹ xét.
+    let code = if std::env::args().nth(1).as_deref() == Some("ngau-nhien") {
         code
+    } else {
+        worse(code, privacy::check())
     };
     let key = windows_core::HSTRING::from(test_settings_key());
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &key) };
     code
 }
 
-/// Một nhóm ca, kèm số ca ngẫu nhiên và hạt giống.
-type Group = fn(&mut Host, &mut Report, usize, u64);
+fn worse(a: ExitCode, b: ExitCode) -> ExitCode {
+    if a == ExitCode::SUCCESS { b } else { a }
+}
 
-/// `only`: chỉ chạy nhóm này.
-fn run_all(random_cases: usize, only: Option<Group>, seed: u64) -> ExitCode {
+/// Bộ gõ nhớ điều người dùng dạy (từ vừa sửa lại, chữ vừa đòi giữ) tới khi ứng dụng đóng, và các ca viết sẵn thì dạy nó
+/// nhiều điều mà mô hình không biết. Nên mỗi nhóm ngẫu nhiên chạy trong một tiến trình mới, bộ gõ và mô hình cùng bắt
+/// đầu từ chưa biết gì. Nhóm "rộng" dừng ở lượt đầu tiên có ca sai: chạy tiếp các lượt sau bằng một tiến trình mới nữa.
+fn run_random_group(name: &str, random: usize, seed: u64) -> ExitCode {
+    let mut code = ExitCode::SUCCESS;
+    let mut from = 0;
+    loop {
+        let args = ["ngau-nhien".into(), name.into(), random.to_string()];
+        let out = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(args)
+                .args([seed.to_string(), from.to_string()])
+                .stderr(std::process::Stdio::inherit())
+                .output()
+        });
+        let out = match out {
+            Ok(out) => out,
+            Err(e) => {
+                println!("LỖI: không chạy được nhóm {name}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let said = String::from_utf8_lossy(&out.stdout);
+        print!("{said}");
+        if !out.status.success() {
+            code = ExitCode::FAILURE;
+        }
+        let stopped = said.lines().find_map(|line| {
+            line.strip_prefix(wide::STOPPED)?
+                .trim()
+                .parse::<usize>()
+                .ok()
+        });
+        match stopped {
+            Some(round) => from = round + 1,
+            None => return code,
+        }
+    }
+}
+
+/// Dựng ô thử, bật bộ gõ rồi chạy `groups`.
+fn run_all(groups: &dyn Fn(&mut Host, &mut Report), seed: u64) -> ExitCode {
     // Mô hình tham chiếu không biết chữa câu: các ca khác bấm Ctrl+Shift hai lần liền chỉ là đổi hai lần.
     let _ = phimmoc_config::save(phimmoc_config::rescue_setting(false));
     let mut host = match Host::new() {
@@ -3965,7 +4019,7 @@ fn run_all(random_cases: usize, only: Option<Group>, seed: u64) -> ExitCode {
     }
     host.switch_to(0);
 
-    only.unwrap_or(run_groups)(&mut host, &mut report, random_cases, seed);
+    groups(&mut host, &mut report);
     // Bộ gõ chặn được mọi panic, nên gõ ra đúng chưa chắc là không có lỗi bên trong.
     let faults = phimmoc_config::faults().join("; ");
     report.check("lỗi nội bộ", &[], "", &faults);
@@ -3988,7 +4042,7 @@ fn run_all(random_cases: usize, only: Option<Group>, seed: u64) -> ExitCode {
     }
 }
 
-fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u64) {
+fn run_groups(host: &mut Host, report: &mut Report) {
     let sentences = [
         "Tieengs Vieejt ddepj quas",
         "Hoaf binhf, thuyr thur, khoer khoawns",
@@ -4293,10 +4347,12 @@ fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u
     run_busy_case(host, report);
     run_long_word_case(host, report);
     run_macro_case(host, report);
-    charsets::run(host, report, random_cases / 4, seed);
-    capitals::run(host, report, random_cases, seed);
-    wide::run(host, report, random_cases, seed);
+    charsets::run(host, report);
+    capitals::run(host, report);
+}
 
+/// Các nhóm ca ngẫu nhiên: đối chiếu bộ gõ với mô hình.
+fn random_keys_group(host: &mut Host, report: &mut Report, random_cases: usize, seed: u64) {
     let mut rng = Rng(seed | 1);
     for esc in [false, true] {
         let _ = phimmoc_config::save(phimmoc_config::esc_setting(esc));

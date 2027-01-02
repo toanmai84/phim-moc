@@ -525,7 +525,6 @@ fn choose(host: &mut Host, report: &mut Report, options: &Options) -> bool {
     host.reset();
     let done = saved && reload_settings(host, report);
     host.taught.set_options(options.clone());
-    host.forget_lessons();
     done
 }
 
@@ -596,12 +595,18 @@ fn type_out(host: &mut Host, there: &str, acts: &[Act]) -> (String, String) {
     (want, host.text(0).replace("\r\n", "\r"))
 }
 
-pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64) {
+/// Dòng báo nhóm này dừng ở lượt nào.
+pub(crate) const STOPPED: &str = "[rộng] dừng ở lượt ";
+
+/// Chạy từ lượt `from`, dừng ở lượt đầu tiên có ca sai: từ đó bộ gõ và mô hình có thể đã nhớ khác nhau.
+pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64, from: usize) {
     const EACH: usize = 25;
-    let mut rng = Rng(seed.rotate_left(43) | 1);
     // Trước con trỏ đã có nhiều chữ hơn mức bộ gõ đọc lại.
     let long = "Hôm nay trời đẹp quá, cả nhà cùng đi chơi công viên rồi ghé ăn phở. ".repeat(3);
-    for round in 0..random.div_ceil(EACH) {
+    'rounds: for round in from..random.div_ceil(EACH) {
+        // Mỗi lượt một hạt giống, để chạy lại được từ lượt bất kỳ.
+        let mut rng =
+            Rng((seed.rotate_left(43) ^ (round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)) | 1);
         let options = if round == 0 {
             Options::default()
         } else {
@@ -663,19 +668,21 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
                 let short = shorten(host, there, &acts);
                 println!("     [{name}] dãy đầy đủ: {}", written(&acts));
                 println!("       mong đợi: {want:?}\n       thực tế : {got:?}");
-                host.forget_lessons();
                 let (want, got) = type_out(host, there, &short);
                 if want == got {
-                    println!("       bộ gõ mới bật thì gõ dãy này đúng: lỗi cần cả những ca trước");
+                    println!("       gõ lại dãy này thì đúng: lỗi cần cả những ca trước");
                     report.failed += 1;
-                    continue;
                 }
                 let mark = if there.is_empty() {
                     ""
                 } else {
                     "(sau đoạn dài) "
                 };
-                report.check_text(&name, &format!("{mark}{}", written(&short)), &want, &got);
+                if want != got {
+                    report.check_text(&name, &format!("{mark}{}", written(&short)), &want, &got);
+                }
+                println!("{STOPPED}{round}");
+                break 'rounds;
             } else {
                 report.passed += 1;
             }
@@ -697,7 +704,6 @@ fn shorten(host: &mut Host, there: &str, acts: &[Act]) -> Vec<Act> {
             let mut fewer = best.clone();
             fewer.drain(at..(at + piece).min(best.len()));
             tries += 1;
-            host.forget_lessons();
             let (want, got) = type_out(host, there, &fewer);
             if want != got && !stolen() {
                 best = fewer;

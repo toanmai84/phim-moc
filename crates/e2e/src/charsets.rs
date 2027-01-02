@@ -64,7 +64,7 @@ fn choose(host: &mut Host, report: &mut Report, output: Output) -> bool {
     done
 }
 
-pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64) {
+pub(crate) fn run(host: &mut Host, report: &mut Report) {
     for (output, charset, name) in CHOICES {
         if !choose(host, report, output) {
             report.check(name, &[], "chọn được", "không");
@@ -121,10 +121,24 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
         let _ = phimmoc_config::save(phimmoc_config::rescue_setting(false));
         host.reset();
         reload_settings(host, report);
+    }
+    choose(host, report, Output::Normal);
+    let keys = keys("Vieejt ");
+    for &k in &keys {
+        host.press(k);
+    }
+    report.check("trở về Unicode", &keys, "Việt ", &host.text(0));
+}
 
-        // Hạt giống của riêng nhóm này, xem [`crate::capitals`].
-        let mut rng = Rng(seed.rotate_left(17) | 1);
-        host.forget_lessons();
+/// Phím ngẫu nhiên: mỗi bảng mã phải ra đúng chữ Unicode của mô hình, đổi sang bảng mã ấy.
+pub(crate) fn random(host: &mut Host, report: &mut Report, random: usize, seed: u64) {
+    let mut rng = Rng(seed.rotate_left(17) | 1);
+    for (output, charset, name) in CHOICES {
+        if !choose(host, report, output) {
+            report.check(name, &[], "chọn được", "không");
+            continue;
+        }
+        let encode = |text: &str| convert_charset(text, Charset::Unicode, charset);
         for _ in 0..random {
             let mut keys = random_keys(&mut rng, false);
             // Một chữ VNI có dấu là hai ký tự trong ô: phím xoá lùi của ứng dụng chỉ bỏ ký tự dấu.
@@ -133,9 +147,4 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
         }
     }
     choose(host, report, Output::Normal);
-    let keys = keys("Vieejt ");
-    for &k in &keys {
-        host.press(k);
-    }
-    report.check("trở về Unicode", &keys, "Việt ", &host.text(0));
 }

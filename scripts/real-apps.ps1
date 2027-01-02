@@ -371,7 +371,12 @@ if ($Apps -notcontains 'Notepad') {
     Write-Host '==> Notepad'
     Start-Process notepad.exe
     Start-Sleep 4
-    $np = Get-Process notepad | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    # Máy ARM: Notepad mới mở lần đầu có khi lâu hơn nhiều.
+    for ($i = 0; $i -lt 60; $i++) {
+        $np = Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($np) { break }
+        Start-Sleep -Milliseconds 500
+    }
     # Notepad cổ điển (Windows Server): ô Edit nằm ngay trong cửa sổ, nhận chữ qua IMM32, đọc như Notepad++.
     $script:scintilla = [PM.Screen]::FindWindowEx($np.MainWindowHandle, [IntPtr]::Zero, 'Edit', [IntPtr]::Zero)
     if ($script:scintilla -eq [IntPtr]::Zero) { $script:scintilla = $null }
