@@ -248,6 +248,8 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
                 if starts_sentence(&before, cut) && !blank {
                     raised = Some(c);
                     model.key(Key::Char(c.to_ascii_uppercase()), english);
+                    // Đã chắc là đầu câu mới viết hoa: bộ gõ cho engine biết luôn.
+                    model.engine.opens_text();
                 } else {
                     model.key(key, english);
                 }

@@ -1,6 +1,6 @@
 ﻿# Gõ thật vào các loại ô nhập mà người dùng bộ gõ khác hay báo lỗi: Excel, PowerPoint, ô WinForms
 # và WPF, ô email/mật khẩu/contenteditable/EditContext của trình duyệt, thanh địa chỉ.
-# -VietHoa: thử tự viết hoa đầu câu ở WPF và trình duyệt, thay cho các ca thường. -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
+# -AnDanh: cửa sổ ẩn danh. -VietHoa: thử tự viết hoa đầu câu ở WPF và trình duyệt, thay cho các ca thường. -Only: chỉ các ô này; -Keys: chỉ các ca trình duyệt có dãy phím khớp biểu thức này.
 # Trình duyệt chạy bằng hồ sơ tạm và bị chặn mạng: chữ gõ thử không đi đâu cả. Office đóng không lưu.
 # Chạy từ cửa sổ PowerShell thường (xem real-apps.ps1), sau scripts\e2e.ps1.
 param([string[]]$Apps = @('WinForms', 'WPF', 'Settings', 'Excel', 'PowerPoint', 'Edge', 'Chrome'), [int]$Gap = 20, [string]$Only = '', [string]$Keys = '', [switch]$DaCai, [switch]$VietHoa, [switch]$AnDanh)
@@ -325,6 +325,8 @@ function Test-Browser([string]$name, [string]$proc, [string]$path) {
     foreach ($t in $(if ($VietHoa) { $capital } else { $usual })) {
         if ($Only -and $t[0] -notin ($Only -split ',')) { continue }
         if ($Keys -and $t[1] -notmatch $Keys) { continue }
+        # Cửa sổ ẩn danh, và mọi cửa sổ Brave, chỉ khai mỗi ô là riêng tư (IS_PRIVATE): bộ gõ không biết đó là ô email.
+        if (($AnDanh -or $name -eq 'Brave') -and $t[0] -in 'mail', 'thu' -and $t[2] -ne 'focus') { Write-Host "  [$name $($t[0])] bỏ qua: trình duyệt không cho biết là ô email"; continue }
         Set-Toggle $t[1]
         # Mỗi ca một cửa sổ mới, chặn mạng: mọi tên miền đều không phân giải được.
         # Thanh địa chỉ dùng hồ sơ riêng: chung hồ sơ thì Edge mở lại cửa sổ trang thử của ca trước.
