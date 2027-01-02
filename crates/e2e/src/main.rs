@@ -180,6 +180,9 @@ impl Model {
         let units: Vec<u16> = self.doc.encode_utf16().collect();
         let cut = units.len() >= 128;
         let before = String::from_utf16_lossy(&units[units.len().saturating_sub(128)..]);
+        // Trống có thể là đầu văn bản, cũng có thể là ô giấu chữ: bộ gõ không dám coi là đầu văn bản, nên "củng," đứng
+        // một mình ở đó thì không sửa.
+        self.engine.set_final(before.is_empty());
         self.engine
             .read_before(&before, cut, self.recent.as_deref());
     }
