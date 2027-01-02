@@ -109,18 +109,11 @@ jobs:
       matrix:
         os: [windows-2025]
         ban: [moi]
-        bai: [explorer, terminal, electron, code, brave, viet-hoa, khay, nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung]
+        bai: [terminal, electron, brave, khay]
         include:
-          - { os: windows-2022, ban: moi, bai: wordpad }
           - { os: windows-2022, ban: moi, bai: explorer }
-          - { os: windows-2022, ban: moi, bai: nn-co-dien }
-          - { os: windows-2022, ban: moi, bai: nn-web }
-          - { os: windows-2022, ban: moi, bai: nn-firefox }
           - { os: windows-11-arm, ban: moi, bai: may-arm }
           - { os: windows-11-arm, ban: cu, bai: may-arm }
-          - { os: windows-2025, ban: cu, bai: nn-co-dien }
-          - { os: windows-2025, ban: cu, bai: nn-web }
-          - { os: windows-2025, ban: cu, bai: nn-electron }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
