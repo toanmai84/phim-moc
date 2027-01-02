@@ -1,7 +1,9 @@
 ﻿# Chạy TRÊN MÁY DÙNG MỘT LẦN của GitHub Actions (build.yml): cài bộ cài vừa build rồi gõ phím thật vào các ứng dụng,
 # hoặc đo độ trễ cạnh bản đang phát hành. Bộ cài và chương trình gõ thử nằm sẵn trong thư mục in\.
 # -Bai: man-hinh (chụp cửa sổ ở nhiều cỡ màn hình), notepad, o-nhap, noi-khac, cham, trinh-duyet, firefox, java, gtk, writer, qt-tk, tra-tan
-param([Parameter(Mandatory)][string]$Bai)
+# Thử rộng (thu-rong.yml): explorer, terminal, electron, code, brave, wordpad, viet-hoa, khay, may-arm, và các bài gõ dãy phím ngẫu
+# nhiên nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung. -Hat: hạt giống. -Ban cu: cài bản đang phát hành để so.
+param([Parameter(Mandatory)][string]$Bai, [string]$Hat = '7', [ValidateSet('moi', 'cu')][string]$Ban = 'moi')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -17,8 +19,10 @@ New-Item -ItemType Directory -Force target\x86_64-pc-windows-msvc\release, targe
 Copy-Item in\e2e-x64.exe $e2e
 Copy-Item in\e2e-x86.exe target\i686-pc-windows-msvc\release\phimmoc-e2e.exe
 # Bài tra tấn: dist\ giữ bản đang phát hành, dll-thu.ps1 bật tắt nó cạnh bản mới đã cài.
-if ($Bai -eq 'tra-tan') { Install in\phimmoc-cu.exe } else { Install in\phimmoc-setup.exe }
-foreach ($a in 'x64', 'x86') { Copy-Item "$dir\$a\phimmoc_tsf.dll" "dist\$a" }
+$arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
+if ($Bai -eq 'tra-tan' -or $Ban -eq 'cu') { Install in\phimmoc-cu.exe } else { Install in\phimmoc-setup.exe }
+# Máy ARM64 không có DLL x64 riêng: các bài ở đó chỉ thử bản đã cài (-DaCai).
+if (-not $arm) { foreach ($a in 'x64', 'x86') { Copy-Item "$dir\$a\phimmoc_tsf.dll" "dist\$a" } }
 Copy-Item "$dir\phimmoc-settings.exe" dist
 icacls dist /grant '*S-1-15-2-1:(OI)(CI)(RX)' '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | Out-Null
 if ($Bai -eq 'tra-tan') { Install in\phimmoc-setup.exe }
@@ -71,6 +75,7 @@ function Run([string]$name, [string[]]$with) {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\$name.ps1" @with | Out-Host
     if ($LASTEXITCODE) { $script:bad++ }
 }
+function Get-Electron { New-Item -ItemType Directory -Force C:\electron | Out-Null; npm install electron --prefix C:\electron --no-fund --no-audit 2>&1 | Select-Object -Last 3 | Out-Host }
 switch ($Bai) {
     'man-hinh' { Run man-hinh '-Out', 'C:\anh', '-Setup', 'in\phimmoc-setup.exe' }
     'notepad' { choco install notepadplusplus.install -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Notepad,Notepad++' }
@@ -86,6 +91,46 @@ switch ($Bai) {
     }
     'writer' { choco install libreoffice-fresh -y --no-progress | Select-Object -Last 5; Run khung-khac '-Kinds', 'writer-doan' }
     'qt-tk' { python -m pip install -q PySide6-Essentials; Run khung-khac '-Kinds', 'qt-doan,qt-dong,qt-lag,tk-doan,tk-dong,tk-lag', '-Python', (Get-Command python).Source }
+    'explorer' { Run real-apps '-Apps', 'Explorer', '-DaCai', '-Gaps', '40,12' }
+    'terminal' {
+        if (-not (Get-Command wt.exe -ErrorAction SilentlyContinue)) { choco install microsoft-windows-terminal -y --no-progress | Select-Object -Last 3 }
+        Run real-apps '-Apps', 'Terminal', '-DaCai'
+        Run real-apps '-Apps', 'Terminal', '-DaCai', '-Gaps', '12', '-Ca', "120:$Hat"
+    }
+    'electron' { Get-Electron; Run real-apps '-Apps', 'Electron', '-DaCai' }
+    'code' { choco install vscode -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Code', '-DaCai' }
+    'brave' { choco install brave -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Brave', '-DaCai'; Run o-nhap '-Apps', 'Brave', '-DaCai', '-Only', 'mail,text,ce,ta,chat,muon,chude,diachi' }
+    'wordpad' { Run real-apps '-Apps', 'WordPad', '-DaCai'; Run real-apps '-Apps', 'WordPad', '-DaCai', '-Gaps', '12', '-Ca', "100:$Hat" }
+    'viet-hoa' { Run o-nhap '-Apps', 'WPF,Edge,Chrome', '-VietHoa', '-DaCai' }
+    'khay' { Run khay }
+    'may-arm' {
+        Run real-apps '-Apps', 'Notepad,Edge,Terminal,Explorer', '-DaCai'
+        Run real-apps '-Apps', 'Notepad,Edge,Terminal', '-DaCai', '-Gaps', '40', '-Ca', "60:$Hat"
+        Run noi-khac '-DaCai'
+    }
+    'nn-co-dien' {
+        choco install notepadplusplus.install -y --no-progress | Select-Object -Last 3
+        Run real-apps '-Apps', 'Notepad,Notepad++', '-DaCai', '-Gaps', '4,25', '-Ca', "120:$Hat"
+        Run real-apps '-Apps', 'Notepad,Notepad++', '-DaCai', '-Gaps', '12', '-Ca', "80:$Hat", '-Kieu', 'vni'
+    }
+    'nn-web' {
+        Run real-apps '-Apps', 'Edge,Chrome', '-DaCai', '-Gaps', '4,25', '-Ca', "100:$Hat"
+        Run real-apps '-Apps', 'Chrome', '-DaCai', '-Gaps', '12', '-Ca', "80:$Hat", '-Kieu', 'vni'
+    }
+    'nn-electron' {
+        Get-Electron; choco install vscode brave -y --no-progress | Select-Object -Last 3
+        Run real-apps '-Apps', 'Electron,Code,Brave', '-DaCai', '-Gaps', '4,25', '-Ca', "80:$Hat"
+    }
+    'nn-firefox' {
+        Run khung-khac '-Kinds', 'firefox-diachi', '-DaCai'
+        Run khung-khac '-Kinds', 'firefox-doan,firefox-dong,firefox-ce', '-DaCai', '-Gap', '12', '-Ca', "80:$Hat"
+        Run khung-khac '-Kinds', 'firefox-doan,firefox-diachi', '-DaCai', '-Gap', '4', '-Ca', "60:1$Hat", '-Kieu', 'vni'
+    }
+    'nn-khung' {
+        python -m pip install -q PySide6-Essentials
+        C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-python-gobject' | Select-Object -Last 3
+        Run khung-khac '-Kinds', 'qt-doan,qt-lag,tk-doan,swing-doan,swing-lag,gtk3-doan,gtk4-doan', '-DaCai', '-Gap', '12', '-Ca', "50:$Hat", '-Python', (Get-Command python).Source, '-Java', "$env:JAVA_HOME_21_X64\bin\java.exe", '-Gtk', 'C:\msys64\ucrt64\bin\python.exe'
+    }
     'tra-tan' {
         Write-Host '==> Độ trễ, đo xen kẽ hai bản'; $bad += Compare-Latency
         foreach ($part in 'ro', 'ngam', 'chua-cau', 'go-tat') { & $e2e stress $part; if ($LASTEXITCODE) { $bad++ } }

@@ -3,9 +3,10 @@
 # Cách chạy: .\scripts\khung-khac.ps1 [-Python <python.exe có PySide6 hoặc PyQt6>] [-Java <java.exe 11 trở lên>]
 # [-Gtk <python.exe của MSYS2 có gobject>]. Cần tiền cảnh, chạy sau scripts\e2e.ps1. Thiếu gì thì bỏ qua và nói rõ.
 # Firefox và LibreOffice chạy bằng hồ sơ tạm; Firefox bị chặn mạng.
+# -Ca 60:7, -Kieu vni, -DaCai: như real-apps.ps1. firefox-diachi: thanh địa chỉ của Firefox.
 param([string]$Python = '', [string]$Java = '', [string]$Gtk = '',
     [string[]]$Kinds = @('qt-doan', 'qt-dong', 'qt-lag', 'tk-doan', 'tk-dong', 'tk-lag', 'swing-doan', 'swing-dong', 'swing-lag', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'gtk3-lag', 'gtk4-lag', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
-    [int]$Gap = 20, [string]$Only = '')
+    [int]$Gap = 20, [string]$Only = '', [string]$Ca = '', [string]$Kieu = 'telex', [switch]$DaCai)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -156,6 +157,7 @@ setInterval(()=>{document.title='PhimMocKhung-firefox-'+k+'|'+encodeURIComponent
 '@
 $prefs = @{ 'browser.shell.checkDefaultBrowser' = 'false'; 'browser.aboutwelcome.enabled' = 'false'; 'browser.preonboarding.enabled' = 'false'
     'browser.startup.homepage_override.mstone' = '"ignore"'; 'datareporting.policy.dataSubmissionEnabled' = 'false'; 'toolkit.telemetry.enabled' = 'false'
+    'browser.urlbar.autoFill' = 'false'; 'browser.urlbar.suggest.searches' = 'false'; 'browser.urlbar.trimURLs' = 'false'
     'termsofuse.bypassNotification' = 'true'; 'browser.translations.enable' = 'false'; 'app.update.enabled' = 'false'; 'network.proxy.type' = '1'
     'network.proxy.http' = '"127.0.0.1"'; 'network.proxy.http_port' = '9'; 'network.proxy.ssl' = '"127.0.0.1"'; 'network.proxy.ssl_port' = '9' }
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -176,6 +178,12 @@ $cases = @(
     # Tk từng coi mã của chữ là mã phím: "y" là F10, "t" là F5, "." là Delete, "!" là Page Up.
     @('try: type(xyz). "pqr" - quaf, quyf!', 'try: type(xyz). "pqr" - quà, quỳ!'), @('Vox vix nif, ys ow!', 'Võ vĩ nì, ý ơ!'), @('VieejtⒶ', 'Việt')
 )
+if ($Ca) {
+    $count, $seed = $Ca -split ':'
+    $cases = @(& $exe sinh-ca $count $seed $Kieu | Where-Object { $_ -match "`t" } | ForEach-Object { $p = $_ -split "`t"; , @($p[0], ($p[1] -replace '⏎', "`n")) })
+    if (-not $cases) { Write-Host "Không sinh được dãy phím nào ($Ca)."; exit 2 }
+    Write-Host "$($cases.Count) dãy phím ngẫu nhiên, hạt giống $seed, kiểu $Kieu"
+}
 $running = @(); $skipped = @()
 # Mở cửa sổ thử của một loại. Trả về cửa sổ và cách đọc chữ trong ô; không mở được thì trả về lý do.
 function Open-Kind([string]$kind) {
@@ -184,6 +192,14 @@ function Open-Kind([string]$kind) {
         $path = "$env:ProgramFiles\Mozilla Firefox\firefox.exe"; if (-not (Test-Path $path)) { return 'chưa cài Firefox' }
         $home2 = "$tmp\$kind"; New-Item -ItemType Directory $home2 | Out-Null
         [IO.File]::WriteAllLines("$home2\user.js", @($prefs.GetEnumerator() | ForEach-Object { "user_pref(`"$($_.Key)`", $($_.Value));" }), $utf8)
+        if ($kind -eq 'firefox-diachi') {
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $script:running += Start-Process $path -ArgumentList '-no-remote', '-profile', "`"$home2`"", 'about:blank' -PassThru
+            for ($i = 0; $i -lt 300 -and -not ($h = [Khung]::Find('Mozilla Firefox')).ToInt64(); $i++) { Start-Sleep -Milliseconds 100 }
+            if (-not $h.ToInt64()) { return 'không thấy cửa sổ Firefox' }
+            Start-Sleep 4; & $exe type-window "hwnd:$h" 'Ⓛ' 40 keep | Out-Null
+            return @{ Window = $h; Read = { $p = $null; try { $el = [Windows.Automation.AutomationElement]::FocusedElement; if ($el.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $p.Current.Value } else { "(không đọc được: $($el.Current.Name))" } } catch { '(không đọc được)' } }.GetNewClosure() }
+        }
         $script:running += Start-Process $path -ArgumentList '-no-remote', '-profile', "`"$home2`"", "`"file:///$($tmp -replace '\\', '/')/o.html#$($kind -replace '.*-')`"" -PassThru
         for ($i = 0; $i -lt 300 -and -not ($h = [Khung]::Find("PhimMocKhung-$kind|")).ToInt64(); $i++) { Start-Sleep -Milliseconds 100 }
         if (-not $h.ToInt64()) { return 'không thấy cửa sổ Firefox' }
@@ -209,7 +225,10 @@ function Open-Kind([string]$kind) {
     # Tệp có khi đang được ghi dở đúng lúc này.
     @{ Window = $h; Read = { for ($i = 0; ; $i++) { try { return [IO.File]::ReadAllText($file) } catch { if ($i -ge 150) { throw }; Start-Sleep -Milliseconds 20 } } }.GetNewClosure() }
 }
-& "$PSScriptRoot\dll-thu.ps1"
+if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
+$config = 'HKCU:\Software\PhimMoc\Config'; if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
+$oldMethod = (Get-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue).InputMethod
+Set-ItemProperty $config -Name InputMethod -Value (@{ telex = 0; 'don-gian' = 1; vni = 2 }[$Kieu]) -Type DWord
 try {
     $saved = Set-Language 042a
     foreach ($kind in $Kinds) {
@@ -224,9 +243,12 @@ try {
         foreach ($c in $cases) {
             if ($Only -and $c[0] -notmatch $Only) { continue }
             $want = $c[1]
+            # Thanh địa chỉ: Enter là mở trang. Ô một dòng bỏ Enter nên mũi tên đi qua chỗ xuống dòng thì lệch.
+            if ($kind -eq 'firefox-diachi' -and $c[0].Contains('⏎') -or $Ca -and $kind -like '*-dong' -and $c[0] -match '⏎.*[←→]') { continue }
             if ($kind -like '*-dong') { $want = $want -replace "`n", '' }
             # Trừ Firefox, các khung này nhận chữ qua IMM32, không cho đọc lại chữ đã gõ: từ đầu câu Anh không sửa lại được.
             if ($kind -notlike 'firefox-*') { $want = $want -creplace '^This option', 'Thí option' }
+            # Câu Anh, câu viết sai chính tả thì hai loại ô ra khác nhau; dãy sinh ngẫu nhiên đã bỏ những dãy ấy.
             # Writer tự đổi dấu nháy thẳng thành nháy cong.
             if ($kind -like 'writer-*' -and $want.Contains('"')) { continue }
             if ($kind -like 'writer-*') { $want = $want -replace "'", [string][char]0x2019 }
@@ -252,7 +274,8 @@ try {
     # Firefox và LibreOffice tự mở lại mình bằng tiến trình khác: tìm theo thư mục hồ sơ tạm.
     $leaf = Split-Path $tmp -Leaf
     @(Get-CimInstance Win32_Process -Filter "Name='firefox.exe' OR Name='soffice.exe' OR Name='soffice.bin'") | Where-Object { "$($_.CommandLine)".Contains($leaf) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    & "$PSScriptRoot\dll-thu.ps1" -Off
+    if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" -Off }
+    if ($null -eq $oldMethod) { Remove-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue } else { Set-ItemProperty $config -Name InputMethod -Value $oldMethod -Type DWord }
     Start-Sleep -Milliseconds 800; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 $crashes = & "$PSScriptRoot\sap.ps1" -Since $started

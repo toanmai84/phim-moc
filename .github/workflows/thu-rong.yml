@@ -1,0 +1,175 @@
+# Thử rộng, chạy tay hay trên nhánh thử: nhiều hạt giống, nhiều ứng dụng và tình huống hơn cổng phát hành (build.yml).
+name: thu-rong
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/thu-dien-rong-*']
+permissions:
+  contents: read
+concurrency:
+  group: thu-rong-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: powershell
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,i686-pc-windows-msvc,aarch64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit 1 }
+          rustup default 1.100.1
+      - name: Dong goi bo cai
+        run: .\scripts\build-setup.ps1
+      - name: Gom lai
+        run: |
+          New-Item -ItemType Directory thu | Out-Null
+          foreach ($a in @('x64', 'x86_64'), @('x86', 'i686'), @('arm64', 'aarch64')) { Copy-Item "target\$($a[1])-pc-windows-msvc\release\phimmoc-e2e.exe" "thu\e2e-$($a[0]).exe" }
+          Copy-Item dist\phimmoc-setup.exe, dist\phimmoc.msi, scripts\*.ps1 thu
+          .\scripts\msi-thu.ps1 -Out thu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: thu-rong
+          path: thu
+          if-no-files-found: error
+          retention-days: 7
+
+  # Bo bai thu cua ma nguon, va bam phim that cho phim tat doi V/E.
+  bai-thu:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit 1 }
+          rustup default 1.100.1
+      - name: Kiem tra nhanh
+        run: .\scripts\check.ps1 -Quick
+      - name: Bam phim that
+        run: cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
+
+  # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
+  bo-ca-lon:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+        hat: [101, 102, 103]
+        ban: [moi]
+        include:
+          - { os: windows-2025, hat: 101, ban: cu }
+          - { os: windows-11-arm, hat: 101, ban: cu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: C:\phimmoc-in
+          merge-multiple: true
+      - name: Ban 2.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe
+      - name: Cai roi go
+        run: |
+          & C:\phimmoc-in\may-github.ps1
+          $p = Start-Process C:\phimmoc-in\${{ matrix.ban == 'cu' && 'phimmoc-cu.exe' || 'phimmoc-setup.exe' }} '--install --silent' -PassThru -Wait
+          if ($p.ExitCode) { throw "ma $($p.ExitCode)" }
+          Start-Sleep 20
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $bad = 0
+          $archs = @('x64', 'x86') + @(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' })
+          foreach ($a in $archs) {
+            & "C:\phimmoc-in\e2e-$a.exe" 800 ${{ matrix.hat }}; if ($LASTEXITCODE) { $bad++ }
+          }
+          exit $bad
+
+  ung-dung:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+        ban: [moi]
+        bai: [explorer, terminal, electron, code, brave, viet-hoa, khay, nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung]
+        include:
+          - { os: windows-2022, ban: moi, bai: wordpad }
+          - { os: windows-2022, ban: moi, bai: explorer }
+          - { os: windows-2022, ban: moi, bai: nn-co-dien }
+          - { os: windows-2022, ban: moi, bai: nn-web }
+          - { os: windows-2022, ban: moi, bai: nn-firefox }
+          - { os: windows-11-arm, ban: moi, bai: may-arm }
+          - { os: windows-11-arm, ban: cu, bai: may-arm }
+          - { os: windows-2025, ban: cu, bai: nn-co-dien }
+          - { os: windows-2025, ban: cu, bai: nn-web }
+          - { os: windows-2025, ban: cu, bai: nn-electron }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: in
+          merge-multiple: true
+      - name: Ban 2.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v2.3.0 --pattern phimmoc-setup.exe --output in\phimmoc-cu.exe
+      - name: Cai roi go
+        run: |
+          .\scripts\may-github.ps1
+          .\scripts\actions-go-that.ps1 -Bai ${{ matrix.bai }} -Ban ${{ matrix.ban }} -Hat ${{ github.run_number }}
+      - name: Anh man hinh
+        if: failure()
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('C:\man-hinh.png')
+          Get-Process | Where-Object MainWindowHandle | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }
+
+  nang-cap:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        doi: [v1.5.0, v2.0.0, v2.1.0, v2.2.1]
+        cach: ['']
+        include:
+          - { os: windows-2025, doi: v2.1.0, cach: -Msi }
+          - { os: windows-2022, doi: v2.2.1, cach: -Msi }
+          - { os: windows-11-arm, doi: v2.2.1, cach: '' }
+          - { os: windows-11-arm, doi: v2.3.0, cach: -Msi }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: C:\phimmoc-in
+          merge-multiple: true
+      - name: Cac ban cu
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download ${{ matrix.doi }} --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-doi.exe; if ($LASTEXITCODE) { exit 1 }
+          gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe; exit $LASTEXITCODE
+      - name: Nang cap, lui, go
+        run: |
+          New-Item -ItemType Directory C:\phimmoc-out | Out-Null
+          & C:\phimmoc-in\may-github.ps1
+          & C:\phimmoc-in\nang-cap.ps1 -Doi ${{ matrix.doi }} ${{ matrix.cach }}

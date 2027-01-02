@@ -17,11 +17,14 @@
 #
 # Cần DLL mới đã nằm trong dist\ (chạy scripts\e2e.ps1 trước).
 # Cách chạy: .\scripts\real-apps.ps1
+# -Ca 60:7: thay các ca viết sẵn bằng 60 dãy phím ngẫu nhiên, hạt giống 7 (`phimmoc-e2e sinh-ca`). -Kieu vni, don-gian: kiểu
+# gõ của các dãy ấy. -DaCai: thử bản đã cài thay cho dist\.
 param(
     # Khoảng cách giữa hai lần bấm/nhả phím (ms); nhỏ = gõ nhanh.
     [string[]]$Gaps = @('80', '15', '5'),
     # Ứng dụng cần thử.
     [string[]]$Apps = @('Notepad', 'Edge', 'Chrome', 'Word', 'Notepad++', 'Terminal', 'Explorer'),
+    [string]$Ca = '', [string]$Kieu = 'telex', [switch]$DaCai,
     # Chỉ chạy các ca có phím gõ khớp biểu thức này (bỏ qua ca click), để thử nhanh.
     [string]$Only = ''
 )
@@ -33,7 +36,7 @@ $Apps = @($Apps -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Gaps = @($Gaps -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if (-not $Gaps -or $Gaps -notmatch '^\d{1,3}$') { Write-Host "Khoảng cách phím không hợp lệ: $($Gaps -join ', ') (0 tới 999 ms)."; exit 2 }
 [int[]]$Gaps = $Gaps
-$known = 'Notepad', 'Edge', 'Chrome', 'Word', 'Notepad++', 'Terminal', 'Explorer'
+$known = 'Notepad', 'Edge', 'Chrome', 'Word', 'Notepad++', 'Terminal', 'Explorer', 'Brave', 'Electron', 'Code', 'WordPad'
 $unknown = @($Apps | Where-Object { $_ -notin $known })
 if ($unknown -or -not $Apps) { Write-Host "Không biết ứng dụng: $($unknown -join ', '). Chọn trong: $($known -join ', ')."; exit 2 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -103,6 +106,12 @@ $clicks = @(
     @('xin chaof banj', 4, 'aa', 'xin âchào bạn')
 )
 
+if ($Ca) {
+    $count, $seed = $Ca -split ':'
+    $cases = @(& $exe sinh-ca $count $seed $Kieu | Where-Object { $_ -match "`t" } | ForEach-Object { $p = $_ -split "`t"; , @($p[0], ($p[1] -replace '⏎', "`n").TrimEnd("`n")) })
+    if (-not $cases) { Write-Host "Không sinh được dãy phím nào ($Ca)."; exit 2 }
+    Write-Host "$($cases.Count) dãy phím ngẫu nhiên, hạt giống $seed, kiểu $Kieu"
+}
 if ($Only) {
     $cases = @($cases | Where-Object { $_[0] -match $Only })
     $clicks = @()
@@ -112,9 +121,11 @@ if ($Only) {
 # có nhãn "phimmoc-input" của trang thử trên Edge.
 function Read-EditText([IntPtr]$hwnd) {
     if ($script:word) { return $script:wordDoc.Content.Text }
-    if ($script:scintilla) {
+    if ($script:textFile) { for ($i = 0; $i -lt 50; $i++) { try { return [IO.File]::ReadAllText($script:textFile) } catch { Start-Sleep -Milliseconds 20 } }; return $null }
+    $plainBox = if ($script:scintilla) { $script:scintilla } else { $script:box }
+    if ($plainBox) {
         $sb = New-Object Text.StringBuilder 4096
-        [void][PM.Screen]::SendMessage($script:scintilla, 0xD, [IntPtr]4096, $sb)
+        [void][PM.Screen]::SendMessage($plainBox, 0xD, [IntPtr]4096, $sb)
         return $sb.ToString()
     }
     $win = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
@@ -169,15 +180,18 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     # Chromium chỉ dựng cây UI Automation khi được hỏi lần đầu: chờ thấy ô soạn thảo.
     for ($i = 0; $i -lt 25 -and $null -eq (Read-EditText $hwnd); $i++) { Start-Sleep -Milliseconds 200 }
     # Chromium tự chèn ký tự bơm lúc đang gõ dở, không đưa tới bộ gõ (đã ghi vết): bỏ ca đó.
-    $mine = @($cases | Where-Object { $name -notin 'Edge', 'Chrome' -or $_[0] -notmatch '\SⓊ' })
+    $mine = @($cases | Where-Object { $name -notin 'Edge', 'Chrome', 'Brave', 'Electron', 'Code' -or $_[0] -notmatch '\SⓊ' })
+    # Ca sinh ngẫu nhiên: ô nào cũng phải ra như nhau.
+    if ($Ca) { $random = $mine }
     # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại hay sửa lại từ đã chốt được.
     if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option|^nhaf yeen' }) }
+    if ($Ca) { $mine = $random }
     foreach ($want in $Gaps) {
     foreach ($c in $mine) {
         # Notepad mới tự rớt chữ gõ thẳng khi phím cách nhau 5 ms, cả với bàn phím tiếng Anh (đo 11/40 lượt).
         $gap = if ($name -eq 'Notepad' -and $c[0].StartsWith('⇄')) { [Math]::Max(40, $want) } else { $want }
         # Notepad++ hiện từ đang gõ trong ô riêng, chỉ đưa vào văn bản khi chốt: bấm → để chốt.
-        $end = if ($script:scintilla) { '→' } else { '' }
+        $end = if ($script:scintilla -or $script:textFile) { '→' } else { '' }
         & $exe type-window $title ("⌦" + $c[0] + $end) $gap keep
         if ($LASTEXITCODE -ne 0) { Write-Host "  [$name] dừng: không gõ được"; $script:failed++; return }
         # Notepad có lúc khựng 300 ms rồi mới nhận nốt mấy phím cuối: chờ tới 1 giây mới kết luận.
@@ -186,6 +200,8 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
             $got = Get-Normalized (Read-EditText $hwnd)
             if ($got -ceq $c[1] -or ($script:word -and (Get-WordCaps $c[1]) -ceq $got)) { break }
         }
+        # Có ứng dụng vẫn đang nhận nốt các phím cuối: chữ còn đổi thì đợi tiếp.
+        for ($try = 0; $try -lt 12 -and $got -cne $c[1]; $try++) { $old = $got; Start-Sleep -Milliseconds 400; $got = Get-Normalized (Read-EditText $hwnd); if ($got -ceq $old -and $try -gt 1) { break } }
         if ($got -ceq $c[1] -or ($script:word -and (Get-WordCaps $c[1]) -ceq $got)) {
             Write-Host "  [$name $gap ms] đúng: $($c[0]) -> $got"
         } else {
@@ -194,7 +210,8 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
         }
     }
     }
-    foreach ($c in $(if (-not $script:scintilla -and -not $screenOff) { $clicks })) {
+    if ($Ca) { & $exe type-window $title "⌦" | Out-Null; return }
+    foreach ($c in $(if (-not $script:scintilla -and -not $script:box -and -not $script:textFile -and -not $screenOff) { $clicks })) {
         & $exe type-window $title ("⌦" + $c[0]) 40 keep | Out-Null
         Start-Sleep -Milliseconds 300
         # Trình duyệt có lúc chưa kịp trả lời vị trí chữ: hỏi lại, đừng tính là gõ sai.
@@ -257,13 +274,13 @@ function Set-Language([string]$Id) {
 }
 $listed = Get-ChildItem 'HKCU:\Control Panel\International\User Profile' | ForEach-Object Property
 if (-not ($listed -like '042a:{470C6CE7-*')) { Write-Host 'Phím Mộc chưa có trong danh sách bàn phím: chạy scripts\them-ban-phim.ps1 trước.'; exit 2 }
-& "$PSScriptRoot\dll-thu.ps1"
+if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 $savedLanguage = Set-Language '042a'
 if (-not $savedLanguage) { & "$PSScriptRoot\dll-thu.ps1" -Off; Write-Host 'Không chuyển được sang bàn phím Phím Mộc (đã thêm vào danh sách bàn phím chưa?).'; exit 2 }
 
 # Chế độ V/E đã nhớ của các ứng dụng thử: tạm bỏ (về tiếng Việt), xong thì trả lại.
 $appsKey = 'HKCU:\Software\PhimMoc\Modes'
-$testExes = 'notepad.exe', 'msedge.exe', 'chrome.exe', 'winword.exe', 'notepad++.exe', 'windowsterminal.exe', 'explorer.exe'
+$testExes = 'notepad.exe', 'msedge.exe', 'chrome.exe', 'winword.exe', 'notepad++.exe', 'windowsterminal.exe', 'explorer.exe', 'brave.exe', 'electron.exe', 'code.exe', 'wordpad.exe'
 $savedModes = @{}
 foreach ($e in $testExes) {
     $v = (Get-ItemProperty $appsKey -Name $e -ErrorAction SilentlyContinue).$e
@@ -275,7 +292,7 @@ if ($null -ne $savedTone) { Remove-ItemProperty $settings -Name OldToneStyle }
 $savedMethod = (Get-ItemProperty $settings -Name InputMethod -ErrorAction SilentlyContinue).InputMethod
 # Chỉ tạo khoá khi chưa có (New-Item -Force trên khoá có sẵn sẽ xoá sạch giá trị cũ).
 if (-not (Test-Path $settings)) { New-Item $settings -Force | Out-Null }
-Set-ItemProperty $settings -Name InputMethod -Value 0 -Type DWord
+Set-ItemProperty $settings -Name InputMethod -Value (@{ telex = 0; 'don-gian' = 1; vni = 2 }[$Kieu]) -Type DWord
 $savedToggle = (Get-ItemProperty $settings -Name ToggleKey -ErrorAction SilentlyContinue).ToggleKey
 Set-ItemProperty $settings -Name ToggleKey -Value 0 -Type DWord
 
@@ -352,7 +369,7 @@ if ($Apps -notcontains 'Notepad') {
     if ($script:scintilla -eq [IntPtr]::Zero) { $script:scintilla = $null }
     try { Test-App 'Notepad' $np.MainWindowHandle }
     finally { $old = $script:scintilla; $script:scintilla = $null }
-    if (-not $old) { Test-Menu $np.MainWindowHandle }
+    if (-not $old -and -not $Ca) { Test-Menu $np.MainWindowHandle }
     Stop-Process -Id $np.Id -Force
 }
 
@@ -363,7 +380,10 @@ $page = Join-Path $tmp 'type.html'
 Set-Content -Path $page -Encoding utf8 -Value '<!doctype html><meta charset="utf-8"><title>PhimMocTypeTest</title><textarea aria-label="phimmoc-input" autofocus style="width:90vw;height:60vh"></textarea>'
 $browsers = @(
     @('Edge', 'msedge', 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', '--inprivate'),
-    @('Chrome', 'chrome', 'C:\Program Files\Google\Chrome\Application\chrome.exe', '--incognito')
+    @('Chrome', 'chrome', 'C:\Program Files\Google\Chrome\Application\chrome.exe', '--incognito'),
+    @('Brave', 'brave', 'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe', '--incognito'),
+    # Ứng dụng Electron nhỏ nhất: một cửa sổ mở đúng trang thử (`npm install electron`, xem actions-go-that.ps1).
+    @('Electron', 'electron', 'C:\electron\node_modules\electron\dist\electron.exe', '')
 )
 # CalculateNativeWinOcclusion: có lúc Chrome tưởng cửa sổ thử bị che nên không vẽ trang, không có ô để gõ.
 foreach ($b in $browsers) {
@@ -372,7 +392,14 @@ foreach ($b in $browsers) {
     if (-not (Test-Path $path)) { Write-Host "==> Bỏ qua ${name}: chưa cài"; continue }
     Write-Host "==> $name"
     $profileDir = Join-Path $tmp "profile-$proc"
+    if ($name -eq 'Electron') {
+        New-Item -ItemType Directory -Force $profileDir | Out-Null
+        Set-Content "$profileDir\package.json" '{"name":"phimmoc-thu","main":"main.js"}' -Encoding ascii
+        Set-Content "$profileDir\main.js" "const {app,BrowserWindow}=require('electron');app.setPath('userData',__dirname+'/du-lieu');app.whenReady().then(()=>{app.setAccessibilitySupportEnabled(true);new BrowserWindow({width:900,height:600}).loadFile(process.argv[2])})" -Encoding ascii
+        Start-Process $path -ArgumentList "`"$profileDir`"", "`"$page`""
+    } else {
     Start-Process $path -ArgumentList "--user-data-dir=`"$profileDir`"", $private, '--no-first-run', '--no-default-browser-check', '--disable-features=CalculateNativeWinOcclusion', "--app=file:///$($page -replace '\\','/')"
+    }
     $win = $null
     # Lần mở đầu tiên trên máy vừa dựng có khi mất hơn nửa phút.
     for ($i = 0; $i -lt 120 -and -not $win; $i++) {
@@ -436,6 +463,49 @@ if ($Apps -notcontains 'Notepad++') {
     finally { $script:scintilla = $null; Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
 }
 
+# WordPad (Windows Server 2022, Windows 10): RichEdit của Windows, có TSF.
+if ($Apps -contains 'WordPad') {
+    $wp = 'C:\Program Files\Windows NT\Accessories\wordpad.exe'
+    if (-not (Test-Path $wp)) { Write-Host '==> Bỏ qua WordPad: Windows này không có' }
+    else {
+        Write-Host '==> WordPad'
+        $p = Start-Process $wp -PassThru
+        for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 300; $p.Refresh() }
+        Start-Sleep 2
+        $rich = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'RICHEDIT50W'
+        $el = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).FindFirst('Descendants', $rich)
+        if (-not $el) { Write-Host '  [WordPad] SAI : không thấy ô soạn thảo'; $script:failed++ }
+        else {
+            $script:box = [IntPtr]$el.Current.NativeWindowHandle
+            try { Test-App 'WordPad' $p.MainWindowHandle } finally { $script:box = $null }
+        }
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# VS Code: ô soạn thảo EditContext của Chromium, tự lưu tệp sau mỗi phím để đọc chữ.
+if ($Apps -contains 'Code') {
+    $code = @("$env:ProgramFiles\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $code) { Write-Host '==> Bỏ qua VS Code: chưa cài' }
+    else {
+        Write-Host "==> VS Code $((Get-Item $code).VersionInfo.ProductVersion)"
+        $home2 = Join-Path $tmp 'code'; New-Item -ItemType Directory -Force "$home2\User" | Out-Null
+        [IO.File]::WriteAllText("$home2\User\settings.json", '{"files.autoSave":"afterDelay","files.autoSaveDelay":60,"files.eol":"\n","files.encoding":"utf8","editor.quickSuggestions":{"other":"off","comments":"off","strings":"off"},"editor.suggestOnTriggerCharacters":false,"editor.wordBasedSuggestions":"off","editor.inlineSuggest.enabled":false,"editor.acceptSuggestionOnEnter":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.autoSurround":"never","editor.autoIndent":"none","telemetry.telemetryLevel":"off","update.mode":"none","extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"workbench.startupEditor":"none","workbench.tips.enabled":false,"security.workspace.trust.enabled":false,"chat.disableAIFeatures":true,"window.titleBarStyle":"native"}')
+        $file = Join-Path $tmp 'phimmoc-code.txt'; [IO.File]::WriteAllText($file, '')
+        Start-Process $code -ArgumentList "--user-data-dir=`"$home2`"", "--extensions-dir=`"$home2\ext`"", '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--new-window', "`"$file`""
+        $win = $null
+        for ($i = 0; $i -lt 180 -and -not $win; $i++) { Start-Sleep -Milliseconds 500; $win = Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*phimmoc-code*' } | Select-Object -First 1 }
+        Start-Sleep 6
+        if (-not $win) { Write-Host '  [Code] không thấy cửa sổ thử'; $script:failed++ }
+        else {
+            $script:textFile = $file
+            try { Test-App 'Code' $win.MainWindowHandle } finally { $script:textFile = $null }
+        }
+        Get-CimInstance Win32_Process -Filter "Name='Code.exe'" | Where-Object CommandLine -like '*phimmoc-real-apps*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        if ($win) { Stop-Process -Id $win.Id -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # Windows Terminal: cửa sổ mới chạy một vòng Read-Host, ghi từng dòng nhận được ra tệp.
 if ($Apps -notcontains 'Terminal') {
 } elseif (-not (Get-Command wt.exe -ErrorAction SilentlyContinue)) {
@@ -459,6 +529,8 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
     # bộ gõ (đã ghi vết), nên cũng không thử. Terminal không cho đọc lại chữ: không sửa được từ đầu câu,
     # và bấm Ctrl+Shift hai lần thì chỉ là đổi đi đổi lại.
     $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→⇆]|\SⓊ| ⌫|^This option' }) + , @('xin chaof⇆ banj', 'xin chào bạn')
+    # Ca sinh ngẫu nhiên: Read-Host bỏ dấu cách ở hai đầu thì không so được, và mũi tên lùi quá đầu dòng thì mỗi nơi một kiểu.
+    if ($Ca) { $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎→]' -and $_[1] -ceq $_[1].Trim() -and $_[1] -cne 'q' }) }
     foreach ($gap in $Gaps) {
     foreach ($c in $terminal) {
         $before = @(Get-Content $out -Encoding UTF8).Count
@@ -476,7 +548,7 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
 
 # File Explorer: đổi tên thư mục (đổi cả đuôi của file thì Explorer hiện hộp hỏi), ô tìm kiếm và thanh địa chỉ, trong cửa sổ mới mở vào một thư mục
 # tạm. Explorer là tiến trình chung của Windows: chỉ đóng đúng cửa sổ do script mở.
-if ($Apps -contains 'Explorer') {
+if ($Apps -contains 'Explorer' -and -not $Ca) {
     Write-Host '==> Explorer'
     $dir = Join-Path $env:TEMP "phimmoc-explorer-$PID"
     New-Item -ItemType Directory $dir | Out-Null
@@ -565,7 +637,7 @@ if ($Apps -contains 'Explorer') {
     }
 }
 } finally {
-    & "$PSScriptRoot\dll-thu.ps1" -Off
+    if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" -Off }
     if ($savedLanguage -ne '042a') { [void](Set-Language $savedLanguage) }
     Remove-ItemProperty $macros -Name zqvn -ErrorAction SilentlyContinue
     foreach ($e in $testExes) {

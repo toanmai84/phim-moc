@@ -460,7 +460,7 @@ $oldToggle = (Get-ItemProperty $config).ToggleKey
 $oldCapital = (Get-ItemProperty $config).Capitalize
 Set-ItemProperty $config -Name Capitalize -Value ([int][bool]$VietHoa) -Type DWord
 $oldModes = @{}
-foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe') {
+foreach ($e in 'powershell.exe', 'systemsettings.exe', 'excel.exe', 'powerpnt.exe', 'msedge.exe', 'chrome.exe', 'brave.exe') {
     $v = (Get-ItemProperty $modes -Name $e -ErrorAction SilentlyContinue).$e
     if ($null -ne $v) { $oldModes[$e] = $v; Remove-ItemProperty $modes -Name $e }
 }
@@ -533,6 +533,7 @@ try {
     } }
     if ($Apps -contains 'Edge') { Test-Browser 'Edge' 'msedge' 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' }
     if ($Apps -contains 'Chrome') { Test-Browser 'Chrome' 'chrome' 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
+    if ($Apps -contains 'Brave') { Test-Browser 'Brave' 'brave' 'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe' }
 } catch { $script:failed++; Write-Host "DỪNG: $_ ($($_.InvocationInfo.ScriptLineNumber))" }
 finally {
     & "$PSScriptRoot\dll-thu.ps1" -Off

@@ -22,6 +22,7 @@ mod rescue;
 mod slip;
 mod slow;
 mod stress;
+mod wide;
 
 use std::process::ExitCode;
 
@@ -68,8 +69,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MAPVK_VK_TO_VSC, MapVirtualKeyW, SetFocus, SetKeyboardState, VK_BACK, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_PACKET, VK_SHIFT, VK_UP, VkKeyScanW,
+    MAPVK_VK_TO_VSC, MapVirtualKeyW, SetFocus, SetKeyboardState, VK_BACK, VK_CAPITAL, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_PACKET, VK_SHIFT, VK_UP, VkKeyScanW,
 };
 use windows::Win32::UI::TextServices::ITfContextOwnerCompositionServices;
 use windows::Win32::UI::TextServices::{
@@ -145,6 +146,8 @@ struct Model {
     cut_short: bool,
     /// Ký tự vừa gõ mà không thuộc từ nào.
     last: Option<char>,
+    /// Ô không cho đọc lại chữ đứng trước, không cho sửa từ đã chốt (IMM32).
+    blind: bool,
 }
 
 impl Model {
@@ -171,6 +174,9 @@ impl Model {
 
     /// Bộ gõ chỉ thấy 128 đơn vị UTF-16 đứng trước từ đang gõ.
     fn read_sentence(&mut self) {
+        if self.blind {
+            return;
+        }
         let units: Vec<u16> = self.doc.encode_utf16().collect();
         let cut = units.len() >= 128;
         let before = String::from_utf16_lossy(&units[units.len().saturating_sub(128)..]);
@@ -186,7 +192,7 @@ impl Model {
         {
             return;
         }
-        if let Some(earlier) = self.engine.end_word(c)
+        if let Some(earlier) = self.engine.end_word(c).filter(|_| !self.blind)
             && let Some(text) = earlier.replaces(&self.doc)
         {
             // Từ đang hiện và ký tự ngăn; "í" ngắn hơn "is".
@@ -383,6 +389,7 @@ fn set_held(keys: &[u16]) {
     for &k in keys {
         state[usize::from(k)] = 0x80;
     }
+    state[usize::from(VK_CAPITAL.0)] = u8::from(CAPS.get());
     unsafe { SetKeyboardState(&state).expect("SetKeyboardState") };
 }
 
@@ -620,7 +627,7 @@ impl Host {
                     return;
                 }
                 let vk = (scan & 0xff) as u16;
-                let shift = scan & 0x100 != 0;
+                let shift = (scan & 0x100 != 0) != (CAPS.get() && c.is_ascii_alphabetic());
                 let mods: &[u16] = if shift { &[VK_SHIFT.0] } else { &[] };
                 let mut down: Vec<u16> = mods.to_vec();
                 down.push(vk);
@@ -702,6 +709,16 @@ fn show(keys: &[Key]) -> String {
 thread_local! {
     /// Cửa sổ đã giành tiền cảnh trong lúc gõ.
     static THIEF: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+    /// Đèn Caps Lock đang sáng.
+    static CAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Cửa sổ khác vừa giành tiền cảnh trong ca này.
+fn stolen() -> bool {
+    let thief = THIEF.take();
+    let yes = thief.is_some();
+    THIEF.set(thief);
+    yes
 }
 
 struct Report {
@@ -711,13 +728,17 @@ struct Report {
 
 impl Report {
     fn check(&mut self, name: &str, keys: &[Key], expected: &str, actual: &str) {
+        self.check_text(name, &show(keys), expected, actual);
+    }
+
+    fn check_text(&mut self, name: &str, keys: &str, expected: &str, actual: &str) {
         if expected == actual {
             self.passed += 1;
         } else {
             self.failed += 1;
             mark_trace(&format!("SAI [{name}]"));
             if self.failed <= 25 {
-                println!("SAI [{name}] phím: {:?}", show(keys));
+                println!("SAI [{name}] phím: {keys:?}");
                 println!("     mong đợi: {expected:?}");
                 println!("     thực tế : {actual:?}");
                 // TSF chỉ đưa phím cho tiến trình ở tiền cảnh: mất tiền cảnh thì chữ ra thô.
@@ -3839,6 +3860,19 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("lifetime") {
         return run_lifetime(&std::env::args().nth(2).unwrap_or_default());
     }
+    if std::env::args().nth(1).as_deref() == Some("sinh-ca") {
+        let arg = |n| std::env::args().nth(n).unwrap_or_default();
+        let method = match arg(4).as_str() {
+            "vni" => phimmoc_engine::InputMethod::Vni,
+            "don-gian" => phimmoc_engine::InputMethod::SimpleTelex,
+            _ => phimmoc_engine::InputMethod::Telex,
+        };
+        return wide::print_cases(
+            arg(2).parse().unwrap_or(40),
+            arg(3).parse().unwrap_or(7),
+            method,
+        );
+    }
     // Tiến trình con của `privacy::check`, dùng khoá cài đặt của tiến trình gọi nó.
     if std::env::args().nth(1).as_deref() == Some("dau-vet") {
         return privacy::type_marks();
@@ -3857,13 +3891,13 @@ fn main() -> ExitCode {
     let code = match std::env::args().nth(1).as_deref() {
         Some("stress") => stress::run(std::env::args().nth(2).as_deref()),
         Some("rieng-tu") => ExitCode::SUCCESS,
-        // Chỉ một nhóm: `phimmoc-e2e bang-ma 200`, `phimmoc-e2e viet-hoa 200 [hạt giống]`.
-        Some(name @ ("bang-ma" | "viet-hoa")) => {
+        // Chỉ một nhóm: `phimmoc-e2e bang-ma 200`, `phimmoc-e2e viet-hoa 200 [hạt giống]`, `phimmoc-e2e rong 400`.
+        Some(name @ ("bang-ma" | "viet-hoa" | "rong")) => {
             let random = std::env::args().nth(2).and_then(|n| n.parse().ok());
-            let group = if name == "bang-ma" {
-                charsets::run
-            } else {
-                capitals::run
+            let group = match name {
+                "bang-ma" => charsets::run,
+                "rong" => wide::run,
+                _ => capitals::run,
             };
             let seed = std::env::args().nth(3).and_then(|n| n.parse().ok());
             run_all(random.unwrap_or(60), Some(group), seed.unwrap_or(7))
@@ -4216,6 +4250,7 @@ fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u
     run_macro_case(host, report);
     charsets::run(host, report, random_cases / 4, seed);
     capitals::run(host, report, random_cases, seed);
+    wide::run(host, report, random_cases, seed);
 
     let mut rng = Rng(seed | 1);
     for esc in [false, true] {
