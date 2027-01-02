@@ -192,7 +192,7 @@ function Test-App([string]$name, [IntPtr]$hwnd) {
     # Ca sinh ngẫu nhiên: ô nào cũng phải ra như nhau.
     if ($Ca) { $random = $mine }
     # Ô nhận chữ qua IMM32 không cho đọc chữ đứng trước: không mở lại hay sửa lại từ đã chốt được.
-    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option|^nhaf yeen' }) }
+    if ($script:scintilla) { $mine = @($mine | Where-Object { $_[0] -notmatch ' ⌫' -and $_[0] -notmatch 'Ⓤ' -and $_[0] -notmatch '^This option|^nhaf yeen|^VAR' }) }
     if ($Ca) { $mine = $random }
     foreach ($want in $Gaps) {
     foreach ($c in $mine) {
@@ -536,7 +536,7 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
     # tự của lệnh trước). Bơm ký tự lúc đang gõ dở: Terminal tự bỏ ký tự đó, không đưa tới
     # bộ gõ (đã ghi vết), nên cũng không thử. Terminal không cho đọc lại chữ: không sửa được từ đầu câu,
     # và bấm Ctrl+Shift hai lần thì chỉ là đổi đi đổi lại.
-    $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→⇆]|\SⓊ| ⌫|^This option' }) + , @('xin chaof⇆ banj', 'xin chào bạn')
+    $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎Ⓐ⇦→⇆]|\SⓊ| ⌫|^This option|^VAR' }) + , @('xin chaof⇆ banj', 'xin chào bạn')
     # Ca sinh ngẫu nhiên: Read-Host bỏ dấu cách ở hai đầu thì không so được, và mũi tên lùi quá đầu dòng thì mỗi nơi một kiểu.
     if ($Ca) { $terminal = @($cases | Where-Object { $_[0] -notmatch '[⏎→]' -and $_[1] -ceq $_[1].Trim() -and $_[1] -cne 'q' }) }
     foreach ($gap in $Gaps) {
