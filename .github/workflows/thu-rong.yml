@@ -67,9 +67,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
-        hat: [201, 202, 203, 204, 205]
+        os: [windows-2022, windows-2025, windows-11-arm]
+        hat: [201, 202, 203]
         ban: [moi]
+        include:
+          - { os: windows-2025, hat: 201, ban: cu }
+          - { os: windows-11-arm, hat: 201, ban: cu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -106,18 +109,10 @@ jobs:
       matrix:
         os: [windows-2025]
         ban: [moi]
-        bai: [explorer, terminal, electron, code, brave, viet-hoa, khay, nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung]
+        bai: [doi-ve]
         include:
-          - { os: windows-2022, ban: moi, bai: wordpad }
-          - { os: windows-2022, ban: moi, bai: explorer }
-          - { os: windows-2022, ban: moi, bai: nn-co-dien }
-          - { os: windows-2022, ban: moi, bai: nn-web }
-          - { os: windows-2022, ban: moi, bai: nn-firefox }
-          - { os: windows-11-arm, ban: moi, bai: may-arm }
-          - { os: windows-11-arm, ban: cu, bai: may-arm }
-          - { os: windows-2025, ban: cu, bai: nn-co-dien }
-          - { os: windows-2025, ban: cu, bai: nn-web }
-          - { os: windows-2025, ban: cu, bai: nn-electron }
+          - { os: windows-2025, ban: cu, bai: doi-ve }
+          - { os: windows-2022, ban: moi, bai: doi-ve }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:

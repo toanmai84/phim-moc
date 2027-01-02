@@ -2,7 +2,7 @@
 # hoặc đo độ trễ cạnh bản đang phát hành. Bộ cài và chương trình gõ thử nằm sẵn trong thư mục in\.
 # -Bai: man-hinh (chụp cửa sổ ở nhiều cỡ màn hình), notepad, o-nhap, noi-khac, cham, trinh-duyet, firefox, java, gtk, writer, qt-tk, tra-tan
 # Thử rộng (thu-rong.yml): explorer, terminal, electron, code, brave, wordpad, viet-hoa, khay, may-arm, và các bài gõ dãy phím ngẫu
-# nhiên nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung. -Hat: hạt giống. -Ban cu: cài bản đang phát hành để so.
+# nhiên nn-co-dien, nn-web, nn-electron, nn-firefox, nn-khung; doi-ve (Ctrl+Shift nhiều lần, có vết). -Hat: hạt giống. -Ban cu: cài bản đang phát hành để so.
 param([Parameter(Mandatory)][string]$Bai, [string]$Hat = '7', [ValidateSet('moi', 'cu')][string]$Ban = 'moi')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -140,6 +140,11 @@ switch ($Bai) {
         Run khung-khac '-Kinds', 'firefox-diachi', '-DaCai'
         Run khung-khac '-Kinds', 'firefox-doan,firefox-dong,firefox-ce', '-DaCai', '-Gap', '12', '-Ca', "80:$Hat"
         Run khung-khac '-Kinds', 'firefox-doan,firefox-diachi', '-DaCai', '-Gap', '4', '-Ca', "60:1$Hat", '-Kieu', 'vni'
+    }
+    'doi-ve' {
+        python -m pip install -q PySide6-Essentials
+        C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-python-gobject' | Select-Object -Last 3
+        Run khung-khac '-Kinds', 'qt-doan,qt-lag,tk-doan,gtk3-doan,swing-doan', '-DaCai', '-Gap', '12', '-DoiVe', '120', '-Python', (Get-Command python).Source, '-Java', "$env:JAVA_HOME_21_X64\bin\java.exe", '-Gtk', 'C:\msys64\ucrt64\bin\python.exe'
     }
     'nn-khung' {
         python -m pip install -q PySide6-Essentials

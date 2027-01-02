@@ -3,10 +3,11 @@
 # Cách chạy: .\scripts\khung-khac.ps1 [-Python <python.exe có PySide6 hoặc PyQt6>] [-Java <java.exe 11 trở lên>]
 # [-Gtk <python.exe của MSYS2 có gobject>]. Cần tiền cảnh, chạy sau scripts\e2e.ps1. Thiếu gì thì bỏ qua và nói rõ.
 # Firefox và LibreOffice chạy bằng hồ sơ tạm; Firefox bị chặn mạng.
+# -DoiVe 60: thay các ca bằng 60 lần "gõ một chữ, đổi sang E, gõ, đổi về V", có ghi vết, ca nào sai thì in vết của nó.
 # -Ca 60:7, -Kieu vni, -DaCai: như real-apps.ps1. firefox-diachi: thanh địa chỉ của Firefox.
 param([string]$Python = '', [string]$Java = '', [string]$Gtk = '',
     [string[]]$Kinds = @('qt-doan', 'qt-dong', 'qt-lag', 'tk-doan', 'tk-dong', 'tk-lag', 'swing-doan', 'swing-dong', 'swing-lag', 'gtk3-doan', 'gtk3-dong', 'gtk4-doan', 'gtk4-dong', 'gtk3-lag', 'gtk4-lag', 'firefox-doan', 'firefox-dong', 'firefox-ce', 'writer-doan'),
-    [int]$Gap = 20, [string]$Only = '', [string]$Ca = '', [string]$Kieu = 'telex', [switch]$DaCai)
+    [int]$Gap = 20, [string]$Only = '', [string]$Ca = '', [string]$Kieu = 'telex', [switch]$DaCai, [int]$DoiVe = 0)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -184,6 +185,8 @@ if ($Ca) {
     if (-not $cases) { Write-Host "Không sinh được dãy phím nào ($Ca)."; exit 2 }
     Write-Host "$($cases.Count) dãy phím ngẫu nhiên, hạt giống $seed, kiểu $Kieu"
 }
+if ($DoiVe) { $cases = @(1..$DoiVe | ForEach-Object { , @('as⇄as ⇄as ', 'áas á ') }) }
+$trace = Join-Path $env:LOCALAPPDATA 'phimmoc-trace.log'
 $running = @(); $skipped = @()
 # Mở cửa sổ thử của một loại. Trả về cửa sổ và cách đọc chữ trong ô; không mở được thì trả về lý do.
 function Open-Kind([string]$kind) {
@@ -229,6 +232,7 @@ if (-not $DaCai) { & "$PSScriptRoot\dll-thu.ps1" }
 $config = 'HKCU:\Software\PhimMoc\Config'; if (-not (Test-Path $config)) { New-Item $config -Force | Out-Null }
 $oldMethod = (Get-ItemProperty $config -Name InputMethod -ErrorAction SilentlyContinue).InputMethod
 Set-ItemProperty $config -Name InputMethod -Value (@{ telex = 0; 'don-gian' = 1; vni = 2 }[$Kieu]) -Type DWord
+if ($DoiVe) { Set-ItemProperty $config -Name Trace -Value 1 -Type DWord }
 try {
     $saved = Set-Language 042a
     foreach ($kind in $Kinds) {
@@ -266,9 +270,18 @@ try {
             }
             if ($i -in 15..49) { Write-Host "  (đợi chữ $(($i + 1) * 100) ms)" }
             Check $c[0] $got $want
+            if ($DoiVe) {
+                # Vết chỉ có tên sự kiện và phím bổ trợ, không có chữ đã gõ. Sai thì đổi lại một lần cho ca sau bắt đầu đúng.
+                if ($got -cne $want) {
+                    Get-Content $trace -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      $_" }
+                    & $exe type-window "hwnd:$($to.Window)" '⇄' $Gap keep | Out-Null
+                }
+                Remove-Item $trace -ErrorAction SilentlyContinue
+            }
         }
     }
 } finally {
+    Remove-ItemProperty $config -Name Trace -ErrorAction SilentlyContinue
     if ($saved -and $saved -ne '042a') { Set-Language $saved | Out-Null }
     $running | ForEach-Object { if (-not $_.HasExited) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
     # Firefox và LibreOffice tự mở lại mình bằng tiến trình khác: tìm theo thư mục hồ sơ tạm.
