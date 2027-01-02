@@ -76,7 +76,21 @@ function Run([string]$name, [string[]]$with) {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\$name.ps1" @with | Out-Host
     if ($LASTEXITCODE) { $script:bad++ }
 }
-function Get-Electron { New-Item -ItemType Directory -Force C:\electron | Out-Null; npm install electron --prefix C:\electron --no-fund --no-audit 2>&1 | Select-Object -Last 3 | Out-Host }
+function Get-Electron { New-Item -ItemType Directory -Force C:\electron | Out-Null; npm install electron --prefix C:\electron --no-fund --no-audit 2>&1 | Select-Object -Last 3 | Out-Host
+    # npm không còn chạy bước tải của gói này.
+    node C:\electron\node_modules\electron\install.js 2>&1 | Select-Object -Last 3 | Out-Host
+    if (-not (Test-Path C:\electron\node_modules\electron\dist\electron.exe)) { throw 'không tải được Electron' }
+}
+function Get-Brave {
+    choco install brave -y --no-progress | Select-Object -Last 3
+    $want = 'C:\Program Files\BraveSoftware'
+    foreach ($i in 1..60) {
+        $found = "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA" | ForEach-Object { "$_\BraveSoftware" } | Where-Object { Test-Path "$_\Brave-Browser\Application\brave.exe" } | Select-Object -First 1
+        if ($found) { break }; Start-Sleep 2
+    }
+    if (-not $found) { throw 'không cài được Brave' }
+    if ($found -ne $want) { if (Test-Path $want) { Rename-Item $want "BraveSoftware-cu" }; New-Item -ItemType Junction $want -Target $found | Out-Null }
+}
 switch ($Bai) {
     'man-hinh' { Run man-hinh '-Out', 'C:\anh', '-Setup', 'in\phimmoc-setup.exe' }
     'notepad' { choco install notepadplusplus.install -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Notepad,Notepad++' }
@@ -100,7 +114,7 @@ switch ($Bai) {
     }
     'electron' { Get-Electron; Run real-apps '-Apps', 'Electron', '-DaCai' }
     'code' { choco install vscode -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Code', '-DaCai' }
-    'brave' { choco install brave -y --no-progress | Select-Object -Last 3; Run real-apps '-Apps', 'Brave', '-DaCai'; Run o-nhap '-Apps', 'Brave', '-DaCai', '-Only', 'mail,text,ce,ta,chat,muon,chude,diachi' }
+    'brave' { Get-Brave; Run real-apps '-Apps', 'Brave', '-DaCai'; Run o-nhap '-Apps', 'Brave', '-DaCai', '-Only', 'mail,text,ce,ta,chat,muon,chude,diachi' }
     'wordpad' { Run real-apps '-Apps', 'WordPad', '-DaCai'; Run real-apps '-Apps', 'WordPad', '-DaCai', '-Gaps', '12', '-Ca', "100:$Hat" }
     'viet-hoa' { Run o-nhap '-Apps', 'WPF,Edge,Chrome', '-VietHoa', '-DaCai' }
     'khay' { Run khay }
@@ -119,7 +133,7 @@ switch ($Bai) {
         Run real-apps '-Apps', 'Chrome', '-DaCai', '-Gaps', '12', '-Ca', "80:$Hat", '-Kieu', 'vni'
     }
     'nn-electron' {
-        Get-Electron; choco install vscode brave -y --no-progress | Select-Object -Last 3
+        Get-Electron; Get-Brave; choco install vscode -y --no-progress | Select-Object -Last 3
         Run real-apps '-Apps', 'Electron,Code,Brave', '-DaCai', '-Gaps', '4,25', '-Ca', "80:$Hat"
     }
     'nn-firefox' {

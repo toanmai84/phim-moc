@@ -52,7 +52,9 @@ try {
     }
     Check 'thấy nút V và bấm được' $click.ExitCode 0
     Check 'menu ở lại chờ chọn' ($null -ne $r) $true
-    if ($r) { Check 'menu nằm ngay trên con trỏ' "$($r.a),$($r.d)" "$($p.x),$($p.y)" }
+    # Sát mép phải màn hình thì Windows đẩy menu sang trái cho vừa.
+    Add-Type -AssemblyName System.Windows.Forms; $right = [Windows.Forms.Screen]::PrimaryScreen.Bounds.Right
+    if ($r) { Check 'menu nằm ngay trên con trỏ' "$($r.a),$($r.d)" "$([Math]::Min($p.x, $right - ($r.c - $r.a))),$($p.y)" }
     Check 'không tự đổi kiểu gõ' (Method) $before
     Check 'từ đang gõ vào đủ ô' ([IO.File]::ReadAllText("$file.txt")) 'việt'
     # Bấm trái nút V/E: một lần là đổi chế độ, bấm đúp là chữa câu vừa gõ.
