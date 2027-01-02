@@ -212,7 +212,7 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
     // Ứng dụng khựng ngay sau một phím tắt khác: cả chữ gõ trước Ctrl+Shift lẫn Ctrl+Shift tới dồn một lượt, lúc bàn phím
     // thật vẫn đang giữ Ctrl+Shift.
     let mut stalled = Vec::new();
-    for _ in 0..3 {
+    for last in [80, 5, 80, 5] {
         let before = state.borrow().english;
         state.borrow_mut().toggled_at = None;
         send((ctrl, false));
@@ -221,10 +221,10 @@ fn real_keys_toggle_only_when_nothing_else_is_pressed() -> windows::core::Result
             ((VK_LEFT, false), 20),
             ((VK_LEFT, true), 20),
             ((ctrl, true), 20),
-            ((T, false), 15),
-            ((T, true), 15),
-            ((ctrl, false), 80),
-            ((shift, false), 40),
+            ((T, false), 5),
+            ((T, true), 5),
+            ((ctrl, false), last),
+            ((shift, false), last),
         ] {
             send(key);
             std::thread::sleep(Duration::from_millis(wait));

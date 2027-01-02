@@ -64,7 +64,7 @@ jobs:
         continue-on-error: true
         run: |
           $f = 'crates\tsf\src\service.rs'; $t = [IO.File]::ReadAllText("$pwd\$f")
-          [IO.File]::WriteAllText("$pwd\$f", $t.Replace('const JUST_MS: i32 = 50;', 'const JUST_MS: i32 = i32::MAX;'))
+          [IO.File]::WriteAllText("$pwd\$f", $t.Replace('!wheel::hears_keys() &&', 'true &&'))
           git diff --stat
           cargo test -p phimmoc-tsf real_keys -- --ignored --test-threads 1 --nocapture
 

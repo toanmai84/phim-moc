@@ -56,10 +56,12 @@ type Seen = (u32, POINT);
 thread_local! {
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
     static SEEN: Cell<Option<Seen>> = const { Cell::new(None) };
+    static HEARS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Canh bánh xe và phím khác cho tới khi thả hết phím ([`stop`]).
 pub(crate) fn watch(state: &Shared) {
+    HEARS.set(false);
     let hook = MessageHook::new(Some(on_message)).map(|hook| Watch {
         _hook: hook,
         state: Rc::downgrade(state),
@@ -70,6 +72,12 @@ pub(crate) fn watch(state: &Shared) {
 
 pub(crate) fn stop() {
     let _ = WATCH.try_with(|watch| watch.try_borrow_mut().ok().and_then(|mut w| w.take()));
+}
+
+/// Từ lúc canh ([`watch`]) luồng này có lấy ra thông điệp phím: ô nhập của nó nhận phím bằng thông điệp, `GetKeyState` đi
+/// đúng theo thứ tự bấm. Ô của Notepad mới, Windows Terminal có thể nhận phím theo đường khác.
+pub(crate) fn hears_keys() -> bool {
+    HEARS.get()
 }
 
 /// Lần nhập vừa rồi là một phím mà bộ gõ đã biết.
@@ -123,19 +131,22 @@ unsafe extern "system" fn on_message(code: i32, wparam: WPARAM, lparam: LPARAM) 
         ];
         let key = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
         let click = CLICKS.contains(&msg.message);
+        if key {
+            HEARS.set(true);
+        }
         if key || click || wheels.contains(&msg.message) {
             let _ = guard(|| {
                 let state = WATCH.with(|w| w.try_borrow().ok()?.as_ref()?.state.upgrade());
                 let Some(state) = state else { return Ok(()) };
                 if click {
                     // Nút nào cũng như nhau: không phải phím bổ trợ.
-                    other_key_pressed(&state, u32::from(VK_LBUTTON.0), false, msg.time);
+                    other_key_pressed(&state, u32::from(VK_LBUTTON.0), false);
                 } else if !key {
                     if let Ok(mut state) = state.try_borrow_mut() {
                         state.poll.spoil();
                     }
                 } else if !late::is_ours(false) {
-                    other_key_pressed(&state, msg.wParam.0 as u32, false, msg.time);
+                    other_key_pressed(&state, msg.wParam.0 as u32, false);
                 }
                 Ok(())
             });
