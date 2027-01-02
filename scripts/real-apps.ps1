@@ -646,6 +646,8 @@ if ($Apps -contains 'Explorer' -and -not $Ca) {
                         Write-Host "    ô '$($e.Current.Name)' [$($e.Current.AutomationId)] con trỏ=$($e.Current.HasKeyboardFocus): '$($v.Current.Value)'"
                     }
                 }
+                # Thanh địa chỉ của Windows 10, Server 2022 là ô Edit cũ, nhận chữ qua IMM32: từ đã chốt không mở lại được.
+                if ($el.Current.ClassName -eq 'Edit' -and $c[0].Contains(' ⌫') -and $got -ceq 'Viêtj Nam') { Write-Host "  [Explorer $($box[1]) $gap ms] bỏ qua: $($c[0]), ô kiểu cũ"; & $exe type-window $title '⌦⎋⎋' 40 keep | Out-Null; continue }
                 if ($got -ceq $c[1]) { Write-Host "  [Explorer $($box[1]) $gap ms] đúng: $($c[0]) -> $got" }
                 else { Write-Host "  [Explorer $($box[1]) $gap ms] SAI : $($c[0]) -> '$got' (mong '$($c[1])')"; $script:failed++ }
                 & $exe type-window $title '⌦⎋⎋' 40 keep | Out-Null
