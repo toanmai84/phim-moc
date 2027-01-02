@@ -174,6 +174,8 @@ $cases = @(
     @('This option is new. If you see it, ok ', 'This option is new. If you see it, ok '), @('This sinh ddoox, there loaij ', 'Thí sinh đỗ, thể loại '),
     @("There's more ", "There's more "), @('12⏎⏎34', "12`n`n34"),
     @('team been em last nuwax ', 'team bên em lát nữa '), @("Vieejt⏎Nam", "Việt`nNam"), @('Vieejt⏎⏎Nam ddi', "Việt`n`nNam đi"),
+    # Ứng dụng khựng thì Ctrl+Shift bấm ngay sau Enter tới trước nó: đừng thành Ctrl+Enter.
+    @('Vieejt⏎⇄Nam⇄ ddi', "Việt`nNam đi"),
     # Dấu nháy sau dấu chấm: phím bộ gõ còn giữ được phát lại đúng lúc Shift đang bấm, chữ sau không được thành chữ hoa.
     @('Quaf). "pqr" ab). "cde" gh). "klm" uw).', 'Quà). "pqr" ab). "cde" gh). "klm" ư).'),
     # Tk từng coi mã của chữ là mã phím: "y" là F10, "t" là F5, "." là Delete, "!" là Page Up.

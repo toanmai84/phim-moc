@@ -78,14 +78,21 @@ jobs:
           path: C:\phimmoc-in
           merge-multiple: true
       - name: Khung khung
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           & C:\phimmoc-in\may-github.ps1
-          $p = Start-Process C:\phimmoc-in\phimmoc-setup.exe '--install --silent' -PassThru -Wait
-          Start-Sleep 15
+          gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe
           $d = 'target\x86_64-pc-windows-msvc\release'; New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item C:\phimmoc-in\e2e-x64.exe $d\phimmoc-e2e.exe
-          python -m pip install -q PySide6-Essentials
-          .\scripts\khung-khac.ps1 -Kinds qt-lag -DaCai -Gap 12 -Ca '200:${{ matrix.hat }}' -Python (Get-Command python).Source
+          python -m pip install -q PySide6-Essentials; $py = (Get-Command python).Source
+          foreach ($b in 'cu', 'setup') {
+            $p = Start-Process "C:\phimmoc-in\phimmoc-$b.exe" '--install --silent' -PassThru -Wait
+            Start-Sleep 15
+            if (${{ matrix.hat }} -eq 501) { foreach ($i in 1..12) { "=== $b $i"; .\scripts\khung-khac.ps1 -Kinds qt-lag -DaCai -Gap 12 -Only 'Vieejt.+Nam.+ddi' -Python $py } }
+          }
+          .\scripts\khung-khac.ps1 -Kinds qt-lag -DaCai -Gap 12 -Ca '200:${{ matrix.hat }}' -Python $py
 
   # Go qua TSF trong o cua chinh chuong trinh thu, moi may mot hat giong. "cu": cung bai tren ban 2.3.0, de biet loi co san.
   bo-ca-lon:

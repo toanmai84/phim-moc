@@ -7,23 +7,29 @@
 //! xong phím, ô nhập lại đổi nó thành từng `WM_CHAR` xếp hàng lần nữa: phím phải nhường vài lượt.
 //!
 //! Có ứng dụng lại lấy phím trước mọi thông điệp khác: phím bấm sau tới khi phím trước còn đang chờ. Nó đứng vào
-//! hàng của [`late`](crate::late), tới lượt khi phím trước đã đi.
+//! hàng của [`late`](crate::late), tới lượt khi phím trước đã đi. Phím bổ trợ thì không đứng đợi được: Enter rồi Ctrl+Shift
+//! mà để vậy thì ứng dụng nhận Ctrl+Enter, mất dấu xuống dòng. Nên lúc trả phím, luồng thấy lại đúng các phím bổ trợ lúc
+//! bấm nó, tới thông điệp sau thì thôi ([`lend`]).
 
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+    VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, HOOKPROC, IsWindow, MSG, PM_REMOVE, PostMessageW,
     RegisterWindowMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE, WM_KEYDOWN,
-    WM_NULL, WM_SYSKEYDOWN,
+    WM_KEYUP, WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::w;
 
 use crate::backlog;
 use crate::guard;
 use crate::late;
+use crate::service::held;
 use crate::trace::trace;
 
 /// Đủ cho hai chặng của chữ chốt, dư một.
@@ -66,10 +72,27 @@ struct Waiting {
     window: HWND,
     vk: u32,
     lparam: LPARAM,
+    /// Các phím bổ trợ lúc bấm nó, theo thứ tự của [`held`].
+    held: [bool; 3],
+}
+
+/// Các mã của một phím bổ trợ: chung, trái, phải.
+type Codes = [u16; 3];
+const MODIFIERS: [Codes; 3] = [
+    [VK_CONTROL.0, VK_LCONTROL.0, VK_RCONTROL.0],
+    [VK_SHIFT.0, VK_LSHIFT.0, VK_RSHIFT.0],
+    [VK_MENU.0, VK_LMENU.0, VK_RMENU.0],
+];
+
+/// Trạng thái thật của các phím bổ trợ mà [`lend`] đã đổi: mã phím và trạng thái.
+struct Lent {
+    _hook: MessageHook,
+    keys: Vec<(u16, u8)>,
 }
 
 thread_local! {
     static WAITING: Cell<Option<Waiting>> = const { Cell::new(None) };
+    static LENT: Cell<Option<Lent>> = const { Cell::new(None) };
 }
 
 /// Xếp phím `vk` vào sau chữ vừa chốt. `false`: không xếp được, phím vẫn thuộc về người gọi.
@@ -92,6 +115,7 @@ pub(crate) fn send_after_text(vk: u32, lparam: LPARAM) -> bool {
         window,
         vk,
         lparam,
+        held: held(),
     }));
     true
 }
@@ -147,6 +171,110 @@ fn take_turn(msg: &mut MSG) {
     msg.wParam = WPARAM(waiting.vk as usize);
     msg.lParam = waiting.lparam;
     trace!("phím đã tới sau chữ vừa chốt");
+    lend(waiting.held);
     backlog::passed();
     late::resume();
+}
+
+/// Cho luồng thấy đúng các phím bổ trợ `pressed`, tới khi nó lấy thông điệp kế tiếp.
+fn lend(pressed: [bool; 3]) {
+    let mut keyboard = [0; 256];
+    if held() == pressed || unsafe { GetKeyboardState(&mut keyboard) }.is_err() {
+        return;
+    }
+    let keys = press_only(&mut keyboard, pressed);
+    if let Some(hook) = MessageHook::new(Some(on_next_message))
+        && unsafe { SetKeyboardState(&keyboard) }.is_ok()
+    {
+        LENT.set(Some(Lent { _hook: hook, keys }));
+    }
+}
+
+/// Sửa `keyboard` cho chỉ còn các phím bổ trợ `pressed`. Trả về trạng thái cũ của những phím đã đổi.
+fn press_only(keyboard: &mut [u8; 256], pressed: [bool; 3]) -> Vec<(u16, u8)> {
+    const DOWN: u8 = 0x80;
+    let mut old = Vec::new();
+    for (codes, pressed) in MODIFIERS.iter().zip(pressed) {
+        let was = codes.map(|code| keyboard[usize::from(code)]);
+        if (was[0] & DOWN != 0) == pressed {
+            continue;
+        }
+        old.extend(codes.iter().copied().zip(was));
+        for (&code, down) in codes.iter().zip([pressed, pressed, false]) {
+            let key = &mut keyboard[usize::from(code)];
+            *key = if down { *key | DOWN } else { *key & !DOWN };
+        }
+    }
+    old
+}
+
+unsafe extern "system" fn on_next_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: đúng tham số Windows đưa cho hàm này.
+    if let Some(msg) = unsafe { taken(code, wparam, lparam) } {
+        let _ = guard(|| {
+            if let Some(lent) = LENT.take() {
+                give_back(&lent.keys, msg);
+            }
+            Ok(())
+        });
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// `msg`: thông điệp kế tiếp. Nó là chính phím bổ trợ ấy thì Windows vừa ghi trạng thái mới rồi.
+fn give_back(keys: &[(u16, u8)], msg: &MSG) {
+    let is_key = matches!(
+        msg.message,
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+    );
+    let fresh = |code: u16| {
+        let same = |codes: &&Codes| codes.iter().any(|&c| usize::from(c) == msg.wParam.0);
+        is_key
+            && MODIFIERS
+                .iter()
+                .find(same)
+                .is_some_and(|m| m.contains(&code))
+    };
+    let mut keyboard = [0; 256];
+    if unsafe { GetKeyboardState(&mut keyboard) }.is_err() {
+        return;
+    }
+    for &(code, state) in keys.iter().filter(|(code, _)| !fresh(*code)) {
+        keyboard[usize::from(code)] = state;
+    }
+    let _ = unsafe { SetKeyboardState(&keyboard) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_SHIFT, press_only};
+
+    #[test]
+    fn a_key_sees_only_the_modifiers_held_when_it_was_pressed() {
+        let at = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| usize::from(key.0);
+        // Enter, rồi giữ Ctrl phải.
+        let mut keyboard = [0; 256];
+        (
+            keyboard[at(VK_CONTROL)],
+            keyboard[at(VK_RCONTROL)],
+            keyboard[0x0D],
+        ) = (0x81, 0x80, 0x80);
+        let old = press_only(&mut keyboard, [false; 3]);
+        assert_eq!(
+            (keyboard[at(VK_CONTROL)], keyboard[at(VK_RCONTROL)]),
+            (0x01, 0)
+        );
+        assert_eq!(keyboard[0x0D], 0x80);
+        assert!(old.contains(&(VK_CONTROL.0, 0x81)) && old.contains(&(VK_RCONTROL.0, 0x80)));
+        // Shift+Enter, đã thả Shift.
+        let mut keyboard = [0; 256];
+        press_only(&mut keyboard, [false, true, false]);
+        assert_eq!(
+            (keyboard[at(VK_SHIFT)], keyboard[at(VK_LSHIFT)]),
+            (0x80, 0x80)
+        );
+        assert_eq!(keyboard[at(VK_LCONTROL)], 0);
+        // Không có gì khác thì không đổi gì.
+        assert!(press_only(&mut keyboard, [false, true, false]).is_empty());
+    }
 }
