@@ -124,6 +124,7 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
 
         // Hạt giống của riêng nhóm này, xem [`crate::capitals`].
         let mut rng = Rng(seed.rotate_left(17) | 1);
+        host.forget_lessons();
         for _ in 0..random {
             let mut keys = random_keys(&mut rng, false);
             // Một chữ VNI có dấu là hai ký tự trong ô: phím xoá lùi của ứng dụng chỉ bỏ ký tự dấu.

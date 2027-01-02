@@ -65,11 +65,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
-        hat: [101, 102, 103]
+        hat: [201, 202, 203]
         ban: [moi]
         include:
-          - { os: windows-2025, hat: 101, ban: cu }
-          - { os: windows-11-arm, hat: 101, ban: cu }
+          - { os: windows-2025, hat: 201, ban: cu }
+          - { os: windows-11-arm, hat: 201, ban: cu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -94,6 +94,8 @@ jobs:
           foreach ($a in $archs) {
             & "C:\phimmoc-in\e2e-$a.exe" 800 ${{ matrix.hat }}; if ($LASTEXITCODE) { $bad++ }
           }
+          if ($archs -contains 'arm64') { & C:\phimmoc-in\e2e-arm64.exe rong 1500 ${{ matrix.hat }}1 } else { & C:\phimmoc-in\e2e-x64.exe rong 4000 ${{ matrix.hat }}1 }
+          if ($LASTEXITCODE) { $bad++ }
           exit $bad
 
   ung-dung:
@@ -141,6 +143,30 @@ jobs:
           [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('C:\man-hinh.png')
           Get-Process | Where-Object MainWindowHandle | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }
 
+  cai-thu-msi:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: C:\phimmoc-in
+          merge-multiple: true
+      - name: Ban 2.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download v2.3.0 --pattern phimmoc-setup.exe --output C:\phimmoc-in\phimmoc-cu.exe
+      - name: Cai, nang cap, go
+        run: |
+          New-Item -ItemType Directory C:\phimmoc-out | Out-Null
+          & C:\phimmoc-in\may-github.ps1
+          & C:\phimmoc-in\msi-inside.ps1
+
   nang-cap:
     needs: build
     strategy:
@@ -152,7 +178,7 @@ jobs:
         include:
           - { os: windows-2025, doi: v2.1.0, cach: -Msi }
           - { os: windows-2022, doi: v2.2.1, cach: -Msi }
-          - { os: windows-11-arm, doi: v2.2.1, cach: '' }
+          - { os: windows-11-arm, doi: v2.3.0, cach: '' }
           - { os: windows-11-arm, doi: v2.3.0, cach: -Msi }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

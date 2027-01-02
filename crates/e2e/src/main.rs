@@ -214,8 +214,10 @@ impl Model {
             Key::Char(c) if !english && self.engine.accepts_key(c) => {
                 self.reopen();
                 let digit = |c: char| c.is_ascii_digit();
+                // Ô không cho đọc lại chữ thì chỉ biết phím vừa gõ.
+                let known = !self.blind || self.last.is_some_and(digit);
                 if self.composed.is_empty()
-                    && self.last.is_some_and(digit)
+                    && known
                     && self.doc.chars().next_back().is_some_and(digit)
                 {
                     self.engine.follows_digit();
@@ -1200,6 +1202,22 @@ impl Host {
         }
         pump();
         Ok(())
+    }
+}
+
+impl Host {
+    /// Tắt Phím Mộc rồi bật lại: bộ gõ mới tinh, không nhớ người dùng đã dạy gì ở những ca trước. Các ca không đi qua mô
+    /// hình cũng dạy nó, nên trước một loạt ca ngẫu nhiên thì hai bên phải cùng quên.
+    fn forget_lessons(&mut self) {
+        let options = self.taught.options().clone();
+        let done = self
+            .switch_to_english_language()
+            .and_then(|()| self.switch_language());
+        if let Err(e) = done {
+            println!("LỖI: không tắt bật lại được bộ gõ: {e}");
+        }
+        self.reset();
+        self.taught = Engine::new(options);
     }
 }
 
@@ -4050,6 +4068,8 @@ fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u
         // Từ đứng trước không phải từ vừa gõ, hoặc chưa xoá tới nó: bắt đầu từ mới.
         ("Vieet  ⌫j", "Viêt j"),
         ("a.hoa ⌫s", "a.hoas"),
+        // Xoá dấu cách gõ lỡ sau chữ số: "w" vẫn là đơn vị watt.
+        ("den 65w 60 ⌫w ", "den 65w 60w "),
         ("nam Vieet ⌫⌫⌫⌫⌫⌫s", "nams"),
     ];
     for (text, expected) in resumed.repeat(repeat) {
@@ -4125,6 +4145,31 @@ fn run_groups(host: &mut Host, report: &mut Report, random_cases: usize, seed: u
             "chữ viết tắt có đ",
             "DDKKD GDDDT HDDBA HDDD",
             "ĐKKD GDĐT HĐBA HDD",
+        ),
+        (
+            "tên và chữ viết tắt quen",
+            "mowr Google Docs, kinhs AR, phims Esc, phaanf meemf MISA",
+            "mở Google Docs, kính AR, phím Esc, phần mềm MISA",
+        ),
+        (
+            "viết tắt đầu câu",
+            "VAR tuwf choois banf thawngs",
+            "VAR từ chối bàn thắng",
+        ),
+        (
+            "cụm văn phòng không phải chữ sai",
+            "caapj nhaatj bangr gias, cho phesp tawts phims nongs, RAM giuwx max",
+            "cập nhật bảng giá, cho phép tắt phím nóng, RAM giữ mã",
+        ),
+        (
+            "đuôi tên file",
+            "hinhf.gif backup.tar.gz",
+            "hình.gif backup.tar.gz",
+        ),
+        (
+            "từ mượn trong sách",
+            "toopoo niutown eetilen Peeru",
+            "tôpô niutơn êtilen Pêru",
         ),
     ] {
         host.reset();

@@ -30,6 +30,7 @@ Start-Sleep 15
 # Máy vừa bật có khi chưa đưa phím tới cửa sổ nào. Đợi một ô nhập thường nhận được chữ số rồi mới bắt đầu.
 $probe = "$env:TEMP\phimmoc-mo-dau.txt"; $box = Start-Process $e2e -ArgumentList 'host-edit', "`"$probe`"", 'modau' -PassThru
 for ($i = 1; $i -le 30; $i++) {
+    if ($i % 10 -eq 0) { & "$PSScriptRoot\may-github.ps1" }
     Start-Sleep 1; & $e2e type-window PhimMocEditmodau '0' 20 keep | Out-Null; Start-Sleep -Milliseconds 500
     if ((Get-Content $probe -Raw -ErrorAction SilentlyContinue) -like '*0*') { break }
 }

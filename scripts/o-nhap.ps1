@@ -48,7 +48,7 @@ $plain = @(
     @('Vieejt⌫c', 'Việc'), @('Vieet ⌫j Nam', 'Việt Nam'), @('xin chaof⊠Vieejt', 'xin Việt'), @('xin chaofⒶTooi', 'Tôi'),
     @('Vieejt←←a', 'Viaệt'), @('xin chaof⇦Vieejt', 'xin Việt'), @('ANH em DDi', 'ANH em Đi'),
     @('This option is ', 'This option is '),
-    @('Hwng Yeen tirnh Hwng Yeen ', 'Hưng Yên tỉnh Hưng Yên '), @('aloo baloo ', 'alô balô '), @('cacs CEOs, VIPs ', 'các CEOs, VIPs '), @('DDKKD GDDDT ', 'ĐKKD GDĐT '),
+    @('Hwng Yeen tirnh Hwng Yeen ', 'Hưng Yên tỉnh Hưng Yên '), @('aloo baloo ', 'alô balô '), @('cacs CEOs, VIPs ', 'các CEOs, VIPs '), @('DDKKD GDDDT ', 'ĐKKD GDĐT '), @('den 60 ⌫w ', 'den 60w '), @('mowr Google Docs, kinhs AR ', 'mở Google Docs, kính AR '), @('caapj nhaatj bangr gias ', 'cập nhật bảng giá '),
     # ⇆ là Ctrl+Shift hai lần liền: chữa câu gõ lúc quên bật V, rồi gõ tiếp.
     @('⇄hoom nay ddi hocj⇆, ddepj', 'hôm nay đi học, đẹp')
 )

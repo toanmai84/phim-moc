@@ -85,6 +85,13 @@ $cases = @(
     @('aloo baloo patee ', 'alô balô patê '),
     @('cacs CEOs, VIPs ', 'các CEOs, VIPs '),
     @('DDKKD GDDDT HDDBA HDDD ', 'ĐKKD GDĐT HĐBA HDD '),
+    # Chữ số rồi lỡ tay gõ dấu cách, xoá đi: "w" vẫn là đơn vị watt.
+    @('den 60 ⌫w nhes', 'den 60w nhé'),
+    # Tên, chữ viết tắt, đuôi file trùng phím với chữ Việt; cụm văn phòng từng bị sửa nhầm; từ mượn trong sách.
+    @('mowr Google Docs, kinhs AR, phims Esc ', 'mở Google Docs, kính AR, phím Esc '),
+    @('VAR tuwf choois ', 'VAR từ chối '),
+    @('caapj nhaatj bangr gias, cho phesp tawts phims ', 'cập nhật bảng giá, cho phép tắt phím '),
+    @('hinhf.gif, toopoo, Peeru ', 'hình.gif, tôpô, Pêru '),
     # Chữ viết sai thật thì vẫn sửa.
     @('nhaf yeen tirnh ', 'nhà yên tĩnh '),
     @('thank you for your email, been em last nuwax goij', 'thank you for your email, bên em lát nữa gọi'),
@@ -550,7 +557,8 @@ while (($l = Read-Host) -cne 'q') { [IO.File]::AppendAllText($Out, $l + "`n") }
 # tạm. Explorer là tiến trình chung của Windows: chỉ đóng đúng cửa sổ do script mở.
 if ($Apps -contains 'Explorer' -and -not $Ca) {
     Write-Host '==> Explorer'
-    $dir = Join-Path $env:TEMP "phimmoc-explorer-$PID"
+    # Không dùng $env:TEMP: có máy ghi nó theo tên rút gọn (RUNNER~1), so với đường dẫn Explorer báo thì không bao giờ khớp.
+    $dir = Join-Path $env:PUBLIC "phimmoc-explorer-$PID"
     New-Item -ItemType Directory $dir | Out-Null
     New-Item -ItemType Directory "$dir\goc" | Out-Null
     $shell = New-Object -ComObject Shell.Application

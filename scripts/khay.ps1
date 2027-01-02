@@ -36,6 +36,8 @@ try {
     $h = $z
     for ($i = 0; $i -lt 60 -and $h -eq $z; $i++) { Start-Sleep -Milliseconds 100; $h = [PK.W]::FindWindowW('PhimMocEditHost', 'PhimMocEditkhay') }
     if ($h -eq $z) { throw 'Không mở được ô nhập' }
+    # Máy của GitHub đang để bàn phím tiếng Anh.
+    & $exe language PhimMocEditkhay 042a | Out-Null
     & $exe type-window "hwnd:$h" 'vieetj' 20 keep | Out-Null
     $click = Start-Quiet "tray-menu `"$file.bmp`" hwnd:$h"
     $r = $null

@@ -183,6 +183,7 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
 
     // Hạt giống của riêng nhóm này: gõ lại đúng câu của nhóm khác thì bộ gõ coi là người dùng đòi giữ chữ vừa bị sửa.
     let mut rng = Rng(seed.rotate_left(31) | 1);
+    host.forget_lessons();
     for _ in 0..random {
         run_random(host, report, &mut rng);
     }
@@ -218,6 +219,11 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
         }
         let typed = std::mem::take(&mut raised);
         match key {
+            // Đổi V/E không phải là gõ thêm: xoá lùi vẫn trả chữ vừa viết hoa về chữ thường.
+            Key::Toggle => {
+                model.key(key, english);
+                raised = typed;
+            }
             Key::Back if typed.is_some() => {
                 refused = true;
                 model.key(key, english);

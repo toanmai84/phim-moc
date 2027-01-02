@@ -76,7 +76,9 @@ impl Place {
         match act {
             Act::Type(key) => {
                 if self.chosen > 0 && matches!(key, Key::Char(_) | Key::Back) {
-                    self.after.drain(..self.chosen);
+                    // RichEdit giữ dấu xuống dòng cuối cùng khi đoạn bôi đen tới hết văn bản, có bộ gõ hay không.
+                    let last = self.chosen == self.after.len() && self.after.ends_with(&['\r']);
+                    self.after.drain(..self.chosen - usize::from(last));
                     self.chosen = 0;
                     if key == Key::Back {
                         // Ứng dụng chỉ xoá đoạn bôi đen.
@@ -457,7 +459,7 @@ pub(crate) fn typist(rng: &mut Rng, options: &Options, words: usize, habits: Hab
         }
     }
     // Bỏ dở từ cuối, như lúc đang gõ.
-    if rng.below(2) == 0 {
+    if rng.below(2) == 0 && acts.last() != Some(&Act::Type(Key::Toggle)) {
         acts.pop();
     }
     if english {
@@ -522,8 +524,8 @@ fn choose(host: &mut Host, report: &mut Report, options: &Options) -> bool {
     .all(|setting| c::save(setting).is_ok());
     host.reset();
     let done = saved && reload_settings(host, report);
-    host.reset();
     host.taught.set_options(options.clone());
+    host.forget_lessons();
     done
 }
 
@@ -647,7 +649,6 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
             };
             let acts = typist(&mut rng, &options, words, habits);
             let there = if case % 6 == 0 { long.as_str() } else { "" };
-            let taught = host.taught.clone();
             let (mut want, mut got) = type_out(host, there, &acts);
             // Cửa sổ khác giành tiền cảnh giữa chừng thì phím không tới bộ gõ: gõ lại cả dãy.
             for _ in 0..3 {
@@ -655,15 +656,20 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
                     break;
                 }
                 wait_pumping(1500);
-                host.taught = taught.clone();
                 (want, got) = type_out(host, there, &acts);
             }
             if want != got {
                 // Ngắn lại tới mức còn sai, để dễ tìm gốc.
-                let short = shorten(host, &taught, there, &acts);
+                let short = shorten(host, there, &acts);
                 println!("     [{name}] dãy đầy đủ: {}", written(&acts));
-                host.taught = taught.clone();
+                println!("       mong đợi: {want:?}\n       thực tế : {got:?}");
+                host.forget_lessons();
                 let (want, got) = type_out(host, there, &short);
+                if want == got {
+                    println!("       bộ gõ mới bật thì gõ dãy này đúng: lỗi cần cả những ca trước");
+                    report.failed += 1;
+                    continue;
+                }
                 let mark = if there.is_empty() {
                     ""
                 } else {
@@ -680,7 +686,7 @@ pub(crate) fn run(host: &mut Host, report: &mut Report, random: usize, seed: u64
 }
 
 /// Bỏ bớt từng khúc mà vẫn sai.
-fn shorten(host: &mut Host, taught: &Engine, there: &str, acts: &[Act]) -> Vec<Act> {
+fn shorten(host: &mut Host, there: &str, acts: &[Act]) -> Vec<Act> {
     let mut best = acts.to_vec();
     let mut piece = best.len() / 2;
     let mut tries = 0;
@@ -691,7 +697,7 @@ fn shorten(host: &mut Host, taught: &Engine, there: &str, acts: &[Act]) -> Vec<A
             let mut fewer = best.clone();
             fewer.drain(at..(at + piece).min(best.len()));
             tries += 1;
-            host.taught = taught.clone();
+            host.forget_lessons();
             let (want, got) = type_out(host, there, &fewer);
             if want != got && !stolen() {
                 best = fewer;
@@ -748,7 +754,13 @@ pub(crate) fn print_cases(count: usize, seed: u64, method: InputMethod) -> ExitC
             for &act in &acts {
                 place.act(act);
             }
-            results.push((place.text(), place.model.engine));
+            let text = place.text();
+            // Ở cửa sổ dòng lệnh, bài thử bấm Enter để đọc chữ: Enter cũng kết thúc từ cuối, nên không được sửa gì nữa.
+            let engine = place.model.engine.clone();
+            place.act(Act::Type(Key::Char('\r')));
+            let ended = place.text();
+            let same = ended.replace('\r', "") == text.replace('\r', "");
+            results.push((if same { text } else { String::new() }, engine));
         }
         let (Some((other, far)), Some((text, near))) = (results.pop(), results.pop()) else {
             continue;
