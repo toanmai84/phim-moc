@@ -7,8 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: thu-rong-${{ github.ref }}
-  cancel-in-progress: true
+  group: thu-rong-${{ github.sha }}
+  cancel-in-progress: false
 defaults:
   run:
     shell: powershell
