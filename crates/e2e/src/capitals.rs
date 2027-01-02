@@ -243,7 +243,8 @@ fn run_random(host: &mut Host, report: &mut Report, rng: &mut Rng) {
                 let blank =
                     !before.is_empty() && before.trim().is_empty() && !before.contains('\r');
                 doubted |= blank;
-                unsure |= blank && seen;
+                // Gõ chữ sau dấu cách ấy rồi xoá sạch ô cũng vậy.
+                unsure |= blank && seen || before.is_empty() && doubted;
                 // Từ vừa chốt được mở lại thì chữ ấy không mở đầu từ nào, mà khi đó trước con trỏ là một chữ cái.
                 if starts_sentence(&before, cut) && !blank {
                     raised = Some(c);
